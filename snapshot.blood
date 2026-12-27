@@ -34,9 +34,7 @@ fn snapshot_populate(root: str, tree: str, move dir: std.r#test.TempDir) -> Resu
     .Ok(move snap)
 }
 
-// Raw object access only. Bound both streams before decoding, never accept a
-// truncated prefix, and never ask Git to run filters or retrieve missing blobs.
-priv fn snapshot_git(root: str, args: [str], limit: u64) -> Option<str> needs { std.sys.Process } {
+priv fn snapshot_git_cmd(root: str, args: [str]) -> std.sys.Command {
     let cmd = std.sys.command("git")
     std.sys.in_dir(mut cmd, root)
     std.sys.timeout(mut cmd, 30_000_000_000)
@@ -44,6 +42,13 @@ priv fn snapshot_git(root: str, args: [str], limit: u64) -> Option<str> needs { 
         std.sys.arg(mut cmd, flag)
     }
     for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd
+}
+
+// Raw object access only. Bound both streams before decoding, never accept a
+// truncated prefix, and never ask Git to run filters or retrieve missing blobs.
+priv fn snapshot_git(root: str, args: [str], limit: u64) -> Option<str> needs { std.sys.Process } {
+    let cmd = snapshot_git_cmd(root, args)
     let out = std.sys.run_bytes(cmd, limit) ?? return .None
     if out.truncated || out.timed_out || !(out.status is .Code { code: 0 }) { return .None }
     (try std.text.from_utf8(out.stdout)).ok()
@@ -232,11 +237,102 @@ priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs
             let _ = packages.insert(file.path.clone())
         }
     }
+    if files.len() == 1 { return snapshot_copy(root, dest, files[0], packages) }
+    snapshot_fill_batch(root, dest, files, packages)
+}
+
+priv fn snapshot_read_until(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, want: u64, cap: u64) -> bool {
+    while buf.len() < want {
+        if buf.len() > cap { return false }
+        let n = (try child.read_stdout_some(mut buf)).ok() ?? return false
+        if n == 0 { return false }
+    }
+    buf.len() <= cap
+}
+
+priv fn snapshot_batch_header_matches(view: [u8], pos: u64, header: str) -> bool {
+    let hb: [u8] = header
+    if pos + hb.len > view.len { return false }
+    for k in 0..hb.len { if view[pos + k] != hb[k] { break false } } else { true }
+}
+
+priv fn snapshot_batch_feed(mut child: std.sys.IoChild, files: [SnapshotFile]) -> bool needs { std.sys.Process } {
+    let input = std.bytes.Bytes.with_capacity(files.len() * 65)
+    for file in files { input.push_str(file.oid); input.push_byte('\n') }
+    if (try child.write_all(input.view_of())).is_err() { return false }
+    child.close_stdin()
+    true
+}
+
+priv fn snapshot_batch_decode(mut buf: std.bytes.Bytes, mut pos: u64, header: str, file: SnapshotFile) -> Result<str, str> {
+    let view = buf.view_of()
+    let start = pos + header.len()
+    let end = start + file.size
+    if !snapshot_batch_header_matches(view, pos, header) || view[end] != '\n' {
+        return .Err("cannot read historical blob: ${file.path}")
+    }
+    if std.bytes.find_byte(view, start, end, 0) != end { return .Err("invalid historical blob: ${file.path}") }
+    let text = (try buf.to_str_range(start, end)).ok() ?? return .Err("cannot read historical blob: ${file.path}")
+    pos = end + 1
+    if pos == buf.len() { buf.clear(); pos = 0 } else if pos >= 65536 { buf.consume(pos); pos = 0 }
+    .Ok(move text)
+}
+
+priv fn snapshot_batch_record(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, mut pos: u64, file: SnapshotFile) -> Result<str, str> {
+    let header = "${file.oid} blob ${file.size}\n"
+    let need = pos + header.len() + file.size + 1
+    if !snapshot_read_until(mut child, mut buf, need, need + 67_108_864) {
+        return .Err("cannot read historical blob: ${file.path}")
+    }
+    snapshot_batch_decode(mut buf, mut pos, header, file)
+}
+
+priv fn snapshot_batch_finish(move child: std.sys.IoChild, mut buf: std.bytes.Bytes, pos: u64, last: str) -> str needs { std.sys.Process } {
+    let extra = pos < buf.len() || ((try child.read_stdout_some(mut buf)).ok() ?? 1) != 0
+    let exit = (try std.sys.IoChild.close_exit(move child)).ok()
+    if extra || !(exit is .Some(.Code { code: 0 })) { return "cannot read historical blob: $last" }
+    ""
+}
+
+priv fn snapshot_fill_batch(root: str, dest: str, files: [SnapshotFile], packages: Set<str>) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    if files.is_empty() { return "" }
+    let cmd = snapshot_git_cmd(root, ["cat-file", "--batch", "--buffer"])
+    let child = (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok()
+        ?? return "cannot read historical blob: ${files[0].path}"
+    if !snapshot_batch_feed(mut child, files) {
+        std.sys.IoChild.abort(move child)
+        return "cannot read historical blob: ${files[0].path}"
+    }
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    let dirs = Set.new<str>()
+    let pos: u64 = 0
     for file in files {
-        let problem = snapshot_copy(root, dest, file, packages)
-        if !problem.is_empty() { return problem }
+        let text = match snapshot_batch_record(mut child, mut buf, mut pos, file) {
+            .Ok(s) => s,
+            .Err(problem) => { std.sys.IoChild.abort(move child); return problem },
+        }
+        let problem = snapshot_write_blob(dest, file, text, packages, mut dirs)
+        if !problem.is_empty() { std.sys.IoChild.abort(move child); return problem }
+    }
+    snapshot_batch_finish(move child, mut buf, pos, files[files.len() - 1].path)
+}
+
+priv fn snapshot_validate_blob(file: SnapshotFile, text: str, packages: Set<str>) -> str {
+    if text.len() != file.size || text.contains("\0") { return "invalid historical blob: ${file.path}" }
+    let name = std.path.file_name(file.path) ?? return "invalid historical Git path"
+    if (name == "package.blood" || name == "workspace.blood" || name == "package.lock") &&
+        !snapshot_manifest(text, file.path, packages) {
+        return "unsafe or unsupported historical manifest: ${file.path}"
     }
     ""
+}
+
+priv fn snapshot_write_blob(dest: str, file: SnapshotFile, text: str, packages: Set<str>, mut dirs: Set<str>) -> str
+    needs { std.sys.Fs } {
+    let problem = snapshot_validate_blob(file, text, packages)
+    if !problem.is_empty() { return problem }
+    snapshot_store_in(dest, file.path, text, mut dirs)
 }
 
 // Read one indexed blob, validate it and create it under dest without
@@ -245,13 +341,20 @@ priv fn snapshot_copy(root: str, dest: str, file: SnapshotFile, packages: Set<st
     needs { std.sys.Fs, std.sys.Process } {
     let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
         ?? return "cannot read historical blob: ${file.path}"
-    if text.len() != file.size || text.contains("\0") { return "invalid historical blob: ${file.path}" }
-    let name = std.path.file_name(file.path) ?? return "invalid historical Git path"
-    if (name == "package.blood" || name == "workspace.blood" || name == "package.lock") &&
-        !snapshot_manifest(text, file.path, packages) {
-        return "unsafe or unsupported historical manifest: ${file.path}"
-    }
+    let problem = snapshot_validate_blob(file, text, packages)
+    if !problem.is_empty() { return problem }
     snapshot_store(dest, file.path, text)
+}
+
+priv fn snapshot_store_in(dest: str, rel: str, text: str, mut dirs: Set<str>) -> str needs { std.sys.Fs } {
+    let path = std.path.join(dest, rel)
+    let parent = std.path.parent(path) ?? return "invalid historical destination"
+    if !dirs.contains(parent) {
+        std.sys.Fs.make_dir_all(parent) ?? return "cannot create historical directory"
+        let _ = dirs.insert(parent.clone())
+    }
+    create_new_file(path, text) ?? return "cannot create historical file: $rel"
+    ""
 }
 
 priv fn snapshot_store(dest: str, rel: str, text: str) -> str needs { std.sys.Fs } {
