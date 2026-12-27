@@ -1,15 +1,21 @@
 namespace urubu
 
+/// Hidden entries and manifests are never sources; build output
+/// directories are skipped, but files with those names are not.
+priv fn skipped_entry(name: str, dir: bool) -> bool {
+    if name.starts_with(".") || name == "package.blood" || name == "workspace.blood" { return true }
+    dir && (name == "target" || name == "vendor" || name == "build")
+}
+
 fn source_files(root: str, dir: str, policy: Policy, mut paths: Vec<str>) -> str needs { std.sys.Fs } {
     let here = if dir.is_empty() { root.clone() } else { std.path.join(root, dir) }
     let entries = (try std.sys.Fs.list(here)).ok() ?? return "cannot list source directory $here"
     for item in entries {
         let name = item.name.clone()
-        if name.starts_with(".") || name == "package.blood" || name == "workspace.blood" { continue }
+        if skipped_entry(name, item.kind is std.sys.FileKind.Dir) { continue }
         let path = if dir.is_empty() { name.clone() } else { "$dir/$name" }
         if excluded(policy, path) { continue }
         if item.kind is std.sys.FileKind.Dir {
-            if name == "target" || name == "vendor" || name == "build" { continue }
             let error = source_files(root, path, policy, mut paths)
             if !error.is_empty() { return error }
         } else if item.kind is std.sys.FileKind.File && name.ends_with(".blood") {

@@ -140,3 +140,14 @@ test "source markers: positions, word boundaries and multi-line comments" {
     marker_findings("m.blood", [], mut none)
     assert none.is_empty()
 }
+
+test "source files: hidden, manifest and build-directory entries are skipped" {
+    for name in [".git", ".hidden.blood", "package.blood", "workspace.blood"] {
+        assert skipped_entry(name, false) && skipped_entry(name, true)
+    }
+    for name in ["target", "vendor", "build"] {
+        assert skipped_entry(name, true) && !skipped_entry(name, false)
+    }
+    assert !skipped_entry("main.blood", false) && !skipped_entry("src", true)
+    assert !skipped_entry("targets", true) && !skipped_entry("my.package.blood", false)
+}
