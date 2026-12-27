@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Urubu: local code health checker for Blood</title>
+  <meta name="description" content="Urubu is a local maintainability checker for Blood. It combines compiler reachability with token checks and optional Git analysis. It never runs the target application or its tests.">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="./favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="preload" href="./fonts/ibm-plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./fonts/anton-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./urubu-mark.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="./site.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="grain" aria-hidden="true"></div>
+
+  <div class="wrap">
+    <header class="site-header">
+      <a href="#main">urubu 0.2.0</a>
+      <nav aria-label="Page">
+        <a href="#scan">scan</a>
+        <a href="#finding">finding</a>
+        <a href="#graphs">graphs</a>
+        <a href="#rules">rules</a>
+        <a href="#commands">commands</a>
+        <a href="https://github.com/ebastos/urubu">github</a>
+        <a href="https://blood-lang.org/">blood</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div>
+          <h1 class="wordmark">URUBU</h1>
+          <p class="lede">
+            a local <span class="stamp">code health checker</span> for Blood.
+            compiler reachability and dependency data, plus
+            <span class="stamp">token checks</span> and optional
+            <span class="stamp">Git analysis</span>.
+          </p>
+          <p class="lede">
+            it never runs the target application or its tests.
+            the Blood toolchain can update its own project store during a scan.
+          </p>
+          <p class="note">Urubu 0.2.0. Use Blood 0.0.25. Git is needed for history and diff commands. Use Git 2.45 or newer for historical comparisons.</p>
+          <div class="meta-row">
+            <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
+            <span class="chip">rules <strong>41</strong></span>
+            <span class="chip">reports <strong>json · sarif · html</strong></span>
+          </div>
+        </div>
+        <picture class="mark">
+          <source srcset="./urubu-mark.webp" type="image/webp">
+          <img src="./urubu-mark.png" width="800" height="629" alt="Urubu mark: a vulture with a blood drop and a check" fetchpriority="high">
+        </picture>
+      </section>
+
+      <section class="section" id="scan">
+        <h2>build and scan</h2>
+        <p>From this repository, with Blood 0.0.25 on PATH. Pass a package or workspace root, not an individual source file.</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="build-cmd" role="region" aria-label="Build and scan commands" tabindex="0"><code>blood check
+blood test
+blood lint
+blood build -o urubu
+./urubu doctor
+./urubu check .
+./urubu complexity . --select C001
+./urubu rules
+./urubu explain D001</code></pre>
+        </div>
+        <p>On this machine, <code>./urubu doctor</code> printed:</p>
+        <div class="finding">blood 0.0.25 (store vintage #e480e909)<br>git version 2.50.1 (Apple Git-155)</div>
+        <p>To analyze another project, pass its directory after the command:</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="other-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="other-cmd" role="region" aria-label="Scan another project" tabindex="0"><code>./urubu check ../blood-procnet --select D,C001</code></pre>
+        </div>
+      </section>
+
+      <section class="section" id="finding">
+        <h2>a real finding</h2>
+        <div class="split">
+          <div>
+            <p>
+              <code>./urubu check ../blood-procnet --select D,C001</code>
+              reported one finding on 27 December 2026.
+              procnet 0.2.1 is a Blood package for process and TCP socket introspection.
+            </p>
+            <div class="finding">
+              procnet.blood:107: warning <span class="rule">[C001]</span>
+              procnet.format_ipv6: Cyclomatic complexity (actual 21, limit 10)
+            </div>
+            <p>
+              This compares the measured complexity of 21 against the default limit of 10.
+              It does not mean the implementation is wrong.
+              Inspect the decisions and their test coverage before splitting a function.
+            </p>
+            <p>
+              The same scan with no family filter reported 13 warnings on that tree:
+              C006, C007, C002, C001 and A002. <code>./urubu dead</code> reported 0 findings.
+            </p>
+          </div>
+          <figure class="code">
+            <pre role="region" aria-label="format_ipv6 source from blood-procnet" tabindex="0"><code>pub fn format_ipv6(b: [u8], at: u64) -&gt; str {
+    let groups: Vec&lt;u64&gt; = []
+    for i in 0..8u64 {
+        groups.push((b[at + 2 * i].to_u64() &lt;&lt; 8) | b[at + 2 * i + 1].to_u64())
+    }
+    if groups[0] == 0 &amp;&amp; groups[1] == 0 &amp;&amp; groups[2] == 0 &amp;&amp; groups[3] == 0 &amp;&amp; groups[4] == 0 &amp;&amp; groups[5] == 0xffff {
+        return "::ffff:${format_ipv4(b, at + 12)}"
+    }
+    let best_at: u64 = 8
+    let best_len: u64 = 0
+    let i: u64 = 0
+    while i &lt; 8 {
+        if groups[i] == 0 {
+            let j = i
+            while j &lt; 8 &amp;&amp; groups[j] == 0 {
+                j += 1
+            }
+            if j - i &gt; best_len {
+                best_at = i
+                best_len = j - i
+            }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    ...
+}</code></pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="graphs">
+        <h2>graphs from real scans</h2>
+        <p>
+          These charts use Urubu 0.2.0 output from 27 December 2026, Blood 0.0.25, commit b77feba.
+          <code>stats</code> lists collected threshold metrics, including nonviolations.
+          It is not a quality gate or a complete symbol inventory.
+          A metric equal to its limit passes.
+        </p>
+
+        <h3>cyclomatic complexity</h3>
+        <p>
+          C001 fires when compiler cyclomatic complexity is greater than 10.
+          Switch the tree, then select a bucket.
+        </p>
+        <div class="tabs" role="tablist" aria-label="Complexity scan source">
+          <button type="button" role="tab" data-c001-scan="procnet" aria-selected="true">blood-procnet</button>
+          <button type="button" role="tab" data-c001-scan="urubu" aria-selected="false">urubu itself</button>
+        </div>
+        <div class="chart" id="c001-chart"></div>
+        <p class="readout" id="c001-readout">39 C001 measurements on blood-procnet. 1 above 10. Peak 21.</p>
+        <noscript>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="C001 buckets without JavaScript">
+            <table>
+              <caption>C001 buckets without JavaScript</caption>
+              <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
+              <tbody>
+                <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
+                <tr><td>urubu, 208 functions</td><td class="num">88</td><td class="num">74</td><td class="num">26</td><td class="num">14</td><td class="num">5</td><td class="num">1</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </noscript>
+
+        <h3>findings by family</h3>
+        <p>
+          Ordinary <code>check</code> on this checkout reported 198 findings:
+          195 warnings and 3 info.
+          The lexical scan includes test files.
+        </p>
+        <div class="tabs" role="tablist" aria-label="Finding scan source">
+          <button type="button" role="tab" data-family-scan="urubu" aria-selected="true">urubu itself</button>
+          <button type="button" role="tab" data-family-scan="procnet" aria-selected="false">blood-procnet</button>
+        </div>
+        <div class="chart" id="family-chart"></div>
+        <p class="readout" id="family-readout">198 findings from urubu check. Select a family.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
+          <table>
+            <caption>urubu check . on 27 December 2026</caption>
+            <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
+            <tbody>
+              <tr><td>C006 expression count</td><td class="num">60</td></tr>
+              <tr><td>C001 cyclomatic complexity</td><td class="num">46</td></tr>
+              <tr><td>C002 cognitive complexity</td><td class="num">42</td></tr>
+              <tr><td>C007 branch count</td><td class="num">38</td></tr>
+              <tr><td>A002 fan-out</td><td class="num">4</td></tr>
+              <tr><td>M001 thin wrapper</td><td class="num">2</td></tr>
+              <tr><td>C005 parameter count</td><td class="num">2</td></tr>
+              <tr><td>C003 nesting depth</td><td class="num">1</td></tr>
+              <tr><td>M003 module definitions</td><td class="num">1</td></tr>
+              <tr><td>R002 identifier-normalized clones</td><td class="num">1</td></tr>
+              <tr><td>R005 repeated call</td><td class="num">1</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>highest C001 values in Urubu</h3>
+        <p>The white tick marks the default limit of 10. Peak measured complexity is 41 in <code>snapshot_manifest</code>.</p>
+        <div class="chart" id="top-chart"></div>
+        <p class="readout" id="top-readout">Select a function.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Top C001 measurements">
+          <table>
+            <caption>Top C001 measurements from urubu stats . --select C001</caption>
+            <thead><tr><th>function</th><th>location</th><th class="num">actual</th><th class="num">limit</th></tr></thead>
+            <tbody>
+              <tr><td>snapshot_manifest</td><td>snapshot.blood:87</td><td class="num">41</td><td class="num">10</td></tr>
+              <tr><td>snapshot_index</td><td>snapshot.blood:152</td><td class="num">28</td><td class="num">10</td></tr>
+              <tr><td>source_header</td><td>source.blood:118</td><td class="num">25</td><td class="num">10</td></tr>
+              <tr><td>commented_code</td><td>maintain.blood:59</td><td class="num">24</td><td class="num">10</td></tr>
+              <tr><td>source_body</td><td>source.blood:162</td><td class="num">22</td><td class="num">10</td></tr>
+              <tr><td>dep_symbols</td><td>dependency.blood:132</td><td class="num">21</td><td class="num">10</td></tr>
+              <tr><td>simple_helper</td><td>abstraction.blood:78</td><td class="num">20</td><td class="num">10</td></tr>
+              <tr><td>simple_expression</td><td>abstraction.blood:95</td><td class="num">20</td><td class="num">10</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>hotspots on this checkout</h3>
+        <p><code>./urubu hotspots .</code> reported two findings, both on <code>compiler.blood</code>:</p>
+        <div class="finding">
+          compiler.blood: warning [H004] compiler.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
+          compiler.blood: warning [H005] compiler.blood: 11 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 110, limit 100)
+        </div>
+        <p>
+          H004 counts more than 10 touches in the last 100 non-merge commits, without following renames.
+          H005 multiplies those touches by peak current function complexity.
+          Churn uses available history, so shallow clones can undercount it.
+        </p>
+      </section>
+
+      <section class="section" id="evidence">
+        <h2>what a scan reads</h2>
+        <p>
+          Urubu is a local command-line analyzer.
+          It is not a compiler, formatter, refactoring agent or hosted service.
+          It must not execute the analyzed application or send its source to a service.
+          There is no composite quality score.
+        </p>
+        <div class="pipeline">
+          <div class="step">
+            <b>1 root</b>
+            <p>Resolve the package or workspace root and read optional urubu.json.</p>
+          </div>
+          <div class="step">
+            <b>2 compiler</b>
+            <p>For Blood 0.0.25: blood --json lint --dead, and blood --json map --outline. Ranked hotspots are not a complete inventory.</p>
+          </div>
+          <div class="step">
+            <b>3 source and Git</b>
+            <p>Lexical and Git evidence. Ignore build output, VCS metadata and compiler stores. Never follow directory symlink loops.</p>
+          </div>
+          <div class="step">
+            <b>4 findings</b>
+            <p>Normalize to project-relative findings. Apply configuration, suppressions, scope and baseline. A missing fact is not zero.</p>
+          </div>
+        </div>
+        <p>
+          Scans require valid compiler data even for a source-only selection.
+          The lexical scan skips hidden paths, symlinks, build, target, vendor and manifests.
+          A failed collector, missing required field or partial analysis is an error, not a clean run.
+        </p>
+        <p>
+          This repository currently holds 47 <code>.blood</code> files besides the package manifest:
+          28 production files and 19 test files, 5,274 lines together.
+        </p>
+      </section>
+
+      <section class="section" id="rules">
+        <h2>41 implemented checks</h2>
+        <p>
+          Numeric limits are defaults, not universal quality standards.
+          A finding is a review prompt, not proof that it is safe to remove or merge code.
+          SPEC.md records further design targets; only rules with executable tests are listed here.
+        </p>
+        <div class="tabs" role="tablist" aria-label="Rule family">
+          <button type="button" role="tab" data-rule-family="*" aria-selected="true">all</button>
+          <button type="button" role="tab" data-rule-family="D" aria-selected="false">dead</button>
+          <button type="button" role="tab" data-rule-family="C" aria-selected="false">complexity</button>
+          <button type="button" role="tab" data-rule-family="R" aria-selected="false">duplicates</button>
+          <button type="button" role="tab" data-rule-family="A" aria-selected="false">architecture</button>
+          <button type="button" role="tab" data-rule-family="M" aria-selected="false">smells</button>
+          <button type="button" role="tab" data-rule-family="H" aria-selected="false">history</button>
+        </div>
+        <div class="rule-list" id="rule-list">
+          <article data-family="D"><span class="id">D001</span><p>Unreachable definition. Verify entry points before removing dead code.</p></article>
+          <article data-family="D"><span class="id">D002</span><p>Reachable only from tests. Consider moving the helper to test code.</p></article>
+          <article data-family="D"><span class="id">D003</span><p>Connected group of unreachable functions. Review their shared entry points together.</p></article>
+          <article data-family="D"><span class="id">D004</span><p>All production definitions in a non-entry module are unreachable. Check application wiring.</p></article>
+          <article data-family="D"><span class="id">D005</span><p>Explicitly public function in an executable is unreachable or used only by tests. Verify intended callers.</p></article>
+          <article data-family="D"><span class="id">D006</span><p>No observed use of a direct local workspace dependency. Check for implicit uses and intended wiring.</p></article>
+          <article data-family="C"><span class="id">C001</span><p>Cyclomatic complexity &gt; 10. Extract independent decisions.</p></article>
+          <article data-family="C"><span class="id">C002</span><p>Cognitive complexity &gt; 15. Simplify nested control flow.</p></article>
+          <article data-family="C"><span class="id">C003</span><p>Nesting depth &gt; 4. Prefer guard clauses.</p></article>
+          <article data-family="C"><span class="id">C004</span><p>Function length &gt; 60 lines. Extract a cohesive operation.</p></article>
+          <article data-family="C"><span class="id">C005</span><p>Parameter count &gt; 6. Group related inputs.</p></article>
+          <article data-family="C"><span class="id">C006</span><p>Expression count &gt; 100. Split the function into smaller steps.</p></article>
+          <article data-family="C"><span class="id">C007</span><p>Branch count &gt; 8. Consider a table or simpler predicates.</p></article>
+          <article data-family="R"><span class="id">R001</span><p>Identical bodies of at least 50 tokens. Consider sharing the implementation.</p></article>
+          <article data-family="R"><span class="id">R002</span><p>Identifier-normalized clones of at least 50 tokens. Check for shared logic.</p></article>
+          <article data-family="R"><span class="id">R003</span><p>Identical nontrivial bodies of 15 to 49 tokens, capped by the R001 limit. Check whether sharing improves clarity.</p></article>
+          <article data-family="R"><span class="id">R004</span><p>Bodies of 80 to 16384 tokens with at least 90% five-token similarity. Check for shared logic.</p></article>
+          <article data-family="R"><span class="id">R005</span><p>A call of at least 12 tokens appears &gt; 2 times in one function. Check side effects before extracting.</p></article>
+          <article data-family="A"><span class="id">A001</span><p>Dependency cycle. Separate shared concerns to break the cycle.</p></article>
+          <article data-family="A"><span class="id">A002</span><p>Fan-out &gt; 15 callees. Review mixed responsibilities.</p></article>
+          <article data-family="A"><span class="id">A003</span><p>Fan-in &gt; 25 callers. Review change impact before editing.</p></article>
+          <article data-family="A"><span class="id">A004</span><p>Dependencies on &gt; 10 modules. Review module coupling.</p></article>
+          <article data-family="A"><span class="id">A005</span><p>Forbidden module dependency. Respect configured architecture boundaries.</p></article>
+          <article data-family="A"><span class="id">A006</span><p>Acyclic dependency chain &gt; 6 modules. Review excessive layering.</p></article>
+          <article data-family="A"><span class="id">A007</span><p>Isolated module in a multi-module application. Check application wiring.</p></article>
+          <article data-family="M"><span class="id">M001</span><p>Possible thin wrapper. Verify that the abstraction adds value.</p></article>
+          <article data-family="M"><span class="id">M002</span><p>File length &gt; 500 lines. Split by responsibility.</p></article>
+          <article data-family="M"><span class="id">M003</span><p>Module size &gt; 100 definitions. Consider a separate module.</p></article>
+          <article data-family="M"><span class="id">M004</span><p>Module with &gt; 50 explicitly public declarations. Review the API surface.</p></article>
+          <article data-family="M"><span class="id">M005</span><p>Small private expression helper with one caller. Check whether its name clarifies the expression.</p></article>
+          <article data-family="M"><span class="id">M006</span><p>More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation.</p></article>
+          <article data-family="M"><span class="id">M007</span><p>Consecutive commented-out statements. Remove stale code or mark as an example.</p></article>
+          <article data-family="M"><span class="id">M008</span><p>TODO or FIXME comment. Resolve or track the outstanding work.</p></article>
+          <article data-family="M"><span class="id">M009</span><p>An if contains only another if, without else branches or bindings. Consider combining their conditions.</p></article>
+          <article data-family="H"><span class="id">H001</span><p>Complexity increased by &gt; 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.</p></article>
+          <article data-family="H"><span class="id">H002</span><p>An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.</p></article>
+          <article data-family="H"><span class="id">H003</span><p>Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.</p></article>
+          <article data-family="H"><span class="id">H004</span><p>File touched &gt; 10 times in the last 100 non-merge commits. Review churn.</p></article>
+          <article data-family="H"><span class="id">H005</span><p>Touches times peak cyclomatic complexity &gt; 100. Prioritize simplification.</p></article>
+          <article data-family="H"><span class="id">H006</span><p>Net growth &gt; 100 lines. Check whether the file should be split.</p></article>
+          <article data-family="H"><span class="id">H007</span><p>Net growth &gt; 5 public declarations. Review the expanded API.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="commands">
+        <h2>commands</h2>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu commands">
+          <table>
+            <thead><tr><th>invocation</th><th>result</th></tr></thead>
+            <tbody>
+              <tr><td><code>check [PATH]</code></td><td>All ordinary checks. Running without arguments checks the current directory.</td></tr>
+              <tr><td><code>dead</code>, <code>complexity</code>, <code>duplicates</code>, <code>architecture</code>, <code>smells</code></td><td>Focus on one rule family.</td></tr>
+              <tr><td><code>stats</code></td><td>Show collected threshold metrics, including nonviolations.</td></tr>
+              <tr><td><code>hotspots</code></td><td>Churn and churn weighted by complexity for tracked files.</td></tr>
+              <tr><td><code>diff REV [PATH]</code></td><td>Findings in tracked files changed since REV, plus growth metrics.</td></tr>
+              <tr><td><code>diff REV [PATH] --compare</code></td><td>Also compare complexity, exact duplication and dead code with the old tree.</td></tr>
+              <tr><td><code>baseline create [PATH]</code></td><td>Record current findings, normally in PATH/urubu-baseline.json.</td></tr>
+              <tr><td><code>report [PATH]</code></td><td>Run a scan with the same gates and format options as check.</td></tr>
+              <tr><td><code>init [PATH]</code></td><td>Create a minimal urubu.json without replacing an existing file.</td></tr>
+              <tr><td><code>rules</code>, <code>explain ID</code>, <code>doctor</code></td><td>List rules, explain one rule or print local tool versions.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          Use <code>--select C,D001</code> for a family and a single ID,
+          <code>--ignore C003</code> to subtract a rule,
+          and <code>--severity warning</code> to hide info.
+          An explicit selection can re-enable a disabled rule; ignore wins.
+        </p>
+
+        <h3>configuration</h3>
+        <p>The default is urubu.json at the analyzed root. Use positive integer maxima. A clone limit of 59 reports bodies of 60 tokens or more.</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="config-json" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="config-json" role="region" aria-label="Example urubu.json" tabindex="0"><code>{
+  "project": { "exclude": ["generated/**", "**/*.gen.blood"] },
+  "rules": {
+    "C001": { "max": 12, "severity": "error" },
+    "D002": "off",
+    "R001": { "max": 59 },
+    "M008": "info"
+  },
+  "architecture": {
+    "boundaries": [
+      { "from": "domain", "forbid": ["http", "database"] }
+    ]
+  }
+}</code></pre>
+        </div>
+        <p>For a specific exception, place a comment on the target line or immediately before the next line of code. Give exact rule IDs and a nonempty reason:</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="ignore-line" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="ignore-line" role="region" aria-label="Suppression comment" tabindex="0"><code>// urubu:ignore C001,C007 - Keep protocol transitions together for review.</code></pre>
+        </div>
+
+        <h3>CI and regression checks</h3>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="ci-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="ci-cmd" role="region" aria-label="CI commands" tabindex="0"><code>./urubu baseline create .
+./urubu check . --baseline urubu-baseline.json --fail-on warning
+./urubu diff HEAD~1 . --format json
+./urubu report . --format sarif -o findings.sarif --fail-on never</code></pre>
+        </div>
+        <p>
+          Exit 0 means below the gate, 1 means findings at or above the gate,
+          and 2 means invalid usage, invalid data or failed analysis.
+          The default gate is error. <code>--fail-on never</code> disables only the findings gate.
+        </p>
+        <p>
+          Ordinary diff reports current findings in changed files.
+          To ask what actually got worse, request historical checks explicitly:
+        </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="compare-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="compare-cmd" role="region" aria-label="Historical comparison commands" tabindex="0"><code>./urubu diff HEAD~1 --compare
+./urubu diff HEAD~1 --select H001,H002,H003 --fail-on warning</code></pre>
+        </div>
+        <p>
+          On this checkout, <code>./urubu diff HEAD~1 . --fail-on never</code> reported 6 findings in files changed since the previous commit.
+          A changed file is not necessarily a regression.
+        </p>
+      </section>
+
+      <section class="section" id="limits">
+        <h2>limits worth knowing</h2>
+        <ul>
+          <li>Blood 0.0.25 can report an entire library as test-only because its consumers are outside the project. Urubu deliberately favors missing an unused export over falsely recommending removal.</li>
+          <li>C002 through C005 and C007 are token-based estimates. They are not a second Blood parser.</li>
+          <li>R004 can miss distant or edited clones. Never cache or remove a repeated call without checking side effects.</li>
+          <li>A005 stays off without a matching architecture boundary.</li>
+          <li>H001, H002 and H003 need an explicit selection or <code>--compare</code>, plus a revision. A refused comparison exits 2, not a clean 0.</li>
+          <li>JSON reports can contain source comments, identifiers and paths. Review before sharing.</li>
+          <li>There is no published installer in this repository. Build from source, or use <code>scripts/package.sh</code> to write a local archive under dist/.</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>Urubu 0.2.0 · scans captured 27 December 2026</span>
+      <span>
+        <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
+        ·
+        <a href="https://blood-lang.org/">blood-lang.org</a>
+      </span>
+    </footer>
+  </div>
+
+  <script src="./scan-data.js"></script>
+  <script src="./site.js"></script>
+</body>
+</html>
