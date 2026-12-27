@@ -1,0 +1,32 @@
+namespace urubu
+
+test "graph: reference multiplicity, self edges and duplicate pairs do not inflate coupling" {
+    let sizes = Map.new<str, u64>()
+    sizes.insert("app", 100)
+    let edges = [
+        ModuleEdge { from: "app", to: "db", count: 42 },
+        ModuleEdge { from: "app", to: "db", count: 42 },
+        ModuleEdge { from: "app", to: "app", count: 5 },
+        ModuleEdge { from: "app", to: "unused", count: 0 },
+    ]
+    let out: Vec<Finding> = []
+    module_metrics(sizes, edges, mut out)
+    assert out.len() == 3
+    assert out[0].rule == "A005" && out[0].symbol == "app" && out[0].message == "db"
+    assert out[0].actual == 42 && out[0].limit == 0
+    assert out[1].rule == "A004" && out[1].actual == 1
+    assert out[2].rule == "M003" && out[2].actual == out[2].limit
+}
+
+test "graph: distinct outgoing module and size thresholds" {
+    let sizes = Map.new<str, u64>()
+    sizes.insert("app", 101)
+    for count in [10u64, 11u64] {
+        let edges: Vec<ModuleEdge> = []
+        for i in 0..count { edges.push(ModuleEdge { from: "app", to: "dep/$i", count: 2 }) }
+        let out: Vec<Finding> = []
+        module_metrics(sizes, edges, mut out)
+        assert out[count].actual == count && out[count].limit == 10
+        assert out[count + 1].actual == 101 && out[count + 1].limit == 100
+    }
+}

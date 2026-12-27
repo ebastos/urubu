@@ -1,0 +1,50 @@
+namespace urubu
+
+const EDGE_LIMIT: u64 = 1_000_000
+
+@derive(std.Json)
+struct ModuleEdge {
+    from: str,
+    to: str,
+    count: u64,
+}
+
+@derive(Eq, Hash)
+priv struct ModulePair {
+    origin: str,
+    target: str,
+}
+
+priv fn module_metric(module: str, rule: str, label: str, actual: u64, limit: u64) -> Finding {
+    Finding {
+        rule: rule.clone(), path: module.clone(), line: 0, column: 0,
+        symbol: module.clone(), message: label.clone(), severity: "warning",
+        actual: actual, limit: limit,
+    }
+}
+
+// Blood's edge count measures references, not the number of distinct targets.
+// A005 is only a candidate: policy checks the (symbol, message) pair against
+// configured boundaries and replaces both strings before rendering.
+fn module_metrics(sizes: Map<str, u64>, edges: [ModuleEdge], mut findings: Vec<Finding>) {
+    let outgoing = Map.new<str, u64>()
+    let seen = Set.new<ModulePair>()
+    for edge in edges {
+        if edge.from == edge.to || edge.count == 0 { continue }
+        let pair = ModulePair { origin: edge.from.clone(), target: edge.to.clone() }
+        if !seen.insert(move pair) { continue }
+        let n = outgoing.lookup(edge.from) ?? 0u64
+        outgoing.insert(edge.from.clone(), n + 1)
+        findings.push(Finding {
+            rule: "A005", path: edge.from.clone(), line: 0, column: 0,
+            symbol: edge.from.clone(), message: edge.to.clone(), severity: "error",
+            actual: edge.count, limit: 0,
+        })
+    }
+    for name in sizes.keys_view() {
+        let size = sizes.lookup(name) ?? continue
+        let count = outgoing.lookup(name) ?? 0u64
+        findings.push(module_metric(name, "A004", "Distinct outgoing module dependencies", count, 10))
+        findings.push(module_metric(name, "M003", "Definitions in module", size, 100))
+    }
+}
