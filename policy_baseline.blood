@@ -76,23 +76,29 @@ pub fn filter_findings(policy: Policy, findings: Vec<Finding>, baseline: str) ->
     regressions(out, baseline)
 }
 
+/// Read one file's directives at most once; unreadable source caches no directives.
+priv fn cache_ignores(root: str, path: str, mut cache: Map<str, Map<u64, str>>) needs { std.sys.Fs } {
+    if cache.contains(path) { return }
+    let lines: Map<u64, str> = Map.new()
+    let text = std.sys.Fs.read_text(std.path.join(root, path)) ?? ""
+    collect_ignores(text, mut lines)
+    cache.insert(path.clone(), move lines)
+}
+
+priv fn suppressed(cache: Map<str, Map<u64, str>>, f: Finding) -> bool {
+    let lines = cache.get_view(f.path) ?? return false
+    let csv = lines.get_view(f.line) ?? return false
+    selectors(csv).contains(f.rule)
+}
+
 /// Missing/unreadable source cannot grant a suppression. Cache directives, not source.
 pub fn suppress_findings(root: str, findings: Vec<Finding>) -> Vec<Finding> needs { std.sys.Fs } {
     let cache: Map<str, Map<u64, str>> = Map.new()
     let out: Vec<Finding> = []
     for f in findings {
         if f.line > 0 {
-            if !cache.contains(f.path) {
-                let lines: Map<u64, str> = Map.new()
-                let text = std.sys.Fs.read_text(std.path.join(root, f.path)) ?? ""
-                collect_ignores(text, mut lines)
-                cache.insert(f.path.clone(), move lines)
-            }
-            if cache.get_view(f.path) is .Some(lines) {
-                if lines.get_view(f.line) is .Some(csv) {
-                    if selectors(csv).contains(f.rule) { continue }
-                }
-            }
+            cache_ignores(root, f.path, mut cache)
+            if suppressed(cache, f) { continue }
         }
         out.push(f.clone())
     }

@@ -68,6 +68,37 @@ test "policy: reasoned suppression applies only to the specified rule on its tar
     }
 }
 
+test "policy: suppression lookup requires cached path, line and matching selector" {
+    let cache: Map<str, Map<u64, str>> = Map.new()
+    let f = policy_fixture(11, 2)
+    assert !suppressed(cache, f)
+    let lines: Map<u64, str> = Map.new()
+    lines.insert(2, "c002, c001")
+    cache.insert(f.path.clone(), move lines)
+    assert suppressed(cache, f)
+    let other_line = policy_fixture(11, 3)
+    assert !suppressed(cache, other_line)
+    let other_rule = policy_fixture(11, 2)
+    other_rule.rule = "C003"
+    assert !suppressed(cache, other_rule)
+}
+
+test "policy: directive cache reads each path once and tolerates missing files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.write_text("/src/a.blood", "// urubu:ignore C001 - fixture\nfn f() {}\n")?
+        let cache: Map<str, Map<u64, str>> = Map.new()
+        cache_ignores("/", "src/missing.blood", mut cache)
+        let .Some(missing) = cache.get_view("src/missing.blood") else { assert false; return }
+        assert missing.is_empty()
+        cache_ignores("/", "src/a.blood", mut cache)
+        std.sys.write_text("/src/a.blood", "fn f() {}\n")?
+        cache_ignores("/", "src/a.blood", mut cache)
+        let .Some(lines) = cache.get_view("src/a.blood") else { assert false; return }
+        assert lines.len() == 1 && lines.contains(2)
+    }
+}
+
 test "policy: baseline ignores coordinates but preserves regressions and occurrence counts" {
     let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
     let base = encode_baseline([policy_fixture(13, 2)])
