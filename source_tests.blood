@@ -1,0 +1,100 @@
+namespace urubu
+
+priv fn source_rule(out: Vec<Finding>, rule: str) -> Vec<Finding> {
+    out.filter { f => f.rule == rule }
+}
+
+test "source analysis: decision weights, signature, generics, effects and comment markers" {
+    let text = r##"pub fn Box.run<T>(a: Map<str, T>, b: (u64, u64), c: str,)
+        needs { std.sys.Fs } fails { std.sys.IoError } ensures { n => n }
+    {
+        let ignored = "TODO if false { }"
+        // é FIXME: correct this
+        if a && b { while c { if d { call() } } } else { call() }
+        /* NOTTODO
+           TODO: remove */
+    }
+    fn next() { match n { .A => true, .B => false } }"##
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    assert source_file("test.blood", text, mut clones, mut out) == ""
+    assert source_rule(out, "C002")[0].actual == 8
+    assert source_rule(out, "C003")[0].actual == 3
+    assert source_rule(out, "C004")[0].actual == 9
+    assert source_rule(out, "C005")[0].actual == 3
+    assert source_rule(out, "C005")[0].symbol == "Box.run"
+    assert source_rule(out, "C005")[1].actual == 0
+    assert source_rule(out, "C007")[0].actual == 4
+    assert source_rule(out, "C007")[1].actual == 3
+    assert source_rule(out, "M002")[0].actual == 10
+    let notes = source_rule(out, "M008")
+    assert notes.len() == 2
+    assert notes[0].line == 5 && notes[0].column == 14
+    assert notes[1].line == 8
+}
+
+test "source analysis: duplicate threshold, literals, consistent renaming and exact priority" {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let body = ""
+    for _ in 0..12 { body.push("x = x + ") }
+    for path in ["a", "b"] {
+        assert source_file(path, "fn small() { $body 1 }", mut clones, mut out) == ""
+    }
+    body.push("x 1")
+    assert source_file("first", "fn f() { $body }", mut clones, mut out) == ""
+    assert source_file("second", "fn g() { /* skip */ $body }", mut clones, mut out) == ""
+    let renamed = body.replace("x", "y")
+    assert source_file("third", "fn h() { $renamed }", mut clones, mut out) == ""
+    let different = body.replace("1", "2")
+    assert source_file("fourth", "fn i() { $different }", mut clones, mut out) == ""
+    let inconsistent = body.replace("= x", "= z")
+    assert source_file("fifth", "fn j() { $inconsistent }", mut clones, mut out) == ""
+    let exact = source_rule(out, "R001")
+    let normalized = source_rule(out, "R002")
+    assert exact.len() == 1 && normalized.len() == 1
+    assert exact[0].actual == 50 && exact[0].path == "second"
+    assert normalized[0].path == "third" && normalized[0].message.contains("first:1")
+}
+
+test "source analysis: exclude before indexing and lower clone threshold" {
+    let config = r#"{"rules":{"R001":{"max":3}},"project":{"exclude":["generated/**"]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions { select: "R001" }) else { assert false; return }
+    provide { std.sys.MemFs } {
+        let root = "/test tree"
+        std.sys.Fs.make_dir_all("$root/generated")?
+        let body = "fn f() { return 1 + 2 }"
+        for file in ["generated/a.blood", "one.blood", "two.blood", "package.blood", "workspace.blood"] {
+            std.sys.write_text("$root/$file", body)?
+        }
+        let out: Vec<Finding> = []
+        assert analyze_sources(root, policy, mut out) == ""
+        assert source_rule(out, "M002").len() == 2
+        let .Ok(kept) = filter_findings(policy, out, "") else { assert false; return }
+        assert kept.len() == 1 && kept[0].path == "two.blood"
+        assert kept[0].limit == 3 && kept[0].message.contains("one.blood")
+        assert !analyze_sources("/missing", policy, mut out).is_empty()
+    }
+}
+
+test "source analysis: decisions at and beyond the configured defaults" {
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: "C,M002" }) else { assert false; return }
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let body = "if a { if b { if c { if d {} } } } if x {} if x {} if x {} if x {}"
+    let source = "fn f(a:A,b:B,c:C,d:D,e:E,f:F) { $body"
+    for _ in 0..59 { source.push("\n") }
+    source.push("}")
+    for _ in 0..440 { source.push("\n// line") }
+    assert source_file("limit", source, mut clones, mut out) == ""
+    let .Ok(at) = filter_findings(policy, out, "") else { assert false; return }
+    assert at.is_empty()
+    let longer = source.replace("f:F)", "f:F,g:G)").replace("if d {}", "if d {\n if e {} }")
+    assert source_file("over", longer, mut clones, mut out) == ""
+    let .Ok(over) = filter_findings(policy, out, "") else { assert false; return }
+    assert over.len() == 6
+    assert source_rule(over, "C002")[0].actual == 19
+    assert source_rule(over, "C007")[0].actual == 9
+    assert source_rule(over, "M002")[0].actual == 501
+    assert !source_file("bad", "fn broken() {", mut clones, mut out).is_empty()
+}

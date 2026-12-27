@@ -1,0 +1,107 @@
+namespace urubu
+
+fn maintain_file(path: str, scan: SourceScan, mut findings: Vec<Finding>) {
+    fragmentation(path, scan.tokens, mut findings)
+    commented_code(path, scan, mut findings)
+}
+
+/// Require a concentration of small helpers, not just a large file.
+/// Keep below-limit candidates so configured thresholds still apply.
+priv fn fragmentation(path: str, ts: Vec<SourceToken>, mut findings: Vec<Finding>) {
+    let total: u64 = 0
+    let tiny: u64 = 0
+    let first: u64 = 0
+    let i: u64 = 0
+    while i < ts.len() {
+        let start = i
+        i += 1
+        if ts[start].value != "fn" { continue }
+        let header = source_header(ts, start) ?? continue
+        let body = source_body(ts, header.open)
+        if body.end == ts.len() { break }
+        i = body.end + 1
+        total += 1
+        if start > 0 && ts[start - 1].value == "pub" { continue }
+        if body.branches != 0 || body.end - header.open > 13 || body.end == header.open + 1 { continue }
+        if ts[body.end].line - ts[header.open].line > 2 { continue }
+        if tiny == 0 { first = start }
+        tiny += 1
+    }
+    if tiny > 0 && tiny * 4 >= total * 3 {
+        findings.push(Finding { rule: "M006", severity: "info", path: path.clone(),
+            line: ts[first].line, column: ts[first].column, symbol: "",
+            message: "Tiny non-public functions dominate this file. Review whether related helpers belong together.",
+            actual: tiny, limit: 12 })
+    }
+}
+
+/// An assignment is required as evidence. Calls and returns alone are
+/// too easily confused with prose or lists of API signatures.
+priv fn assignment(ts: Vec<SourceToken>) -> bool {
+    if ts.len() < 3 || !ts[0].word { return false }
+    if ts[1].value == "=" && ts[2].value != "=" && ts[2].value != ">" { return true }
+    if ts[0].value != "let" || !ts[1].word { return false }
+    for i in 2..ts.len() - 1 {
+        if ts[i].value == "=" && ts[i + 1].value != "=" { return true }
+        if i == 2 && ts[i].value != ":" { return false }
+    }
+    false
+}
+
+priv fn code_statement(ts: Vec<SourceToken>) -> bool {
+    if ts.len() < 2 || !ts[0].word { return false }
+    if ts[0].value == "return" { return true }
+    let i: u64 = 1
+    while i + 1 < ts.len() && ts[i].value == "." && ts[i + 1].word { i += 2 }
+    i < ts.len() && ts[i].value == "(" && ts[ts.len() - 1].value == ")"
+}
+
+priv fn commented_code(path: str, scan: SourceScan, mut findings: Vec<Finding>) {
+    let code: u64 = 0
+    let first: u64 = 0
+    let run: u64 = 0
+    let anchored = false
+    let reported = false
+    let example = false
+    let fenced = false
+    for i in 0..scan.comments.len() {
+        let note = scan.comments[i]
+        if i == 0 || scan.comments[i - 1].line + 1 != note.line {
+            run = 0
+            example = false
+        }
+        while code < scan.tokens.len() && scan.tokens[code].line < note.line { code += 1 }
+        if !note.value.starts_with("//") || note.value.starts_with("///") || note.value.starts_with("//!") ||
+            (code < scan.tokens.len() && scan.tokens[code].line == note.line) {
+            run = 0
+            continue
+        }
+        let body = note.value[2..note.value.len()].trim()
+        if body.starts_with("```") || body.starts_with("~~~") {
+            fenced = !fenced
+            run = 0
+            continue
+        }
+        if fenced { continue }
+        if body.ends_with(":") { example = true }
+        if example { continue }
+        let statement = source_scan(body)
+        let anchor = assignment(statement.tokens)
+        if !anchor && !code_statement(statement.tokens) { run = 0; continue }
+        if run == 0 {
+            first = i
+            anchored = false
+            reported = false
+        }
+        run += 1
+        anchored = anchored || anchor
+        if run >= 2 && anchored && !reported {
+            let start = scan.comments[first]
+            findings.push(Finding { rule: "M007", severity: "info", path: path.clone(),
+                line: start.line, column: start.column, symbol: start.value.trim(),
+                message: "Possible commented-out statements. Remove stale code or mark it as an example.",
+                actual: 0, limit: 0 })
+            reported = true
+        }
+    }
+}

@@ -1,0 +1,65 @@
+namespace urubu
+
+struct SourceClones {
+    floor: u64 = 49
+    exact: Map<str, str> = Map.new()
+    renamed: Map<str, str> = Map.new()
+}
+
+priv fn clone_keyword(v: str) -> bool {
+    match v {
+        "if" | "else" | "return" | "while" | "loop" | "match" | "for" | "break" |
+        "continue" | "in" | "is" | "let" | "fn" | "mut" | "move" | "view" | "fail" |
+        "catch" | "try" | "provide" | "needs" | "fails" | "assert" | "defer" | "errdefer" |
+        "true" | "false" | "as" | "_" => true
+        _ => false
+    }
+}
+
+/// Length prefixes keep token boundaries unambiguous even inside literals.
+/// Number identifiers by first occurrence so repeated uses must agree.
+priv fn clone_keys(ts: Vec<SourceToken>, start: u64, end: u64) -> (str, str) {
+    let names: Map<str, u64> = Map.new()
+    let exact = ""
+    let renamed = ""
+    for i in start..end {
+        let v = ts[i].value
+        let token = "${v.len()}:$v"
+        exact.push(token)
+        let c = v.byte(0)
+        if ts[i].word && !(c >= '0' && c <= '9') && !clone_keyword(v) {
+            let id = names.lookup(v) ?? names.len()
+            if id == names.len() { names.insert(v.clone(), id) }
+            renamed.push("#$id;")
+        } else {
+            renamed.push(token)
+        }
+    }
+    (move exact, move renamed)
+}
+
+fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
+    mut clones: SourceClones, mut findings: Vec<Finding>) {
+    let count = stats.end - h.open - 1
+    if count <= clones.floor { return }
+    let (exact, renamed) = clone_keys(ts, h.open + 1, stats.end)
+    let line = ts[h.start].line
+    let here = "$path:$line (${h.name})"
+    let rule = "R001"
+    let other = ""
+    if clones.exact.lookup(exact) is .Some(first) {
+        other = first.clone()
+    } else {
+        clones.exact.insert(move exact, here.clone())
+        if clones.renamed.lookup(renamed) is .Some(first) {
+            rule = "R002"
+            other = first.clone()
+        } else {
+            clones.renamed.insert(move renamed, move here)
+            return
+        }
+    }
+    findings.push(Finding { rule: move rule, path: path.clone(), line: line, column: ts[h.start].column,
+        symbol: h.name.clone(), message: "Duplicate function body in tokens; first occurrence $other",
+        severity: "warning", actual: count, limit: 49 })
+}

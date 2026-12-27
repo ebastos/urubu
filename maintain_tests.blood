@@ -1,0 +1,58 @@
+namespace urubu
+
+priv fn maintain_candidates(text: str) -> Vec<Finding> {
+    let findings: Vec<Finding> = []
+    maintain_file("sample.blood", source_scan(text), mut findings)
+    findings
+}
+
+priv fn helper_sample(tiny: u64, exported: u64) -> str {
+    let text = "namespace sample\n"
+    for i in 0..tiny { text.push("priv fn small$i() -> u64 { $i }\n") }
+    for i in 0..exported { text.push("pub fn api$i() -> u64 { $i }\n") }
+    text
+}
+
+test "maintain M006: include 75 percent density, threshold is strictly greater than 12" {
+    let equal = maintain_candidates(helper_sample(12, 4))
+    assert equal.len() == 1
+    assert equal[0].rule == "M006"
+    assert equal[0].limit == 12
+    assert equal[0].actual == equal[0].limit
+    let over = maintain_candidates(helper_sample(13, 4))
+    assert over[0].actual == 13
+    assert over[0].line == 2
+    assert over[0].severity == "info"
+}
+
+test "maintain M006: exclude public APIs, decisions and lower concentrations" {
+    assert maintain_candidates(helper_sample(0, 20)).is_empty()
+    assert maintain_candidates(helper_sample(13, 5)).is_empty()
+    let text = helper_sample(12, 4)
+    text.push("fn branch(b: bool) -> u64 { if b { 1 } else { 2 } }")
+    assert maintain_candidates(text).is_empty()
+}
+
+test "maintain M007: one suggestion per contiguous code group" {
+    let text = "namespace sample\n  // let a: u64 = read()\n  // save(a)\n  // return a\n\n// x = load()\n// buf.push(x)"
+    let issues = maintain_candidates(text)
+    assert issues.len() == 2
+    assert issues[0].rule == "M007"
+    assert issues[0].line == 2
+    assert issues[0].column == 3
+    assert issues[1].line == 6
+}
+
+test "maintain M007: skip documentation and incomplete evidence" {
+    for text in [
+        "/// let a = 1\n/// return a",
+        "// ```blood\n// let a = 1\n// return a\n// ```",
+        "// Example:\n// let a = 1\n// return a",
+        "let x = 2 // let a = 1\n// return a",
+        "// let a = 1\n\n// return a",
+        "// x == 1\n// return x",
+        "// read()\n// write()",
+    ] {
+        assert maintain_candidates(text).is_empty()
+    }
+}
