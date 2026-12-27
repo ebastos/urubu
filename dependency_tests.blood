@@ -152,3 +152,36 @@ test "D006: dep_target_name keeps target functions and rejects other target defi
     stray.module = "other"
     assert dep_target_name(lib, stray).is_none()
 }
+
+test "D006: dep_implicit flags annotations, impls and services only" {
+    assert dep_implicit(source_scan("@derive(std.Json) struct A {}").tokens)
+    assert dep_implicit(source_scan("impl std.Show for A {}").tokens)
+    assert dep_implicit(source_scan("service Store {}").tokens)
+    assert !dep_implicit(source_scan("pub fn traits() -> u8 { 1 } // impl").tokens)
+    assert !dep_implicit(source_scan("").tokens)
+}
+
+test "D006: dep_unqualified collects words not followed by a dot" {
+    let names = dep_unqualified(source_scan("let live = obj.get(); live").tokens)
+    assert names.contains("live") && names.contains("get") && names.contains("let")
+    assert !names.contains("obj")
+    let tail = dep_unqualified(source_scan("a.b").tokens)
+    assert tail.contains("b") && !tail.contains("a")
+    assert dep_unqualified(source_scan("").tokens).is_empty()
+}
+
+test "D006: dep_ambiguous trusts only exact unshadowed sibling qualifiers" {
+    let e = DepEvidence { names: ["unused", "get"] }
+    assert e.alternatives.insert("live.get")
+    let ts = source_scan("live.get()").tokens
+    assert !dep_ambiguous(ts, 2, Set.new<str>(), mut e)
+    assert e.relied.contains("live")
+    let shadow = Set.new<str>()
+    assert shadow.insert("live")
+    let f = DepEvidence { names: ["unused", "get"], alternatives: e.alternatives.clone() }
+    assert dep_ambiguous(ts, 2, shadow, mut f) && f.relied.is_empty()
+    assert dep_ambiguous(source_scan("get()").tokens, 0, Set.new<str>(), mut f)
+    assert dep_ambiguous(source_scan("a.live.get()").tokens, 4, Set.new<str>(), mut f)
+    assert dep_ambiguous(source_scan("other.get()").tokens, 2, Set.new<str>(), mut f)
+    assert f.relied.is_empty()
+}

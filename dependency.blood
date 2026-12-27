@@ -203,27 +203,44 @@ fn dep_alternatives(owner: LocalPackage, packages: Vec<LocalPackage>, graph: Out
     result
 }
 
-fn dep_mentions(text: str, mut evidence: DepEvidence, library: bool) -> bool {
+// Library sources can be selected without naming the package.
+priv fn dep_implicit(ts: [SourceToken]) -> bool {
     let implicit: Vec<str> = ["@", "impl", "derive", "extern", "export", "trait", "service"]
-    let ts = source_scan(text).tokens
-    let unqualified = Set.new<str>()
+    for t in ts {
+        if implicit.contains(t.value) { return true }
+    }
+    false
+}
+
+// Words not followed by a dot may be local bindings that shadow a package.
+priv fn dep_unqualified(ts: [SourceToken]) -> Set<str> {
+    let result = Set.new<str>()
     for i in 0..ts.len() {
         if ts[i].word && (i + 1 == ts.len() || ts[i + 1].value != ".") {
-            let _ = unqualified.insert(ts[i].value.clone())
+            let _ = result.insert(ts[i].value.clone())
         }
     }
+    result
+}
+
+// A candidate name at ts[i] is safe only as qualifier.name where qualifier is
+// an unshadowed sibling with that exact function; record that sibling.
+priv fn dep_ambiguous(ts: [SourceToken], i: u64, unqualified: Set<str>, mut evidence: DepEvidence) -> bool {
+    if i < 2 || ts[i - 1].value != "." || (i >= 3 && ts[i - 3].value == ".") { return true }
+    let qualifier = ts[i - 2].value
+    if unqualified.contains(qualifier) || !evidence.alternatives.contains("$qualifier.${ts[i].value}") { return true }
+    let _ = evidence.relied.insert(qualifier.clone())
+    false
+}
+
+fn dep_mentions(text: str, mut evidence: DepEvidence, library: bool) -> bool {
+    let ts = source_scan(text).tokens
+    if library { return dep_implicit(ts) }
+    let unqualified = dep_unqualified(ts)
     for i in 0..ts.len() {
         let t = ts[i].value
-        if library {
-            if implicit.contains(t) { return true }
-        } else {
-            if t.starts_with("r#") || t.contains("$$") || t == evidence.names[0] { return true }
-            if !evidence.names.contains(t) { continue }
-            if i < 2 || ts[i - 1].value != "." || (i >= 3 && ts[i - 3].value == ".") { return true }
-            let qualifier = ts[i - 2].value
-            if unqualified.contains(qualifier) || !evidence.alternatives.contains("$qualifier.$t") { return true }
-            let _ = evidence.relied.insert(qualifier.clone())
-        }
+        if t.starts_with("r#") || t.contains("$$") || t == evidence.names[0] { return true }
+        if evidence.names.contains(t) && dep_ambiguous(ts, i, unqualified, mut evidence) { return true }
     }
     false
 }
