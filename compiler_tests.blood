@@ -17,7 +17,7 @@ test "compiler: malformed, partial and skipped reports never pass cleanly" {
 
 test "compiler: cycles, measured definitions and single-callee wrappers" {
     provide { std.sys.MemFs } {
-        let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"
+        let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"
         let out: Vec<Finding> = []
         assert decode_reports(".", graph, EMPTY_LINT_REPORT, mut out) == ""
         assert out[0].rule == "A001" && out[0].symbol == "src/a, src/b"
@@ -28,6 +28,24 @@ test "compiler: cycles, measured definitions and single-callee wrappers" {
         assert out[4].rule == "A003" && out[4].actual == 26
         assert out[5].actual == out[5].limit
         assert out[9].rule == "M001"
+    }
+}
+
+test "compiler: explicit public signature count excludes default and private definitions" {
+    provide { std.sys.MemFs } {
+        let item = "{\"name\":\"demo.item\",\"file\":\"sample.blood\",\"module\":\"demo\",\"kind\":\"const\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false,\"sig\":\"pub const item: u64\"}"
+        for n in [50u64, 51u64] {
+            let defs: Vec<str> = []
+            for i in 0..n { defs.push(item.replace("item", "item$i")) }
+            defs.push(item.replace("pub const", "const"))
+            defs.push(item.replace("pub const", "priv const"))
+            let graph = EMPTY_MAP_REPORT.replace("\"outline\":[]", "\"outline\":[${std.text.join(defs, ",")}]")
+            let out: Vec<Finding> = []
+            assert decode_reports(".", graph, EMPTY_LINT_REPORT, mut out) == ""
+            let metric = out[out.len() - 1]
+            assert metric.rule == "M004" && metric.symbol == "demo"
+            assert metric.actual == n && metric.limit == 50
+        }
     }
 }
 

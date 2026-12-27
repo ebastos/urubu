@@ -6,6 +6,7 @@ priv struct Definition {
     name: str,
     file: str,
     module: str,
+    sig: str,
     kind: str,
     cc: u64,
     exprs: u64,
@@ -99,9 +100,29 @@ fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) 
         let app = entry_present(std.sys.Fs.read_text("$root/package.blood") ?? "") &&
             !(std.sys.Fs.exists("$root/workspace.blood") ?? true)
         module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
+        explicit_api(outline.outline, mut findings)
         ""
     } catch {
         std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",
+    }
+}
+
+// Blood 0.0.25 labels unqualified and synthesized definitions "pub" in
+// visibility. Only count explicit modifiers preserved in outline signatures.
+priv fn explicit_api(defs: Vec<Definition>, mut findings: Vec<Finding>) {
+    let counts = Map.new<str, u64>()
+    for d in defs {
+        if !d.sig.starts_with("pub ") { continue }
+        let n = counts.lookup(d.module) ?? 0u64
+        counts.insert(d.module.clone(), n + 1)
+    }
+    for name in counts.keys_view() {
+        let total = counts.lookup(name) ?? continue
+        findings.push(Finding {
+            rule: "M004", path: name.clone(), line: 0, column: 0, symbol: name.clone(),
+            message: "Explicitly public declarations in module", severity: "warning",
+            actual: total, limit: 50,
+        })
     }
 }
 
