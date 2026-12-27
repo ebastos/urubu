@@ -237,8 +237,8 @@ test "snapshot_fill_batch extracts multiple blobs and rejects invalid, missing o
         let oid_a = snapshot_test_git(path, ["hash-object", "-w", "a"])?
         std.sys.write_text("$path/b", "fn helper() -> u64 { 1 }\n")?
         let oid_b = snapshot_test_git(path, ["hash-object", "-w", "b"])?
-        std.sys.Fs.write("$path/nul", [97u8, 0u8, 98u8])?
-        let oid_nul = snapshot_test_git(path, ["hash-object", "-w", "nul"])?
+        std.sys.Fs.write("$path/zero_byte", [97u8, 0u8, 98u8])?
+        let oid_nul = snapshot_test_git(path, ["hash-object", "-w", "zero_byte"])?
         std.sys.Fs.write("$path/badutf8", [255u8, 254u8])?
         let oid_utf8 = snapshot_test_git(path, ["hash-object", "-w", "badutf8"])?
         std.sys.write_text("$path/badman", "Package { src: \"/tmp\" }")?
