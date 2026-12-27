@@ -39,13 +39,22 @@ test "CLI refuses source, config and ambiguous output destinations" {
     assert parse_cli(["baseline", "create", "--baseline", "a", "-o", "b"]).is_err()
 }
 
-test "CLI creates files exclusively even with symlink-like paths from arguments" {
+test "create_new_file creates files exclusively even with symlink-like paths from arguments" {
     provide { std.sys.MemFs } {
         std.sys.write_text("/out", "old")?
-        assert (try cli_create("/out", "new")).is_err()
+        assert (try create_new_file("/out", "new")).is_err()
         assert std.sys.Fs.read_text("/out")? == "old"
-        cli_create("/new", "new")?
+        create_new_file("/new", "new")?
         assert std.sys.Fs.read_text("/new")? == "new"
+    }
+}
+
+test "create_new_file writes empty content and refuses a second create" {
+    provide { std.sys.MemFs } {
+        create_new_file("/empty", "")?
+        assert std.sys.Fs.read_text("/empty")? == ""
+        assert (try create_new_file("/empty", "x")).is_err()
+        assert std.sys.Fs.read_text("/empty")? == ""
     }
 }
 

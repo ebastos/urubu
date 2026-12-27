@@ -24,7 +24,7 @@ fn snapshot_populate(root: str, tree: str, move dir: std.r#test.TempDir) -> Resu
     let snap = Snapshot { root: "$path/source", store: "$path/urubu-store", dir: move dir }
     // Stop compiler workspace discovery before reaching an unrelated
     // workspace above TMPDIR. This parent never claims the source package.
-    let fence = try snapshot_write("$path/workspace.blood", "Workspace { members: [] }\n")
+    let fence = try create_new_file("$path/workspace.blood", "Workspace { members: [] }\n")
     let problem = if fence.is_ok() { snapshot_fill(root, tree, snap.root) } else { "cannot isolate historical workspace" }
     if !problem.is_empty() {
         let cleanup = snapshot_close(move snap)
@@ -136,13 +136,6 @@ fn snapshot_manifest(s: str, manifest: str, packages: Set<str>) -> bool {
     true
 }
 
-priv fn snapshot_write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .CreateNew)?
-    let result = try std.sys.Fs.write_all(fd, text)
-    std.sys.Fs.close(move fd)?
-    if result is .Err(e) { fail e }
-}
-
 struct SnapshotFile {
     path: str,
     oid: str,
@@ -213,7 +206,7 @@ priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs
         let path = std.path.join(dest, file.path)
         let parent = std.path.parent(path) ?? return "invalid historical destination"
         std.sys.Fs.make_dir_all(parent) ?? return "cannot create historical directory"
-        snapshot_write(path, text) ?? return "cannot create historical file: ${file.path}"
+        create_new_file(path, text) ?? return "cannot create historical file: ${file.path}"
     }
     ""
 }

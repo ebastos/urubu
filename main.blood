@@ -35,13 +35,14 @@ priv fn cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
 
 priv fn cli_emit(opts: Cli, content: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     if opts.output != "" && opts.output != "-" {
-        cli_create(opts.output, content)?
+        create_new_file(opts.output, content)?
     } else if !opts.quiet {
         std.sys.Stdio.write_out(content)?
     }
 }
 
-priv fn cli_create(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+// Create a new file exclusively; never truncate or follow an existing path.
+priv fn create_new_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .CreateNew)?
     let result = try std.sys.Fs.write_all(fd, content)
     std.sys.Fs.close(move fd)?
@@ -180,7 +181,7 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
             opts.baseline.clone()
         } else { std.path.join(opts.root, "urubu-baseline.json") }
         if path == "-" { std.sys.Stdio.write_out(encode_baseline(findings))? }
-        else { cli_create(path, encode_baseline(findings))? }
+        else { create_new_file(path, encode_baseline(findings))? }
         return 0
     }
     if !opts.quiet || opts.output != "" { cli_emit(opts, render(findings, opts.format))? }
@@ -221,7 +222,7 @@ priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.St
         },
         "doctor" => match cli_doctor() { .Ok(out) => out, .Err(e) => return cli_error(e) },
         "init" => {
-            cli_create(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
+            create_new_file(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
             "Created $config\n"
         },
         _ => return cli_scan(opts, config)?,
