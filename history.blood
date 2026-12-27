@@ -212,11 +212,97 @@ priv fn history_before(root: str, change: RawChange, comparing: bool) -> Result<
     history_git(root, ["cat-file", "blob", change.blob.clone()], comparing)
 }
 
+priv fn history_read_line(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, pos: u64) -> Option<u64> {
+    loop {
+        let view = buf.view_of()
+        let nl = std.bytes.find_byte(view, pos, view.len, '\n')
+        if nl < view.len { return .Some(nl) }
+        let n = (try child.read_stdout_some(mut buf)).ok() ?? return .None
+        if n == 0 { return .None }
+    }
+}
+
+priv fn history_read_bytes(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, want: u64) -> bool {
+    while buf.len() < want {
+        let n = (try child.read_stdout_some(mut buf)).ok() ?? return false
+        if n == 0 { return false }
+    }
+    true
+}
+
+priv fn history_batch_feed(mut child: std.sys.IoChild, changes: [RawChange]) -> bool needs { std.sys.Process } {
+    let input = std.bytes.Bytes.with_capacity(changes.len() * 65)
+    for change in changes {
+        if change.status == "A" { continue }
+        input.push_str(change.blob)
+        input.push_byte('\n')
+    }
+    if (try child.write_all(input.view_of())).is_err() { return false }
+    child.close_stdin()
+    true
+}
+
+priv fn history_batch_record(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, mut pos: u64, blob: str) -> Result<str, str> {
+    let nl = history_read_line(mut child, mut buf, pos) ?? return .Err("git cat-file failed: incomplete batch header")
+    let header = (try buf.to_str_range(pos, nl)).ok() ?? return .Err("git cat-file failed: invalid UTF-8 header")
+    let parts = header.split(" ")
+    if parts.len() != 3 || parts[0] != blob || parts[1] != "blob" {
+        return .Err("git cat-file failed: missing blob $blob")
+    }
+    let size = std.num.parse_u64(parts[2]) ?? return .Err("git cat-file failed: invalid blob size")
+    let start = nl + 1
+    let end = start + size
+    if !history_read_bytes(mut child, mut buf, end + 1) || buf.byte(end) != '\n' {
+        return .Err("git cat-file failed: truncated blob")
+    }
+    let text = (try buf.to_str_range(start, end)).ok() ?? return .Err("git cat-file failed: invalid UTF-8 blob")
+    pos = end + 1
+    if pos == buf.len() { buf.clear(); pos = 0 } else if pos >= 65536 { buf.consume(pos); pos = 0 }
+    .Ok(move text)
+}
+
+priv fn history_batch_before(root: str, changes: [RawChange], comparing: bool, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    let cmd = match history_command(root, ["cat-file", "--batch", "--buffer"], comparing) {
+        .Ok(command) => command,
+        .Err(issue) => return move issue,
+    }
+    let child = (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok() ?? return "cannot run git in $root"
+    if !history_batch_feed(mut child, changes) {
+        std.sys.IoChild.abort(move child)
+        return "git cat-file failed: broken pipe"
+    }
+    let buf = std.bytes.Bytes.with_capacity(65536)
+    let pos: u64 = 0
+    for change in changes {
+        let before = if change.status == "A" { "" } else {
+            match history_batch_record(mut child, mut buf, mut pos, change.blob) {
+                .Ok(text) => text,
+                .Err(reason) => { std.sys.IoChild.abort(move child); return reason },
+            }
+        }
+        let after = std.sys.Fs.read_text(std.path.join(root, change.path)) ?? {
+            std.sys.IoChild.abort(move child)
+            return "cannot read changed source: ${change.path}"
+        }
+        history_growth(change.path, before, after, mut findings)
+    }
+    let extra = pos < buf.len() || ((try child.read_stdout_some(mut buf)).ok() ?? 1) != 0
+    let exit = (try std.sys.IoChild.close_exit(move child)).ok()
+    if extra || !(exit is .Some(.Code { code: 0 })) { return "git cat-file failed" }
+    ""
+}
+
 fn history_changes(root: str, raw: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     let changes = match history_raw(raw) {
         .Ok(list) => list,
         .Err(reason) => return reason.clone(),
     }
+    let blobs: u64 = 0
+    for change in changes {
+        if change.status != "A" { blobs += 1 }
+    }
+    if blobs > 1 { return history_batch_before(root, changes, comparing, mut findings) }
     for change in changes {
         let before = match history_before(root, change, comparing) {
             .Ok(text) => text,

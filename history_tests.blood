@@ -224,3 +224,43 @@ test "history: recent churn counts tracked sources in a disposable repository" {
         assert findings[0].actual == 1
     }
 }
+
+test "history: batched growth reads multiple modified, renamed and added files and rejects bad blobs" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-git-batch")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        let base_old = "namespace sample\n"
+        for i in 0..20 { base_old.push("fn keep$i() -> u64 { $i }\n") }
+        std.sys.write_text("$root/a.blood", "namespace sample\npub fn a0() {}\n")?
+        std.sys.write_text("$root/old.blood", base_old)?
+        let _ = snapshot_test_git(root, ["add", "a.blood", "old.blood"])?
+        let tree = snapshot_test_git(root, ["write-tree"])?
+        let grown = "namespace sample\n"
+        for i in 0..7 { grown.push("pub fn a$i() {}\n") }
+        std.sys.write_text("$root/a.blood", grown)?
+        let _ = snapshot_test_git(root, ["mv", "old.blood", "renamed.blood"])?
+        let renamed_body = base_old.clone()
+        for _ in 0..5 { renamed_body.push("\n") }
+        std.sys.write_text("$root/renamed.blood", renamed_body)?
+        let long_body = "namespace sample\n"
+        for _ in 0..105 { long_body.push("\n") }
+        std.sys.write_text("$root/added.blood", long_body)?
+        let _ = snapshot_test_git(root, ["add", "a.blood", "renamed.blood", "added.blood"])?
+        let findings: Vec<Finding> = []
+        assert history(root, tree, false, mut findings) == ""
+        assert findings.filter { f => f.rule == "H007" && f.path == "a.blood" && f.actual == 6 }.len() == 1
+        assert findings.filter { f => f.rule == "H006" && f.path == "renamed.blood" && f.actual == 5 }.len() == 1
+        assert findings.filter { f => f.rule == "H006" && f.path == "added.blood" && f.actual == 106 }.len() == 1
+        // Missing blob in multi-file batch fails cleanly
+        let bad_raw = ":100644 100644 0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 M\0a.blood\0:100644 100644 0000000000000000000000000000000000000000 2222222222222222222222222222222222222222 M\0renamed.blood\0"
+        let err_out: Vec<Finding> = []
+        assert history_changes(root, bad_raw, false, mut err_out).contains("missing blob")
+        // Invalid UTF-8 blob in multi-file batch fails cleanly
+        std.sys.Fs.write("$root/rawbin", [255u8, 254u8])?
+        let bin_oid = snapshot_test_git(root, ["hash-object", "-w", "rawbin"])?
+        let bin_raw = ":100644 100644 $bin_oid $bin_oid M\0a.blood\0:100644 100644 $bin_oid $bin_oid M\0renamed.blood\0"
+        assert history_changes(root, bin_raw, false, mut err_out).contains("invalid UTF-8")
+    }
+}
