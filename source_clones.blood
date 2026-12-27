@@ -61,40 +61,57 @@ priv fn short_implementation(ts: Vec<SourceToken>, start: u64, end: u64) -> bool
     false
 }
 
+@derive(Copy)
+priv struct CloneEligibility {
+    short: bool
+    regular: bool
+}
+
+/// A low R002 threshold can put one body in both ranges. Prefer R003 for
+/// exact matches in that overlap, but still index distinct renamed bodies.
+priv fn clone_eligibility(clones: SourceClones, ts: Vec<SourceToken>, start: u64, end: u64) -> Option<CloneEligibility> {
+    let count = end - start
+    let short = count >= 15 && count <= clones.short_max && short_implementation(ts, start, end)
+    let regular = count > clones.floor || count >= 80
+    if !short && !regular { return .None }
+    .Some(CloneEligibility { short, regular })
+}
+
+priv fn clone_finding(path: str, h: SourceHeader, at: SourceToken, count: u64, rule: str, first: str) -> Finding {
+    if rule == "R003" {
+        return Finding { rule: "R003", path: path.clone(), line: at.line, column: at.column,
+            symbol: h.name.clone(), message: "Identical short implementation ($count tokens); first occurrence $first",
+            severity: "info", actual: 0, limit: 0 }
+    }
+    Finding { rule: rule.clone(), path: path.clone(), line: at.line, column: at.column,
+        symbol: h.name.clone(), message: "Duplicate function body in tokens; first occurrence $first",
+        severity: "warning", actual: count, limit: 49 }
+}
+
+priv fn regular_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
+    mut clones: SourceClones, mut findings: Vec<Finding>) {
+    let renamed = renamed_body_key(ts, h.open + 1, stats.end)
+    let at = ts[h.start]
+    if clones.renamed.lookup(renamed) is .Some(first) {
+        findings.push(clone_finding(path, h, at, stats.end - h.open - 1, "R002", first))
+        return
+    }
+    clones.renamed.insert(move renamed, "$path:${at.line} (${h.name})")
+    similar_body(path, h, stats, ts, mut clones.similar, mut findings)
+}
+
 fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
     mut clones: SourceClones, mut findings: Vec<Finding>) {
-    let count = stats.end - h.open - 1
     repeated_calls(path, h, stats, ts, mut findings)
-    let short = count >= 15 && count <= clones.short_max && short_implementation(ts, h.open + 1, stats.end)
-    let regular = count > clones.floor || count >= 80
-    if !regular && !short { return }
-    let exact = exact_body_key(ts, h.open + 1, stats.end)
-    let line = ts[h.start].line
-    let here = "$path:$line (${h.name})"
-    let rule = "R001"
-    let other = ""
+    let start = h.open + 1
+    let eligible = clone_eligibility(clones, ts, start, stats.end) ?? return
+    let exact = exact_body_key(ts, start, stats.end)
+    let at = ts[h.start]
     if clones.exact.lookup(exact) is .Some(first) {
-        if short {
-            findings.push(Finding { rule: "R003", path: path.clone(), line: line, column: ts[h.start].column,
-                symbol: h.name.clone(), message: "Identical short implementation ($count tokens); first occurrence $first",
-                severity: "info", actual: 0, limit: 0 })
-            return
-        }
-        other = first.clone()
-    } else {
-        clones.exact.insert(move exact, here.clone())
-        if !regular { return }
-        let renamed = renamed_body_key(ts, h.open + 1, stats.end)
-        if clones.renamed.lookup(renamed) is .Some(first) {
-            rule = "R002"
-            other = first.clone()
-        } else {
-            clones.renamed.insert(move renamed, move here)
-            similar_body(path, h, stats, ts, mut clones.similar, mut findings)
-            return
-        }
+        let rule = if eligible.short { "R003" } else { "R001" }
+        findings.push(clone_finding(path, h, at, stats.end - start, rule, first))
+        return
     }
-    findings.push(Finding { rule: move rule, path: path.clone(), line: line, column: ts[h.start].column,
-        symbol: h.name.clone(), message: "Duplicate function body in tokens; first occurrence $other",
-        severity: "warning", actual: count, limit: 49 })
+    clones.exact.insert(move exact, "$path:${at.line} (${h.name})")
+    if eligible.regular { regular_clones(path, h, stats, ts, mut clones, mut findings) }
 }
