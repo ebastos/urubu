@@ -112,3 +112,21 @@ test "history: filter keys accept only safe driver settings" {
     assert !history_filter_key("filter.a=b.clean") && !history_filter_key("filter.a\n.clean")
     assert !history_filter_key("filter.a\r.clean") && !history_filter_key("")
 }
+
+test "history: peaks keep the highest C001 value per path" {
+    let findings: Vec<Finding> = []
+    assert history_peaks(findings).lookup("a.blood") == .None
+    for (rule, cc) in [("C001", 3u64), ("C001", 12u64), ("C001", 7u64), ("C002", 99u64)] {
+        findings.push(Finding { rule: rule.clone(), path: "a.blood", line: 1, column: 1,
+            symbol: "", severity: "warning", actual: cc, limit: 10, message: "" })
+    }
+    let peaks = history_peaks(findings)
+    assert peaks.lookup("a.blood") == .Some(12u64) && peaks.lookup("b.blood") == .None
+}
+
+test "history: counts skip non-source paths and empty fields" {
+    assert history_counts("").lookup("") == .None
+    let counts = history_counts("a.blood\0x.txt\0a.blood\0.hidden/b.blood\0\0c.blood\0")
+    assert counts.lookup("a.blood") == .Some(2u64) && counts.lookup("c.blood") == .Some(1u64)
+    assert counts.lookup("x.txt") == .None && counts.lookup(".hidden/b.blood") == .None
+}

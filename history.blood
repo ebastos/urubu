@@ -83,22 +83,34 @@ priv fn history_metric(rule: str, path: str, actual: u64, limit: u64, message: s
         severity: "warning", message: message.clone(), actual: actual, limit: limit }
 }
 
-fn history_touches(log: str, tracked: str, mut findings: Vec<Finding>) -> str {
-    if (!log.is_empty() && !log.ends_with("\0")) || (!tracked.is_empty() && !tracked.ends_with("\0")) {
-        return "incomplete git path list"
-    }
+// Peak cyclomatic complexity per path, from existing C001 findings.
+fn history_peaks(findings: Vec<Finding>) -> Map<str, u64> {
     let peaks = Map.new<str, u64>()
     for f in findings {
         if f.rule == "C001" && f.actual > (peaks.lookup(f.path) ?? 0u64) {
             peaks.insert(f.path.clone(), f.actual)
         }
     }
+    peaks
+}
+
+// Count NUL-separated log paths that name analyzable Blood sources.
+fn history_counts(log: str) -> Map<str, u64> {
     let counts = Map.new<str, u64>()
     for path in log.split("\0") {
         if !history_file(path) { continue }
         let n = counts.lookup(path) ?? 0u64
         counts.insert(path.clone(), n + 1)
     }
+    counts
+}
+
+fn history_touches(log: str, tracked: str, mut findings: Vec<Finding>) -> str {
+    if (!log.is_empty() && !log.ends_with("\0")) || (!tracked.is_empty() && !tracked.ends_with("\0")) {
+        return "incomplete git path list"
+    }
+    let peaks = history_peaks(findings)
+    let counts = history_counts(log)
     for path in tracked.split("\0") {
         let n = counts.lookup(path) ?? continue
         findings.push(history_metric("H004", path, n, 10,
