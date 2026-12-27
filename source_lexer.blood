@@ -99,48 +99,78 @@ priv fn source_block_end(s: str, at: u64) -> u64 {
     s.len()
 }
 
+@derive(Copy)
+priv enum SourceKind { Space, Comment, Word, Other }
+
+priv fn source_line_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+priv fn source_word_end(s: str, start: u64, next: u8) -> u64 {
+    let i = start
+    if s.byte(start) == 'r' && next == '#' { i += 2 }
+    while i < s.len() && source_word(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn source_pair(c: u8, next: u8) -> bool {
+    match c {
+        '&' => next == '&'
+        '|' => next == '|'
+        '-' | '=' => next == '>'
+        _ => false
+    }
+}
+
+/// Recognize raw and prefixed strings before identifiers. In particular,
+/// r#name is one word, while r#"name"# is one literal.
+priv fn source_literal_end(s: str, at: u64, next: u8) -> u64 {
+    match s.byte(at) {
+        'r' => source_raw_end(s, at)
+        'b' | 'c' if next == '"' => source_quote_end(s, at + 1, 0)
+        '"' | '\'' => source_quote_end(s, at, 0)
+        _ => at
+    }
+}
+
+priv fn source_span(s: str, at: u64) -> (u64, SourceKind) {
+    let c = s.byte(at)
+    if c <= ' ' { return (at + 1, .Space) }
+    let next: u8 = if at + 1 < s.len() { s.byte(at + 1) } else { 0 }
+    if c == '/' {
+        if next == '/' { return (source_line_end(s, at), .Comment) }
+        if next == '*' { return (source_block_end(s, at), .Comment) }
+    }
+    let literal = source_literal_end(s, at, next)
+    if literal > at { return (literal, .Other) }
+    if source_word(c) { return (source_word_end(s, at, next), .Word) }
+    if source_pair(c, next) { return (at + 2, .Other) }
+    (at + 1, .Other)
+}
+
+/// Offsets are bytes; displayed columns count Unicode scalar values.
+priv fn source_advance(s: str, start: u64, end: u64, mut line: u64, mut column: u64) {
+    for p in start..end {
+        if s.byte(p) == '\n' { line += 1; column = 1 }
+        else if s.is_char_boundary(p) { column += 1 }
+    }
+}
+
 fn source_scan(s: str) -> SourceScan {
     let scan = SourceScan {}
     let i: u64 = 0
     let line: u64 = 1
     let column: u64 = 1
     while i < s.len() {
-        let c = s.byte(i)
-        if c <= ' ' {
-            i += 1
-            if c == '\n' { line += 1; column = 1 } else { column += 1 }
-            continue
+        let (end, kind) = source_span(s, i)
+        if !(kind is .Space) {
+            let tok = SourceToken { value: s[i..end].clone(), line: line, column: column, word: kind is .Word }
+            if kind is .Comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }
         }
-        let at = i
-        let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
-        let comment = c == '/' && (next == '/' || next == '*')
-        let raw = if c == 'r' { source_raw_end(s, i) } else { i }
-        let prefixed = (c == 'b' || c == 'c') && next == '"'
-        let word = raw == i && !prefixed && source_word(c)
-        if comment && next == '/' {
-            while i < s.len() && s.byte(i) != '\n' { i += 1 }
-        } else if comment {
-            i = source_block_end(s, i)
-        } else if raw > i {
-            i = raw
-        } else if prefixed {
-            i = source_quote_end(s, i + 1, 0)
-        } else if c == '"' || c == '\'' {
-            i = source_quote_end(s, i, 0)
-        } else if word {
-            if c == 'r' && next == '#' { i += 2 }
-            while i < s.len() && source_word(s.byte(i)) { i += 1 }
-        } else {
-            i += 1
-            if (c == '&' && next == '&') || (c == '|' && next == '|') ||
-                ((c == '-' || c == '=') && next == '>') { i += 1 }
-        }
-        let tok = SourceToken { value: s[at..i].clone(), line: line, column: column, word: word }
-        if comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }
-        for p in at..i {
-            if s.byte(p) == '\n' { line += 1; column = 1 }
-            else if s.is_char_boundary(p) { column += 1 }
-        }
+        source_advance(s, i, end, mut line, mut column)
+        i = end
     }
     scan.lines = if column == 1 { line - 1 } else { line }
     scan
