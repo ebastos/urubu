@@ -1,6 +1,6 @@
 Package {
     name: "urubu"
-    version: "0.2.2"
+    version: "0.2.3"
     src: "."
     entry: "urubu.main"
     caps: [.Fs, .Process, .Stdio, .Env]
