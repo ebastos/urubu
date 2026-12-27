@@ -142,6 +142,42 @@ struct SnapshotFile {
     size: u64,
 }
 
+// Classify a historical path: .Ok(true) to copy, .Ok(false) to skip a
+// non-input, or .Err when a case variant could change what Blood reads.
+priv fn snapshot_input(path: str) -> Result<bool, str> {
+    let name = std.path.file_name(path) ?? return .Err("invalid historical Git path")
+    let lower = std.text.ascii_lower_str(name)
+    if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" { return .Ok(false) }
+    if !name.ends_with(".blood") && lower.ends_with(".blood") ||
+        (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name {
+        return .Err("ambiguous historical input name: $path")
+    }
+    .Ok(true)
+}
+
+// Validate ls-tree mode, type and object ID fields.
+priv fn snapshot_header(fields: Vec<str>, width: u64) -> str {
+    if fields.len() != 4 || (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" {
+        return "unsupported historical Git entry (symlink, submodule or nonregular file)"
+    }
+    if fields[2].len() != width || !snapshot_oid(fields[2]) { return "invalid historical blob ID" }
+    ""
+}
+
+// Parse one ls-tree entry: .Ok(.None) skips a non-input regular file.
+priv fn snapshot_entry(entry: str, width: u64) -> Result<Option<SnapshotFile>, str> {
+    let tab = entry.find("\t") ?? return .Err("invalid historical Git entry")
+    let fields = entry[0..tab].clone().split(" ")
+    let problem = snapshot_header(fields, width)
+    if !problem.is_empty() { return .Err(problem) }
+    let path = entry[tab + 1..entry.len()].clone()
+    if !snapshot_path(path) { return .Err("unsafe historical Git path") }
+    let wanted = snapshot_input(path)?
+    if !wanted { return .Ok(.None) }
+    let size = std.num.parse_u64(fields[3]) ?? return .Err("invalid historical blob size")
+    .Ok(.Some(SnapshotFile { path: path.clone(), oid: fields[2].clone(), size: size }))
+}
+
 fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str {
     if listing.is_empty() || !listing.ends_with("\0") { return "missing or incomplete historical Git tree" }
     let manifest = false
@@ -152,28 +188,15 @@ fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str
         if end - start > 1200 { return "oversized historical Git entry" }
         let entry = listing[start..end].clone()
         start = end + 1
-        let tab = entry.find("\t") ?? return "invalid historical Git entry"
-        let fields = entry[0..tab].clone().split(" ")
-        if fields.len() != 4 || (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" {
-            return "unsupported historical Git entry (symlink, submodule or nonregular file)"
-        }
-        if fields[2].len() != width || !snapshot_oid(fields[2]) { return "invalid historical blob ID" }
-        let path = entry[tab + 1..entry.len()].clone()
-        if !snapshot_path(path) { return "unsafe historical Git path" }
-        let name = std.path.file_name(path) ?? return "invalid historical Git path"
-        let lower = std.text.ascii_lower_str(name)
-        if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" { continue }
-        if !name.ends_with(".blood") && lower.ends_with(".blood") ||
-            (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name {
-            return "ambiguous historical input name: $path"
-        }
-        let size = std.num.parse_u64(fields[3]) ?? return "invalid historical blob size"
+        let parsed = match snapshot_entry(entry, width) { .Err(e) => return e, .Ok(f) => f }
+        let .Some(file) = parsed else { continue }
+        let size = file.size
         if size > 4_194_304 || total + size > 67_108_864 || files.len() >= 4096 {
             return "historical source exceeds snapshot limits"
         }
-        if path == "package.blood" || path == "workspace.blood" { manifest = true }
+        if file.path == "package.blood" || file.path == "workspace.blood" { manifest = true }
         total += size
-        files.push(SnapshotFile { path: path.clone(), oid: fields[2].clone(), size: size })
+        files.push(file)
     }
     if !manifest { return "historical tree has no package.blood or workspace.blood at scan root" }
     ""

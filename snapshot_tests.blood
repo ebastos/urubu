@@ -28,6 +28,53 @@ test "snapshot bounds and validates NUL framed ls-tree output" {
     }
 }
 
+test "snapshot_header accepts regular blobs and rejects other modes, types and IDs" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    assert snapshot_header(["100644", "blob", id.clone(), "1"], 40).is_empty()
+    assert snapshot_header(["100755", "blob", id.clone(), "x"], 40).is_empty()
+    let mode = "unsupported historical Git entry (symlink, submodule or nonregular file)"
+    assert snapshot_header(["100644", "blob", id.clone()], 40) == mode
+    assert snapshot_header(["100644", "blob", id.clone(), "1", "2"], 40) == mode
+    assert snapshot_header(["120000", "blob", id.clone(), "1"], 40) == mode
+    assert snapshot_header(["100644", "tree", id.clone(), "1"], 40) == mode
+    assert snapshot_header(["100644", "blob", id.clone(), "1"], 64) == "invalid historical blob ID"
+    assert snapshot_header(["100644", "blob", "HEAD", "1"], 4) == "invalid historical blob ID"
+}
+
+test "snapshot_entry parses regular inputs, skips others and reports the first problem" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    let .Ok(.Some(file)) = snapshot_entry("100755 blob $id 0\tdir a/main.blood", 40) else { assert false; return }
+    assert file.path == "dir a/main.blood" && file.oid == id && file.size == 0
+    let .Ok(skipped) = snapshot_entry("100644 blob $id x\tnotes.txt", 40) else { assert false; return }
+    assert skipped.is_none()
+    let cases = [
+        ("100644 blob $id 1 package.blood", "invalid historical Git entry"),
+        ("100644 blob $id\tpackage.blood", "unsupported historical Git entry (symlink, submodule or nonregular file)"),
+        ("120000 blob $id 1\tlink", "unsupported historical Git entry (symlink, submodule or nonregular file)"),
+        ("100644 blob $id 1\tpackage.blood", ""),
+        ("100644 blob ${id}0 1\tpackage.blood", "invalid historical blob ID"),
+        ("100644 blob $id 1\t../package.blood", "unsafe historical Git path"),
+        ("100644 blob $id 1\tPackage.blood", "ambiguous historical input name: Package.blood"),
+        ("100644 blob $id x\tpackage.blood", "invalid historical blob size"),
+    ]
+    for (entry, want) in cases {
+        let got = match snapshot_entry(entry, 40) { .Err(e) => e, .Ok(_) => "" }
+        assert got == want
+    }
+}
+
+test "snapshot_input keeps Blood inputs, skips others and refuses case variants" {
+    for path in ["main.blood", "a/package.blood", "workspace.blood", "package.lock", "x/blood-lint.json", "Main.blood"] {
+        assert snapshot_input(path) == .Ok(true)
+    }
+    for path in ["foo.txt", "README.md", "a/package.lock.bak", "blood-lint.jsonc"] {
+        assert snapshot_input(path) == .Ok(false)
+    }
+    for path in ["main.BLOOD", "a/Package.blood", "WORKSPACE.blood", "Package.lock", "Blood-Lint.json"] {
+        assert snapshot_input(path) == .Err("ambiguous historical input name: $path")
+    }
+}
+
 test "snapshot refuses remote sources, compiler pins and escaping inputs" {
     let packages = Set.new<str>()
     let member = "app/package.blood"
