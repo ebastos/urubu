@@ -1,0 +1,136 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: 0.0.25
+
+jobs:
+  build:
+    name: build (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            archive: tar.gz
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            archive: tar.gz
+            sha256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+          - platform: macos-arm64
+            os: macos-14
+            archive: tar.gz
+            sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+          - platform: windows-x86_64
+            os: windows-2022
+            archive: zip
+            sha256: 5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          dir="$RUNNER_TEMP/blood"
+          mkdir -p "$dir"
+          cd "$dir"
+          file="blood-${BLOOD_VERSION}-${PLATFORM}.${ARCHIVE}"
+          curl -fsSL --retry 3 -o "$file" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/$file"
+          # Checksums from anomalyco/blood v0.0.25 SHA256SUMS.txt
+          if command -v sha256sum >/dev/null; then
+            echo "$SHA256  $file" | sha256sum -c -
+          else
+            echo "$SHA256  $file" | shasum -a 256 -c -
+          fi
+          if [ "$ARCHIVE" = zip ]; then unzip -q "$file"; else tar -xzf "$file"; fi
+          # Archives place the binary either at the root or under bin/.
+          if [ -d bin ]; then bindir="$dir/bin"; else bindir="$dir"; fi
+          chmod +x "$bindir"/blood* || true
+          if [ "$RUNNER_OS" = Windows ]; then bindir="$(cygpath -w "$bindir")"; fi
+          echo "$bindir" >> "$GITHUB_PATH"
+
+      - run: blood -V
+
+      - name: Verify tag matches package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^[[:space:]]*version:[[:space:]]*"\(.*\)".*/\1/p' package.blood | head -1)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match package.blood version $version"
+            exit 1
+          fi
+
+      - run: blood check
+      - run: blood test
+
+      - name: Build release binary
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+          name="urubu-${TAG#v}-${PLATFORM}"
+          stage="$RUNNER_TEMP/stage/$name"
+          # Same layout as scripts/package.sh: executable, docs and agent skill.
+          mkdir -p "$stage/docs" "$stage/.agents/skills/urubu" dist
+          blood build --release -o "$stage/urubu${ext}"
+          cp README.md SPEC.md "$stage/"
+          cp docs/rules.md "$stage/docs/"
+          cp .agents/skills/urubu/SKILL.md "$stage/.agents/skills/urubu/"
+          cd "$RUNNER_TEMP/stage"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$GITHUB_WORKSPACE/dist/${name}.zip" "$name" >/dev/null
+          else
+            tar -czf "$GITHUB_WORKSPACE/dist/${name}.tar.gz" "$name"
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: urubu-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum urubu-* > SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$REPO" --title "$TAG" --generate-notes --verify-tag
+          fi

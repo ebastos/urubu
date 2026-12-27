@@ -180,3 +180,8 @@ a second build of the same version. Nothing is installed or published.
 The archive contains the executable and documents, not the Blood compiler.
 With Blood on PATH, extract the archive, run `./urubu doctor` in its directory,
 then pass an explicit project root to `./urubu check`.
+
+Pushing a `vX.Y.Z` tag that matches the `package.blood` version runs
+`.github/workflows/release.yml`. It checks and tests the package, then builds
+the same archive layout natively for Linux (x86_64, arm64), macOS (arm64) and
+Windows (x86_64). It publishes them with `SHA256SUMS.txt` as a GitHub release.
