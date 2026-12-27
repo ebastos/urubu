@@ -104,3 +104,11 @@ test "history: Git rename pairs are relative to the package and untracked copies
         assert scope.tracked.contains("b.blood") && !scope.tracked.contains("c.blood")
     }
 }
+
+test "history: filter keys accept only safe driver settings" {
+    assert history_filter_key("filter.a.clean") && history_filter_key("filter.A B.process")
+    assert history_filter_key("filter..required")
+    assert !history_filter_key("filter.a.smudge") && !history_filter_key("core.a.clean")
+    assert !history_filter_key("filter.a=b.clean") && !history_filter_key("filter.a\n.clean")
+    assert !history_filter_key("filter.a\r.clean") && !history_filter_key("")
+}

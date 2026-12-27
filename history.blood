@@ -1,5 +1,11 @@
 namespace urubu
 
+// Accept only one filter driver key that can be overridden safely.
+fn history_filter_key(key: str) -> bool {
+    if !key.starts_with("filter.") || key.contains("=") || key.contains("\n") || key.contains("\r") { return false }
+    key.ends_with(".clean") || key.ends_with(".process") || key.ends_with(".required")
+}
+
 // A worktree diff may run clean/process drivers even with --no-ext-diff
 // and --no-textconv. Override driver settings only in this Git process.
 fn history_filter_args(keys: str, mut cmd: std.sys.Command) -> str {
@@ -8,10 +14,7 @@ fn history_filter_args(keys: str, mut cmd: std.sys.Command) -> str {
     let seen = Set.new<str>()
     for key in keys.split("\0") {
         if key.is_empty() { continue }
-        if !key.starts_with("filter.") || key.contains("=") || key.contains("\n") || key.contains("\r") ||
-            !(key.ends_with(".clean") || key.ends_with(".process") || key.ends_with(".required")) {
-            return bad.clone()
-        }
+        if !history_filter_key(key) { return bad.clone() }
         if !seen.insert(key.clone()) { continue }
         std.sys.arg(mut cmd, "-c")
         std.sys.arg(mut cmd, if key.ends_with(".required") { "$key=false" } else { "$key=" })
