@@ -98,3 +98,30 @@ test "source analysis: decisions at and beyond the configured defaults" {
     assert source_rule(over, "M002")[0].actual == 501
     assert !source_file("bad", "fn broken() {", mut clones, mut out).is_empty()
 }
+
+test "source header: name stops at paren or generics and rejects punctuation" {
+    let ts = source_scan("fn Box.run<T>(a: T) {}").tokens
+    let (name, at) = header_name(ts, 0) ?? ("", 0)
+    assert name == "Box.run" && ts[at].value == "<"
+    let plain = source_scan("fn go() {}").tokens
+    let (short, next) = header_name(plain, 0) ?? ("", 0)
+    assert short == "go" && plain[next].value == "("
+    assert header_name(source_scan("fn (a) {}").tokens, 0) is .None
+    assert header_name(source_scan("fn a+b() {}").tokens, 0) is .None
+    assert header_name(source_scan("fn").tokens, 0) is .None
+}
+
+test "source header: body brace skips effect clauses and stops at fn" {
+    let ts = source_scan("fn f() needs { A } fails { B } { x }").tokens
+    let open = header_open(ts, 3) ?? 0
+    assert ts[open].value == "{" && ts[open - 1].value == "}"
+    assert header_open(source_scan("fn f() -> T { }").tokens, 3) == .Some(6)
+    assert header_open(source_scan("fn f(); fn g() { }").tokens, 3) is .None
+    assert header_open(source_scan("fn f() } {").tokens, 3) is .None
+    assert header_open(source_scan("fn f()").tokens, 3) is .None
+}
+
+test "source header: effect clause keywords" {
+    for word in ["needs", "fails", "ensures", "requires"] { assert effect_clause(word) }
+    assert !effect_clause("need") && !effect_clause("") && !effect_clause("->")
+}

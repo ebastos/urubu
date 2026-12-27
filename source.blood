@@ -115,7 +115,8 @@ priv fn source_params(ts: Vec<SourceToken>, begin: u64) -> Option<(u64, u64)> {
     .None
 }
 
-fn source_header(ts: Vec<SourceToken>, start: u64) -> Option<SourceHeader> {
+/// Read a dotted function name; returns the name and the index after it.
+priv fn header_name(ts: Vec<SourceToken>, start: u64) -> Option<(str, u64)> {
     let i = start + 1
     let name = ""
     while i < ts.len() && ts[i].value != "(" {
@@ -125,20 +126,22 @@ fn source_header(ts: Vec<SourceToken>, start: u64) -> Option<SourceHeader> {
         i += 1
     }
     if name.is_empty() { return .None }
-    while i < ts.len() && ts[i].value != "(" {
-        if ts[i].value == "fn" || ts[i].value == "{" { return .None }
-        i += 1
-    }
-    if i == ts.len() { return .None }
-    let (close, count) = source_params(ts, i + 1) ?? return .None
+    .Some((move name, i))
+}
+
+priv fn effect_clause(word: str) -> bool {
+    word == "needs" || word == "fails" || word == "ensures" || word == "requires"
+}
+
+/// Find the body brace after the parameter list, skipping effect clauses.
+priv fn header_open(ts: Vec<SourceToken>, close: u64) -> Option<u64> {
     let depth: u64 = 0
     for p in close + 1..ts.len() {
         let v = ts[p].value
         if v == "fn" { return .None }
         if v == "{" {
-            let prev = ts[p - 1].value
-            if depth == 0 && prev != "needs" && prev != "fails" && prev != "ensures" && prev != "requires" {
-                return .Some(SourceHeader { name: move name, start: start, open: p, params: count })
+            if depth == 0 && !effect_clause(ts[p - 1].value) {
+                return .Some(p)
             }
             depth += 1
         }
@@ -148,6 +151,19 @@ fn source_header(ts: Vec<SourceToken>, start: u64) -> Option<SourceHeader> {
         }
     }
     .None
+}
+
+fn source_header(ts: Vec<SourceToken>, start: u64) -> Option<SourceHeader> {
+    let (name, at) = header_name(ts, start) ?? return .None
+    let i = at
+    while i < ts.len() && ts[i].value != "(" {
+        if ts[i].value == "fn" || ts[i].value == "{" { return .None }
+        i += 1
+    }
+    if i == ts.len() { return .None }
+    let (close, count) = source_params(ts, i + 1) ?? return .None
+    let open = header_open(ts, close) ?? return .None
+    .Some(SourceHeader { name: move name, start: start, open: open, params: count })
 }
 
 @derive(Copy)
