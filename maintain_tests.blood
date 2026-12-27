@@ -56,3 +56,31 @@ test "maintain M007: skip documentation and incomplete evidence" {
         assert maintain_candidates(text).is_empty()
     }
 }
+
+priv fn fragment_probe(text: str) -> bool {
+    let ts = source_scan(text).tokens
+    for start in 0..ts.len() {
+        if ts[start].value != "fn" { continue }
+        let header = source_header(ts, start) ?? return false
+        return fragment_tiny(ts, start, header, source_body(ts, header.open))
+    }
+    false
+}
+
+test "maintain M006: tiny helpers are short, private, branch-free and non-empty" {
+    assert fragment_probe("fn a() -> u64 { 1 }")
+    assert fragment_probe("priv fn a() -> u64 {\n 1\n}")
+    assert fragment_probe("fn a() -> u64 { b(c(d(e()))) }")
+    assert !fragment_probe("pub fn a() -> u64 { 1 }")
+    assert !fragment_probe("fn a() {}")
+    assert !fragment_probe("fn a(b: bool) -> u64 { if b { 1 } else { 2 } }")
+    assert !fragment_probe("fn a() -> u64 {\n\n 1\n}")
+    assert !fragment_probe("fn a() -> u64 { b(c(d(e(1)))) }")
+}
+
+test "maintain M006: findings report the first tiny helper and its count" {
+    let at = source_scan("\n  fn").tokens[0]
+    let f = fragment_finding("a.blood", at, 0)
+    assert f.rule == "M006" && f.line == 2 && f.column == 3 && f.actual == 0 && f.limit == 12
+    assert fragment_finding("a.blood", at, 13).actual == 13
+}

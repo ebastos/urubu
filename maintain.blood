@@ -5,6 +5,20 @@ fn maintain_file(path: str, scan: SourceScan, mut findings: Vec<Finding>) {
     commented_code(path, scan, mut findings)
 }
 
+/// A tiny helper is non-public, branch-free, non-empty and spans few
+/// tokens and lines.
+priv fn fragment_tiny(ts: Vec<SourceToken>, start: u64, header: SourceHeader, body: SourceStats) -> bool {
+    if start > 0 && ts[start - 1].value == "pub" { return false }
+    if body.branches != 0 || body.end - header.open > 13 || body.end == header.open + 1 { return false }
+    ts[body.end].line - ts[header.open].line <= 2
+}
+
+priv fn fragment_finding(path: str, at: SourceToken, tiny: u64) -> Finding {
+    Finding { rule: "M006", severity: "info", path: path.clone(), line: at.line, column: at.column, symbol: "",
+        message: "Tiny non-public functions dominate this file. Review whether related helpers belong together.",
+        actual: tiny, limit: 12 }
+}
+
 /// Require a concentration of small helpers, not just a large file.
 /// Keep below-limit candidates so configured thresholds still apply.
 priv fn fragmentation(path: str, ts: Vec<SourceToken>, mut findings: Vec<Finding>) {
@@ -21,18 +35,11 @@ priv fn fragmentation(path: str, ts: Vec<SourceToken>, mut findings: Vec<Finding
         if body.end == ts.len() { break }
         i = body.end + 1
         total += 1
-        if start > 0 && ts[start - 1].value == "pub" { continue }
-        if body.branches != 0 || body.end - header.open > 13 || body.end == header.open + 1 { continue }
-        if ts[body.end].line - ts[header.open].line > 2 { continue }
+        if !fragment_tiny(ts, start, header, body) { continue }
         if tiny == 0 { first = start }
         tiny += 1
     }
-    if tiny > 0 && tiny * 4 >= total * 3 {
-        findings.push(Finding { rule: "M006", severity: "info", path: path.clone(),
-            line: ts[first].line, column: ts[first].column, symbol: "",
-            message: "Tiny non-public functions dominate this file. Review whether related helpers belong together.",
-            actual: tiny, limit: 12 })
-    }
+    if tiny > 0 && tiny * 4 >= total * 3 { findings.push(fragment_finding(path, ts[first], tiny)) }
 }
 
 /// An assignment is required as evidence. Calls and returns alone are
