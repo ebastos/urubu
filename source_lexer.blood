@@ -1,0 +1,170 @@
+namespace urubu
+
+struct SourceToken {
+    value: str
+    line: u64
+    column: u64
+    word: bool
+}
+
+struct SourceScan {
+    tokens: Vec<SourceToken> = []
+    comments: Vec<SourceToken> = []
+    lines: u64 = 0
+}
+
+priv fn source_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '_' || c >= 128
+}
+
+priv fn source_raw_end(s: str, at: u64) -> u64 {
+    let q = at + 1
+    while q < s.len() && s.byte(q) == '#' { q += 1 }
+    if q == s.len() || s.byte(q) != '"' { return at }
+    let hashes = q - at - 1
+    let i = q + 1
+    while i < s.len() {
+        if s.byte(i) == '"' {
+            i += 1
+            let begin = i
+            while i < s.len() && i - begin < hashes && s.byte(i) == '#' { i += 1 }
+            if i - begin == hashes { return i }
+        } else { i += 1 }
+    }
+    i
+}
+
+priv fn source_hole_end(s: str, begin: u64, level: u64) -> u64 {
+    let i = begin
+    let depth: u64 = 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 'r' {
+            let end = source_raw_end(s, i)
+            if end > i { i = end; continue }
+        }
+        if c == '"' || c == '\'' { i = source_quote_end(s, i, level); continue }
+        if c == '/' && i + 1 < s.len() {
+            if s.byte(i + 1) == '*' { i = source_block_end(s, i); continue }
+            if s.byte(i + 1) == '/' {
+                while i < s.len() && s.byte(i) != '\n' { i += 1 }
+                continue
+            }
+        }
+        if c == '{' { depth += 1 }
+        if c == '}' { depth -= 1; if depth == 0 { return i + 1 } }
+        i += 1
+    }
+    i
+}
+
+priv fn source_quote_end(s: str, at: u64, level: u64) -> u64 {
+    if level > 128 { return s.len() }
+    let quote = s.byte(at)
+    let triple = quote == '"' && at + 2 < s.len() && s.byte(at + 1) == '"' && s.byte(at + 2) == '"'
+    let i = at + 1
+    if triple { i += 2 }
+    while i < s.len() {
+        if s.byte(i) == '\\' && i + 1 < s.len() {
+            i += 2
+            continue
+        }
+        if quote == '"' && s.byte(i) == '$' && i + 1 < s.len() && s.byte(i + 1) == '{' {
+            i = source_hole_end(s, i + 2, level + 1)
+            continue
+        }
+        if s.byte(i) == quote {
+            if !triple { return i + 1 }
+            if i + 2 < s.len() && s.byte(i + 1) == '"' && s.byte(i + 2) == '"' { return i + 3 }
+        }
+        i += 1
+    }
+    i
+}
+
+priv fn source_block_end(s: str, at: u64) -> u64 {
+    let depth: u64 = 1
+    let i = at + 2
+    while i + 1 < s.len() {
+        if s.byte(i) == '/' && s.byte(i + 1) == '*' {
+            depth += 1
+            i += 2
+        } else if s.byte(i) == '*' && s.byte(i + 1) == '/' {
+            depth -= 1
+            i += 2
+            if depth == 0 { return i }
+        } else { i += 1 }
+    }
+    s.len()
+}
+
+fn source_scan(s: str) -> SourceScan {
+    let scan = SourceScan {}
+    let i: u64 = 0
+    let line: u64 = 1
+    let column: u64 = 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c <= ' ' {
+            i += 1
+            if c == '\n' { line += 1; column = 1 } else { column += 1 }
+            continue
+        }
+        let at = i
+        let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+        let comment = c == '/' && (next == '/' || next == '*')
+        let raw = if c == 'r' { source_raw_end(s, i) } else { i }
+        let prefixed = (c == 'b' || c == 'c') && next == '"'
+        let word = raw == i && !prefixed && source_word(c)
+        if comment && next == '/' {
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+        } else if comment {
+            i = source_block_end(s, i)
+        } else if raw > i {
+            i = raw
+        } else if prefixed {
+            i = source_quote_end(s, i + 1, 0)
+        } else if c == '"' || c == '\'' {
+            i = source_quote_end(s, i, 0)
+        } else if word {
+            if c == 'r' && next == '#' { i += 2 }
+            while i < s.len() && source_word(s.byte(i)) { i += 1 }
+        } else {
+            i += 1
+            if (c == '&' && next == '&') || (c == '|' && next == '|') ||
+                ((c == '-' || c == '=') && next == '>') { i += 1 }
+        }
+        let tok = SourceToken { value: s[at..i].clone(), line: line, column: column, word: word }
+        if comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }
+        for p in at..i {
+            if s.byte(p) == '\n' { line += 1; column = 1 }
+            else if s.is_char_boundary(p) { column += 1 }
+        }
+    }
+    scan.lines = if column == 1 { line - 1 } else { line }
+    scan
+}
+
+/// A trailing directive applies to the current line; a standalone one
+/// applies to the next code line, even across blank lines and comments.
+pub fn collect_ignores(text: str, mut ignores: Map<u64, str>) {
+    if !text.contains("urubu:ignore") { return }
+    let scan = source_scan(text)
+    let i: u64 = 0
+    for note in scan.comments {
+        if !note.value.starts_with("//") { continue }
+        let body = note.value[2..note.value.len()].trim()
+        let prefix = "urubu:ignore "
+        if !body.starts_with(prefix) { continue }
+        let split = (try body.find(" - ")).ok() ?? continue
+        if split < prefix.len() || body[split + 3..body.len()].trim().is_empty() { continue }
+        let rules = body[prefix.len()..split].trim()
+        if rules.is_empty() { continue }
+        while i < scan.tokens.len() && scan.tokens[i].line < note.line { i += 1 }
+        if i == scan.tokens.len() { break }
+        let target = scan.tokens[i].line
+        let merged = if ignores.lookup(target) is .Some(old) { "$old,$rules" } else { rules.clone() }
+        ignores.insert(target, move merged)
+    }
+}

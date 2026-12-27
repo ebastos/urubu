@@ -1,0 +1,33 @@
+namespace urubu
+
+test "source lexer: hash quotes and interpolation cannot suppress code" {
+    let text = r###"let a = r##"x"# // urubu:ignore C003 - not real
+}"##
+let b = "${f("// urubu:ignore C002 - fake")}"
+fn good() {}"###
+    let scan = source_scan(text)
+    assert scan.comments.is_empty()
+    assert scan.lines == 4
+    assert scan.tokens[8].value == "fn"
+    let ignores: Map<u64, str> = Map.new()
+    collect_ignores(text, mut ignores)
+    assert ignores.is_empty()
+}
+
+test "source lexer: CRLF, nested comments, escaped names and character columns" {
+    let scan = source_scan("\"á\" r#if // TODO\r\n/* { /* } */ } */\n")
+    assert scan.lines == 2
+    assert scan.tokens.len() == 2
+    assert scan.tokens[1].value == "r#if"
+    assert scan.comments.len() == 2
+    assert scan.comments[0].column == 10
+    assert source_scan("").lines == 0
+}
+
+test "source lexer: ignores require reasons and target code lines" {
+    let ignores: Map<u64, str> = Map.new()
+    collect_ignores("// urubu:ignore C001 - legacy\n\n// note\nfn a() {}\nfn b() {} // urubu:ignore * - shim\n// urubu:ignore C003\nfn c() {}", mut ignores)
+    assert ignores.len() == 2
+    assert ignores.lookup(4) == .Some("C001")
+    assert ignores.lookup(5) == .Some("*")
+}
