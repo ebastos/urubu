@@ -30,6 +30,8 @@ done
 stage=$(mktemp -d "$out/.urubu.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name/docs"
+mkdir -p "$stage/$name/.agents/skills/urubu"
+cp .agents/skills/urubu/SKILL.md "$stage/$name/.agents/skills/urubu/"
 blood build --release -o "$stage/$name/urubu"
 cp README.md SPEC.md "$stage/$name/"
 cp docs/rules.md "$stage/$name/docs/"

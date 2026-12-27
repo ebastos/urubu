@@ -40,6 +40,18 @@ This compares the measured complexity of 21 against the default limit of 10.
 It does not mean the implementation is wrong. Inspect the decisions and
 their test coverage before splitting a function.
 
+## Using Urubu with AI agents
+
+The [Urubu skill](.agents/skills/urubu/SKILL.md) guides agents through
+scans, change reviews and fix verification. To use it in another Blood
+project, copy the `.agents/skills/urubu/` directory from this checkout or
+release archive into the project's agent skills directory. Make sure
+`urubu` and `blood` are on PATH. If your agent does not discover skills,
+point it directly at `SKILL.md`.
+
+Example: “Use Urubu to compare my working tree with HEAD. Report only
+regressions, flag any gaps in coverage and leave the files unchanged.”
+
 ## Commands
 
 | Invocation | Result |
