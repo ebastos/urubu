@@ -57,6 +57,45 @@ test "policy: malformed input never produces an empty successful scan" {
     assert parse_policy("{\"architecture\":{\"boundaries\":[{\"from\":\"app\",\"forbid\":[]}]}}", PolicyOptions {}).is_err()
 }
 
+priv fn policy_json(text: str) -> std.json.Value {
+    std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => .Null }
+}
+
+test "policy: max field accepts one positive integer" {
+    let setting = RuleSetting {}
+    assert read_max(policy_json("1"), mut setting) == "" && setting.maximum == .Some(1u64)
+    assert read_max(policy_json("2"), mut setting) == "duplicate max"
+    let fresh = RuleSetting {}
+    assert read_max(policy_json("0"), mut fresh) == "max must be a positive integer"
+    assert read_max(policy_json("-3"), mut fresh) == "max must be a positive integer"
+    assert read_max(policy_json("\"5\""), mut fresh) == "expected integer max"
+    assert fresh.maximum.is_none()
+}
+
+test "policy: severity field accepts one non-empty name" {
+    let setting = RuleSetting {}
+    assert read_severity_field(policy_json("\"error\""), mut setting) == "" && setting.severity == "error"
+    assert read_severity_field(policy_json("\"info\""), mut setting) == "duplicate severity"
+    let fresh = RuleSetting {}
+    assert read_severity_field(policy_json("\"\""), mut fresh) == "empty severity"
+    assert read_severity_field(policy_json("3"), mut fresh) == "expected severity name"
+    assert fresh.severity.is_empty()
+}
+
+test "policy: rule objects reject empty, unknown and non-object settings" {
+    let setting = RuleSetting {}
+    assert read_rule_fields(policy_json("{\"max\":4,\"severity\":\"bogus\"}"), mut setting) == ""
+    assert setting.maximum == .Some(4u64) && setting.severity == "bogus"
+    let empty = RuleSetting {}
+    assert read_rule_fields(policy_json("{}"), mut empty) == "empty rule setting"
+    assert read_rule_fields(policy_json("{\"limit\":1}"), mut empty) == "unknown setting 'limit'"
+    assert read_rule_fields(policy_json("[1]"), mut empty) == "expected a severity or object"
+    let only_max = RuleSetting {}
+    assert read_rule(policy_json("{\"max\":2}"), mut only_max) == "" && only_max.severity.is_empty()
+    let bad = RuleSetting {}
+    assert read_rule(policy_json("{\"severity\":\"fatal\"}"), mut bad) == "severity must be info, warning, error or off"
+}
+
 test "policy: reasoned suppression applies only to the specified rule on its target line" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/src")?

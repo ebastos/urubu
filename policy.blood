@@ -58,31 +58,43 @@ priv fn valid_selection(csv: str, prefixes: Vec<str>) -> bool {
     true
 }
 
+priv fn read_max(value: std.json.Value, mut setting: RuleSetting) -> str {
+    if setting.maximum.is_some() { return "duplicate max" }
+    let .Number { value: n } = value else { return "expected integer max" }
+    let limit = std.num.parse_u64(n.text) ?? 0
+    if limit == 0 { return "max must be a positive integer" }
+    setting.maximum = .Some(limit)
+    ""
+}
+
+priv fn read_severity_field(value: std.json.Value, mut setting: RuleSetting) -> str {
+    if !setting.severity.is_empty() { return "duplicate severity" }
+    let .Str { value: name } = value else { return "expected severity name" }
+    if name.is_empty() { return "empty severity" }
+    setting.severity = name.clone()
+    ""
+}
+
+priv fn read_rule_fields(value: std.json.Value, mut setting: RuleSetting) -> str {
+    let .Object { keys, values } = value else { return "expected a severity or object" }
+    if keys.len() == 0 { return "empty rule setting" }
+    for i in 0..keys.len() {
+        let error = match keys[i] {
+            "max" => read_max(values[i], mut setting),
+            "severity" => read_severity_field(values[i], mut setting),
+            _ => return "unknown setting '${keys[i]}'",
+        }
+        if !error.is_empty() { return error }
+    }
+    ""
+}
+
 priv fn read_rule(value: std.json.Value, mut setting: RuleSetting) -> str {
     if value is .Str { value: name } {
         setting.severity = name.clone()
     } else {
-        let .Object { keys, values } = value else { return "expected a severity or object" }
-        if keys.len() == 0 { return "empty rule setting" }
-        for i in 0..keys.len() {
-            match keys[i] {
-                "max" => {
-                    if setting.maximum.is_some() { return "duplicate max" }
-                    let .Number { value: n } = values[i] else { return "expected integer max" }
-                    let limit = std.num.parse_u64(n.text) ?? 0
-                    if limit == 0 { return "max must be a positive integer" }
-                    setting.maximum = .Some(limit)
-                },
-                "severity" => {
-                    if !setting.severity.is_empty() { return "duplicate severity" }
-                    let .Str { value: name } = values[i] else { return "expected severity name" }
-                    if name.is_empty() { return "empty severity" }
-                    setting.severity = name.clone()
-                },
-                _ => return "unknown setting '${keys[i]}'",
-            }
-        }
-        if setting.severity.is_empty() { return "" }
+        let error = read_rule_fields(value, mut setting)
+        if !error.is_empty() || setting.severity.is_empty() { return error }
     }
     if setting.severity != "off" && policy_rank(setting.severity) == 0 {
         return "severity must be info, warning, error or off"
