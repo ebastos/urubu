@@ -1,0 +1,90 @@
+namespace urubu
+
+priv fn policy_fixture(actual: u64, line: u64) -> Finding {
+    Finding { rule: "C001", path: "src/a file.blood", symbol: "example", message: "Cyclomatic complexity",
+        severity: "warning", line, column: 1, actual, limit: 10 }
+}
+
+test "policy: config threshold replaces default, equality passes, stats retain measurements" {
+    let config = "{\"rules\":{\"C001\":{\"max\":5,\"severity\":\"error\"},\"D002\":\"off\"}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions { severity: "error" }) else { assert false; return }
+    assert !matches_rule(p, "D002")
+    assert rule_maximum(p, "C001", 10) == 5
+    let rows: Vec<Finding> = [policy_fixture(6, 3), policy_fixture(5, 2), policy_fixture(4, 1)]
+    let stats = filter_metrics(p, rows)
+    assert stats.len() == 3 && stats[0].actual == 4 && stats[2].actual == 6
+    let .Ok(out) = filter_findings(p, rows, "") else { assert false; return }
+    assert out.len() == 1 && out[0].actual == 6 && out[0].limit == 5 && out[0].severity == "error"
+}
+
+test "policy: selectors, ignores and nested path globs" {
+    let config = "{\"project\":{\"exclude\":[\"vendor/**\",\"**/tmp/*.blood\",\"*.gen.blood\"]},\"rules\":{\"D002\":\"off\"}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions { select: "C, D002", ignore: "C002" }) else { assert false; return }
+    assert matches_rule(p, "C001") && matches_rule(p, "D002")
+    assert !matches_rule(p, "C002") && !matches_rule(p, "D001")
+    assert excluded(p, "vendor/a/b.blood") && !excluded(p, "vendor2/a.blood")
+    assert excluded(p, "tmp/file.blood") && excluded(p, "src/tests/tmp/file.blood")
+    assert !excluded(p, "src/tmp/deep/ok.blood") && excluded(p, "a/b/c.gen.blood")
+}
+
+test "policy: malformed input never produces an empty successful scan" {
+    for config in ["{", "[]", "{\"rules\":{\"Z999\":\"off\"}}", "{\"rules\":{\"C001\":{\"max\":0}}}",
+        "{\"rules\":{\"D001\":{\"max\":10}}}", "{\"project\":{\"exclude\":\"vendor\"}}", "{\"rules\":{\"M008\":\"bad\"}}"] {
+        assert parse_policy(config, PolicyOptions {}).is_err()
+    }
+    assert parse_policy("", PolicyOptions { select: "C999" }).is_err()
+    assert parse_policy("", PolicyOptions { select: "," }).is_err()
+    assert parse_policy("", PolicyOptions { ignore: "unknown" }).is_err()
+    assert parse_policy("", PolicyOptions { severity: "fatal" }).is_err()
+    assert parse_policy("{\"rules\":{},\"rules\":{}}", PolicyOptions {}).is_err()
+    assert parse_policy("{\"architecture\":{\"boundaries\":[{\"from\":\"app\",\"forbid\":[]}]}}", PolicyOptions {}).is_err()
+}
+
+test "policy: reasoned suppression applies only to the specified rule on its target line" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.write_text("/src/a file.blood", "// urubu:ignore C001 - fixture\nfn f() {}\nfn g() {}\n")?
+        let other = policy_fixture(11, 2)
+        other.rule = "C002"
+        let out = suppress_findings("/", [policy_fixture(11, 2), other.clone(), policy_fixture(12, 3)])
+        assert out.len() == 2 && out[0].rule == "C002" && out[1].line == 3
+    }
+}
+
+test "policy: baseline ignores coordinates but preserves regressions and occurrence counts" {
+    let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let base = encode_baseline([policy_fixture(13, 2)])
+    let .Ok(same) = filter_findings(p, [policy_fixture(13, 6)], base) else { assert false; return }
+    assert same.is_empty()
+    let .Ok(worse) = filter_findings(p, [policy_fixture(14, 7)], base) else { assert false; return }
+    assert worse.len() == 1
+    let .Ok(more) = filter_findings(p, [policy_fixture(11, 7), policy_fixture(11, 8)], base) else { assert false; return }
+    assert more.len() == 1 && more[0].line == 8
+    assert filter_findings(p, [], "{}").is_err()
+    assert filter_findings(p, [], "{\"schema_version\":2,\"findings\":[]}").is_err()
+}
+
+test "policy: no architecture violation until a configured boundary is crossed" {
+    let config = "{\"architecture\":{\"boundaries\":[{\"from\":\"domain\",\"forbid\":[\"database\"]}]}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let edge = Finding { rule: "A005", path: "src/domain", symbol: "src/domain", message: "src/database",
+        severity: "error", line: 0, column: 0, actual: 1, limit: 0 }
+    let .Ok(out) = filter_findings(p, [edge.clone()], "") else { assert false; return }
+    assert out.len() == 1 && out[0].symbol == "src/domain -> src/database"
+    edge.message = "src/database2"
+    let .Ok(ok) = filter_findings(p, [edge.clone()], "") else { assert false; return }
+    assert ok.is_empty()
+}
+
+test "policy: file-level improvements stay suppressed when counts change the message" {
+    let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let metric = policy_fixture(20, 0)
+    metric.symbol = ""
+    metric.rule = "H004"
+    metric.message = "Touched in 20 commits"
+    let baseline = encode_baseline([metric.clone()])
+    metric.actual = 15
+    metric.message = "Touched in 15 commits"
+    let .Ok(out) = filter_findings(p, [metric.clone()], baseline) else { assert false; return }
+    assert out.is_empty()
+}

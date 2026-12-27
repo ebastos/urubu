@@ -26,8 +26,8 @@ test "source lexer: CRLF, nested comments, escaped names and character columns" 
 
 test "source lexer: ignores require reasons and target code lines" {
     let ignores: Map<u64, str> = Map.new()
-    collect_ignores("// urubu:ignore C001 - legacy\n\n// note\nfn a() {}\nfn b() {} // urubu:ignore * - shim\n// urubu:ignore C003\nfn c() {}", mut ignores)
+    collect_ignores("// urubu:ignore C001 - legacy\n\n// note\nfn a() {}\nfn b() {} // urubu:ignore C002 - shim\n// urubu:ignore C003\nfn c() {}", mut ignores)
     assert ignores.len() == 2
     assert ignores.lookup(4) == .Some("C001")
-    assert ignores.lookup(5) == .Some("*")
+    assert ignores.lookup(5) == .Some("C002")
 }

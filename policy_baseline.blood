@@ -1,0 +1,100 @@
+namespace urubu
+
+@derive(std.Json)
+priv struct Debt {
+    rule: str,
+    path: str,
+    symbol: str,
+    actual: u64,
+}
+
+@derive(std.Json)
+priv struct Baseline {
+    schema_version: u64,
+    findings: Vec<Debt>,
+}
+
+priv fn identity(f: Finding) -> Debt {
+    let context = if f.symbol.is_empty() && f.limit == 0 { f.message.clone() } else { f.symbol.clone() }
+    Debt { rule: f.rule.clone(), path: f.path.clone(), symbol: move context, actual: f.actual }
+}
+
+pub fn encode_baseline(findings: Vec<Finding>) -> str {
+    let rows: Vec<Debt> = []
+    for f in findings { rows.push(identity(f)) }
+    let doc = Baseline { schema_version: 1, findings: move rows }
+    "${std.json.encode(doc)}\n"
+}
+
+/// Keep occurrences distinct even when multiple diagnostics share a symbol.
+priv fn occurrence(row: Debt, mut counts: Map<str, u64>) -> str {
+    let id = "${row.rule}:${row.path.len()}:${row.path}${row.symbol}"
+    let n = counts.lookup(id) ?? 0
+    counts.insert(id.clone(), n + 1)
+    "$n:$id"
+}
+
+priv fn regressions(findings: Vec<Finding>, text: str) -> Result<Vec<Finding>, str> {
+    let doc = std.json.decode<Baseline>(text) catch {
+        std.json.Bad { .. } => return .Err("invalid baseline JSON; expected Urubu baseline v1"),
+    }
+    if doc.schema_version != 1 { return .Err("unsupported baseline schema version") }
+    let counts: Map<str, u64> = Map.new()
+    let recorded: Map<str, u64> = Map.new()
+    for row in doc.findings {
+        recorded.insert(occurrence(row, mut counts), row.actual)
+    }
+    counts.clear()
+    let out: Vec<Finding> = []
+    for f in findings {
+        let key = occurrence(identity(f), mut counts)
+        if recorded.lookup(key) is .Some(old) {
+            if old >= f.actual { continue }
+        }
+        out.push(f.clone())
+    }
+    .Ok(move out)
+}
+
+priv fn filtered(policy: Policy, findings: Vec<Finding>, metrics: bool) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in findings { apply_policy(policy, f, metrics, mut out) }
+    out.sort_by { a, b =>
+        a.path.cmp(b.path).then(a.line.cmp(b.line)).then(a.column.cmp(b.column))
+            .then(a.rule.cmp(b.rule)).then(a.symbol.cmp(b.symbol)).then(a.message.cmp(b.message))
+    }
+    out
+}
+
+pub fn filter_metrics(policy: Policy, findings: Vec<Finding>) -> Vec<Finding> {
+    filtered(policy, findings, true)
+}
+
+pub fn filter_findings(policy: Policy, findings: Vec<Finding>, baseline: str) -> Result<Vec<Finding>, str> {
+    let out = filtered(policy, findings, false)
+    if baseline.is_empty() { return .Ok(move out) }
+    regressions(out, baseline)
+}
+
+/// Missing/unreadable source cannot grant a suppression. Cache directives, not source.
+pub fn suppress_findings(root: str, findings: Vec<Finding>) -> Vec<Finding> needs { std.sys.Fs } {
+    let cache: Map<str, Map<u64, str>> = Map.new()
+    let out: Vec<Finding> = []
+    for f in findings {
+        if f.line > 0 {
+            if !cache.contains(f.path) {
+                let lines: Map<u64, str> = Map.new()
+                let text = std.sys.Fs.read_text(std.path.join(root, f.path)) ?? ""
+                collect_ignores(text, mut lines)
+                cache.insert(f.path.clone(), move lines)
+            }
+            if cache.get_view(f.path) is .Some(lines) {
+                if lines.get_view(f.line) is .Some(csv) {
+                    if selectors(csv).contains(f.rule) { continue }
+                }
+            }
+        }
+        out.push(f.clone())
+    }
+    out
+}

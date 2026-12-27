@@ -1,0 +1,293 @@
+namespace urubu
+
+priv struct RuleSetting {
+    severity: str = "",
+    maximum: Option<u64> = .None,
+}
+
+priv struct Boundary {
+    from: str,
+    forbid: Vec<str>,
+}
+
+pub struct Policy {
+    priv rules: Map<str, RuleSetting>,
+    priv excludes: Vec<str>,
+    priv selected: Vec<str>,
+    priv ignored: Vec<str>,
+    priv minimum: u64,
+    priv boundaries: Vec<Boundary>,
+}
+
+priv fn policy_rank(name: str) -> u64 {
+    match name {
+        "info" => 1,
+        "warning" => 2,
+        "error" => 3,
+        _ => 0,
+    }
+}
+
+priv fn selectors(csv: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for token in csv.split(",") {
+        let prefix = token.trim()
+        if !prefix.is_empty() { out.push(std.text.ascii_upper_str(prefix)) }
+    }
+    out
+}
+
+priv fn selected_by(prefixes: Vec<str>, rule: str) -> bool {
+    for prefix in prefixes {
+        if prefix == "*" || rule.starts_with(prefix) { return true }
+    }
+    false
+}
+
+priv fn valid_selection(csv: str, prefixes: Vec<str>) -> bool {
+    if csv.is_empty() { return true }
+    if prefixes.len() != csv.split(",").len() { return false }
+    let catalogue = cli_rules()
+    for prefix in prefixes {
+        if prefix == "*" { continue }
+        let found = for rule in catalogue.keys_view() {
+            if rule.starts_with(prefix) { break true }
+        } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn read_rule(value: std.json.Value, mut setting: RuleSetting) -> str {
+    if value is .Str { value: name } {
+        setting.severity = name.clone()
+    } else {
+        let .Object { keys, values } = value else { return "expected a severity or object" }
+        if keys.len() == 0 { return "empty rule setting" }
+        for i in 0..keys.len() {
+            match keys[i] {
+                "max" => {
+                    if setting.maximum.is_some() { return "duplicate max" }
+                    let .Number { value: n } = values[i] else { return "expected integer max" }
+                    let limit = std.num.parse_u64(n.text) ?? 0
+                    if limit == 0 { return "max must be a positive integer" }
+                    setting.maximum = .Some(limit)
+                },
+                "severity" => {
+                    if !setting.severity.is_empty() { return "duplicate severity" }
+                    let .Str { value: name } = values[i] else { return "expected severity name" }
+                    if name.is_empty() { return "empty severity" }
+                    setting.severity = name.clone()
+                },
+                _ => return "unknown setting '${keys[i]}'",
+            }
+        }
+        if setting.severity.is_empty() { return "" }
+    }
+    if setting.severity != "off" && policy_rank(setting.severity) == 0 {
+        return "severity must be info, warning, error or off"
+    }
+    ""
+}
+
+priv fn read_rules(value: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys, values } = value else { return "rules must be an object" }
+    for i in 0..keys.len() {
+        let id = keys[i]
+        if !known_rule(id) { return "unknown rule '$id'" }
+        if policy.rules.contains(id) { return "duplicate rule '$id'" }
+        let setting = RuleSetting {}
+        let error = read_rule(values[i], mut setting)
+        if !error.is_empty() { return "rules.$id: $error" }
+        if setting.maximum.is_some() {
+            match id {
+                "D001" | "D002" | "A001" | "A005" | "M001" | "M007" | "M008" => return "rules.$id: not a threshold rule",
+                _ => (),
+            }
+        }
+        policy.rules.insert(id.clone(), move setting)
+    }
+    ""
+}
+
+priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys, values } = value else { return "architecture must be an object" }
+    if keys.len() != 1 || keys[0] != "boundaries" { return "expected architecture.boundaries" }
+    let .List { items } = values[0] else { return "architecture.boundaries must be an array" }
+    for i in 0..items.len() {
+        let .Object { keys: fields, .. } = items[i] else { return "expected architecture boundary object" }
+        if fields.len() != 2 { return "expected architecture boundary with from and forbid" }
+        let .Str { value: origin } = items[i].get("from") ?? .Null else { return "expected module name in from" }
+        let .List { items: targets } = items[i].get("forbid") ?? .Null else { return "expected array in forbid" }
+        if origin.trim().is_empty() || targets.len() == 0 { return "empty architecture boundary" }
+        let names: Vec<str> = []
+        for j in 0..targets.len() {
+            let .Str { value: target } = targets[j] else { return "expected forbidden module name" }
+            if target.trim().is_empty() { return "empty forbidden module" }
+            names.push(target.clone())
+        }
+        policy.boundaries.push(Boundary { from: origin.clone(), forbid: move names })
+    }
+    ""
+}
+
+priv fn forbidden(policy: Policy, origin: str, target: str) -> bool {
+    for edge in policy.boundaries {
+        if path_matches(edge.from, origin.split("/")) {
+            for glob in edge.forbid {
+                if path_matches(glob, target.split("/")) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn read_project(value: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys, values } = value else { return "project must be an object" }
+    for i in 0..keys.len() {
+        if keys[i] != "exclude" { return "unknown project setting '${keys[i]}'" }
+        if i > 0 { return "duplicate project.exclude" }
+        let .List { items } = values[i] else { return "project.exclude must be an array" }
+        for j in 0..items.len() {
+            let .Str { value: glob } = items[j] else { return "expected exclusion string" }
+            if glob.is_empty() { return "empty exclusion pattern" }
+            policy.excludes.push(glob.clone())
+        }
+    }
+    ""
+}
+
+pub struct PolicyOptions {
+    pub select: str = "",
+    pub ignore: str = "",
+    pub severity: str = "",
+}
+
+/// Empty inputs denote absent CLI options, not JSON null.
+pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> {
+    let minimum = if options.severity.is_empty() { 1u64 } else { policy_rank(options.severity) }
+    if minimum == 0 { return .Err("severity must be info, warning or error") }
+    let policy = Policy {
+        rules: Map.new(), excludes: [], selected: selectors(options.select), ignored: selectors(options.ignore), minimum, boundaries: [],
+    }
+    if !valid_selection(options.select, policy.selected) { return .Err("invalid rule selection '${options.select}'") }
+    if !valid_selection(options.ignore, policy.ignored) { return .Err("invalid ignored rules '${options.ignore}'") }
+    if config.is_empty() { return .Ok(move policy) }
+    let doc = std.json.decode<std.json.Value>(config) catch {
+        std.json.Bad { .. } => return .Err("invalid configuration JSON"),
+    }
+    let .Object { keys, values } = doc else { return .Err("configuration must be an object") }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) { return .Err("duplicate configuration key '${keys[i]}'") }
+        let error = match keys[i] {
+            "rules" => read_rules(values[i], mut policy),
+            "project" => read_project(values[i], mut policy),
+            "architecture" => read_architecture(values[i], mut policy),
+            _ => return .Err("unknown configuration key '${keys[i]}'"),
+        }
+        if !error.is_empty() { return .Err(error) }
+    }
+    .Ok(move policy)
+}
+
+pub fn matches_rule(policy: Policy, rule: str) -> bool {
+    if selected_by(policy.ignored, rule) { return false }
+    if !policy.selected.is_empty() { return selected_by(policy.selected, rule) }
+    if policy.rules.get_view(rule) is .Some(setting) { return setting.severity != "off" }
+    true
+}
+
+pub fn rule_maximum(policy: Policy, rule: str, fallback: u64) -> u64 {
+    if policy.rules.get_view(rule) is .Some(setting) { return setting.maximum ?? fallback }
+    fallback
+}
+
+priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
+    if metrics && f.limit == 0 { return }
+    if !matches_rule(policy, f.rule) || excluded(policy, f.path) { return }
+    let severity = f.severity.clone()
+    let limit = f.limit
+    if policy.rules.get_view(f.rule) is .Some(setting) {
+        if setting.severity != "off" && !setting.severity.is_empty() {
+            severity = setting.severity.clone()
+        }
+        if limit > 0 { limit = setting.maximum ?? limit }
+    }
+    if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
+    let finding = f.clone()
+    if f.rule == "A005" {
+        if !forbidden(policy, f.symbol, f.message) || excluded(policy, f.message) { return }
+        finding.symbol = "${f.symbol} -> ${f.message}"
+        finding.message = "Forbidden dependency on ${f.message}; invert or remove the dependency"
+    }
+    finding.limit = limit
+    finding.severity = move severity
+    out.push(move finding)
+}
+
+/// Apply one segment at a time, remembering only the last star to backtrack to.
+priv fn segment_matches(pat: str, name: str) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let resume: u64 = 0
+    let start: u64 = 0
+    while n < name.len() {
+        if p < pat.len() && pat.byte(p) == '*' {
+            p += 1
+            resume = p
+            start = n
+        } else if p < pat.len() && (pat.byte(p) == '?' || pat.byte(p) == name.byte(n)) {
+            p += 1
+            n += 1
+        } else if resume > 0 {
+            start += 1
+            n = start
+            p = resume
+        } else { return false }
+    }
+    while p < pat.len() && pat.byte(p) == '*' { p += 1 }
+    p == pat.len()
+}
+
+priv fn path_matches(glob: str, parts: Vec<str>) -> bool {
+    if !glob.contains("/") {
+        for part in parts {
+            if segment_matches(glob, part) { return true }
+        }
+        return false
+    }
+    let pattern = glob.split("/")
+    let p: u64 = 0
+    let n: u64 = 0
+    let resume: u64 = 0
+    let start: u64 = 0
+    while n < parts.len() {
+        if p == pattern.len() { return true }
+        if pattern[p] == "**" {
+            p += 1
+            resume = p
+            start = n
+        } else if pattern[p].is_empty() || pattern[p] == "." {
+            p += 1
+        } else if segment_matches(pattern[p], parts[n]) {
+            p += 1
+            n += 1
+        } else if resume > 0 {
+            start += 1
+            n = start
+            p = resume
+        } else { return false }
+    }
+    while p < pattern.len() && (pattern[p] == "**" || pattern[p].is_empty()) { p += 1 }
+    p == pattern.len()
+}
+
+pub fn excluded(policy: Policy, path: str) -> bool {
+    if policy.excludes.is_empty() { return false }
+    let parts = std.path.normalize(path).split("/")
+    for glob in policy.excludes {
+        if path_matches(glob, parts) { return true }
+    }
+    false
+}

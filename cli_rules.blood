@@ -1,0 +1,48 @@
+namespace urubu
+
+pub fn cli_rules() -> Map<str, str> {
+    let rules: Map<str, str> = Map.new()
+    rules.insert("D001", "Unreachable definition. Verify entry points before removing dead code.")
+    rules.insert("D002", "Reachable only from tests. Consider moving the helper to test code.")
+    rules.insert("C001", "Cyclomatic complexity > 10. Extract independent decisions.")
+    rules.insert("C002", "Cognitive complexity > 15. Simplify nested control flow.")
+    rules.insert("C003", "Nesting depth > 4. Prefer guard clauses.")
+    rules.insert("C004", "Function length > 60 lines. Extract a cohesive operation.")
+    rules.insert("C005", "Parameter count > 6. Group related inputs.")
+    rules.insert("C006", "Expression count > 100. Split the function into smaller steps.")
+    rules.insert("C007", "Branch count > 8. Consider a table or simpler predicates.")
+    rules.insert("R001", "Identical bodies of at least 50 tokens. Consider sharing the implementation.")
+    rules.insert("R002", "Identifier-normalized clones of at least 50 tokens. Check for shared logic.")
+    rules.insert("A001", "Dependency cycle. Separate shared concerns to break the cycle.")
+    rules.insert("A002", "Fan-out > 15 callees. Review mixed responsibilities.")
+    rules.insert("A003", "Fan-in > 25 callers. Review change impact before editing.")
+    rules.insert("A004", "Dependencies on > 10 modules. Review module coupling.")
+    rules.insert("A005", "Forbidden module dependency. Respect configured architecture boundaries.")
+    rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value.")
+    rules.insert("M002", "File length > 500 lines. Split by responsibility.")
+    rules.insert("M003", "Module size > 100 definitions. Consider a separate module.")
+    rules.insert("M006", "More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation.")
+    rules.insert("M007", "Consecutive commented-out statements. Remove stale code or mark as an example.")
+    rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work.")
+    rules.insert("H004", "File touched > 10 times in the last 100 non-merge commits. Review churn.")
+    rules.insert("H005", "Touches times peak cyclomatic complexity > 100. Prioritize simplification.")
+    rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split.")
+    rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API.")
+    rules
+}
+
+pub fn known_rule(id: str) -> bool {
+    cli_rules().contains(id)
+}
+
+fn cli_family(command: str) -> str {
+    match command {
+        "dead" => "D",
+        "complexity" => "C",
+        "duplicates" => "R",
+        "architecture" => "A",
+        "smells" => "M",
+        "hotspots" => "H",
+        _ => "",
+    }
+}
