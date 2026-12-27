@@ -125,3 +125,18 @@ test "source header: effect clause keywords" {
     for word in ["needs", "fails", "ensures", "requires"] { assert effect_clause(word) }
     assert !effect_clause("need") && !effect_clause("") && !effect_clause("->")
 }
+
+test "source markers: positions, word boundaries and multi-line comments" {
+    let out: Vec<Finding> = []
+    marker_findings("m.blood", source_scan("x // TODO: a\n/* ok\n   FIXME b TODO */").comments, mut out)
+    assert out.len() == 3
+    assert out[0].rule == "M008" && out[0].line == 1 && out[0].column == 6 && out[0].symbol == "// TODO: a"
+    assert out[0].message == "Unresolved TODO comment" && out[0].severity == "info"
+    assert out[1].line == 3 && out[1].column == 12 && out[1].message == "Unresolved TODO comment"
+    assert out[2].line == 3 && out[2].column == 4 && out[2].message == "Unresolved FIXME comment"
+    let none: Vec<Finding> = []
+    marker_findings("m.blood", source_scan("// TODOS NOTFIXME todo\nlet s = \"TODO\"").comments, mut none)
+    assert none.is_empty()
+    marker_findings("m.blood", [], mut none)
+    assert none.is_empty()
+}
