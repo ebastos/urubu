@@ -18,25 +18,32 @@ priv fn clone_keyword(v: str) -> bool {
 }
 
 /// Length prefixes keep token boundaries unambiguous even inside literals.
-/// Number identifiers by first occurrence so repeated uses must agree.
-priv fn clone_keys(ts: Vec<SourceToken>, start: u64, end: u64) -> (str, str) {
-    let names: Map<str, u64> = Map.new()
+/// Pass the open-brace index plus one and the closing-brace index.
+fn exact_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
     let exact = ""
+    for i in start..end {
+        let v = ts[i].value
+        exact.push("${v.len()}:$v")
+    }
+    exact
+}
+
+/// Number identifiers by first occurrence so repeated uses must agree.
+priv fn renamed_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
+    let names: Map<str, u64> = Map.new()
     let renamed = ""
     for i in start..end {
         let v = ts[i].value
-        let token = "${v.len()}:$v"
-        exact.push(token)
         let c = v.byte(0)
         if ts[i].word && !(c >= '0' && c <= '9') && !clone_keyword(v) {
             let id = names.lookup(v) ?? names.len()
             if id == names.len() { names.insert(v.clone(), id) }
             renamed.push("#$id;")
         } else {
-            renamed.push(token)
+            renamed.push("${v.len()}:$v")
         }
     }
-    (move exact, move renamed)
+    renamed
 }
 
 fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
@@ -44,7 +51,7 @@ fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceT
     let count = stats.end - h.open - 1
     repeated_calls(path, h, stats, ts, mut findings)
     if count <= clones.floor && count < 80 { return }
-    let (exact, renamed) = clone_keys(ts, h.open + 1, stats.end)
+    let exact = exact_body_key(ts, h.open + 1, stats.end)
     let line = ts[h.start].line
     let here = "$path:$line (${h.name})"
     let rule = "R001"
@@ -53,6 +60,7 @@ fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceT
         other = first.clone()
     } else {
         clones.exact.insert(move exact, here.clone())
+        let renamed = renamed_body_key(ts, h.open + 1, stats.end)
         if clones.renamed.lookup(renamed) is .Some(first) {
             rule = "R002"
             other = first.clone()

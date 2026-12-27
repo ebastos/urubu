@@ -1,6 +1,6 @@
 namespace urubu
 
-priv fn source_files(root: str, dir: str, policy: Policy, mut paths: Vec<str>) -> str needs { std.sys.Fs } {
+fn source_files(root: str, dir: str, policy: Policy, mut paths: Vec<str>) -> str needs { std.sys.Fs } {
     let here = if dir.is_empty() { root.clone() } else { std.path.join(root, dir) }
     let entries = (try std.sys.Fs.list(here)).ok() ?? return "cannot list source directory $here"
     for item in entries {
