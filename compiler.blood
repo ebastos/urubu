@@ -46,7 +46,7 @@ priv struct LintReport {
     dead: Reachability,
 }
 
-priv fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("blood")
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
@@ -101,6 +101,7 @@ fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) 
             !(std.sys.Fs.exists("$root/workspace.blood") ?? true)
         module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
         explicit_api(outline.outline, mut findings)
+        abstraction_candidates(root, outline, dead, mut findings)
         ""
     } catch {
         std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",

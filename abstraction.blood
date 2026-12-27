@@ -1,0 +1,117 @@
+namespace urubu
+
+priv fn abstraction_key(file: str, name: str) -> str {
+    "${file.len()}:$file$name"
+}
+
+priv fn abstraction_scope(file: str) -> bool {
+    if file.starts_with("/") || file.contains("../") || file.contains("/tests/") || file.starts_with("tests/") {
+        return false
+    }
+    !file.ends_with("_tests.blood") && !file.ends_with("_test.blood") &&
+        !file.ends_with("_spec.blood") && !file.ends_with("/tests.blood") && file != "tests.blood"
+}
+
+// Blood 0.0.25 calls even arithmetic with <= 6 expressions a wrapper.
+// Unlike M001, require zero callees; only consider 1-3 binary operations.
+priv fn abstraction_metric(d: Definition) -> bool {
+    d.kind == "fn" && d.sig.starts_with("priv fn ") && d.callers == 1 && d.callees == 0 &&
+        d.cc == 1 && d.exprs >= 3 && d.exprs <= 7 && abstraction_scope(d.file)
+}
+
+fn abstraction_candidates(root: str, graph: Outline, dead: Reachability, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let veto = Set.new<str>()
+    for row in dead.dead { veto.insert(abstraction_key(row.file, row.name)) }
+    for row in dead.test_only { veto.insert(abstraction_key(row.file, row.name)) }
+    let seen = Set.new<str>()
+    let files = Set.new<str>()
+    let candidates = Map.new<str, u64>()
+    for i in 0..graph.outline.len() {
+        let d = graph.outline[i]
+        let key = abstraction_key(d.file, d.name)
+        if !seen.insert(key.clone()) { veto.insert(key.clone()) }
+        if !abstraction_metric(d) { continue }
+        files.insert(d.file.clone())
+        candidates.insert(move key, i)
+    }
+    for path in files.items_view() {
+        let text = std.sys.Fs.read_text(std.path.join(root, path)) ?? continue
+        let scan = source_scan(text)
+        let ns = abstraction_namespace(scan.tokens) ?? continue
+        for i in 1..scan.tokens.len() {
+            if scan.tokens[i].value != "fn" || scan.tokens[i - 1].value != "priv" { continue }
+            let h = source_header(scan.tokens, i) ?? continue
+            let key = abstraction_key(path, "$ns.${h.name}")
+            if veto.contains(key) { continue }
+            let index = candidates.lookup(key) ?? continue
+            let d = graph.outline[index]
+            if !simple_helper(scan.tokens, h, d.exprs) { continue }
+            findings.push(Finding { rule: "M005", severity: "info", path: path.clone(),
+                line: scan.tokens[i].line, column: scan.tokens[i].column, symbol: d.name.clone(),
+                message: "One caller for a small private expression. Consider whether the name adds clarity.",
+                actual: 0, limit: 0 })
+        }
+    }
+}
+
+priv fn abstraction_namespace(ts: Vec<SourceToken>) -> Option<str> {
+    if ts.len() < 2 || ts[0].value != "namespace" || !ts[1].word { return .None }
+    let ns = ts[1].value.clone()
+    let i: u64 = 2
+    while i + 1 < ts.len() && ts[i].value == "." && ts[i + 1].word {
+        ns.push(".")
+        ns.push(ts[i + 1].value)
+        i += 2
+    }
+    .Some(move ns)
+}
+
+priv fn helper_number(name: str) -> bool {
+    match name {
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" => true,
+        _ => false,
+    }
+}
+
+// Accept only plain numeric signatures. This excludes type parameters,
+// mutation, capabilities, failure sets, contracts and custom operators.
+priv fn simple_helper(ts: Vec<SourceToken>, h: SourceHeader, exprs: u64) -> bool {
+    if h.start < 2 || h.start + 2 >= h.open || ts[h.start + 2].value != "(" { return false }
+    let prior = ts[h.start - 2].value
+    if prior == ")" || (h.start >= 3 && ts[h.start - 3].value == "@") { return false }
+    let args = Set.new<str>()
+    let i = h.start + 3
+    while i + 2 < h.open && ts[i].value != ")" {
+        if !ts[i].word || ts[i + 1].value != ":" || !helper_number(ts[i + 2].value) { return false }
+        args.insert(ts[i].value.clone())
+        i += 3
+        if i < h.open && ts[i].value == "," { i += 1 }
+    }
+    if args.len() == 0 || i + 3 != h.open || ts[i].value != ")" ||
+        ts[i + 1].value != "->" || !helper_number(ts[i + 2].value) { return false }
+    simple_expression(ts, h.open + 1, exprs, args)
+}
+
+priv fn simple_expression(ts: Vec<SourceToken>, begin: u64, exprs: u64, args: Set<str>) -> bool {
+    let depth: u64 = 0
+    let count: u64 = 0
+    let used = false
+    for i in begin..ts.len() {
+        let v = ts[i].value
+        if v == "}" { return used && depth == 0 && count == exprs && count % 2 == 1 }
+        if v == "(" && count % 2 == 0 { depth += 1; continue }
+        if v == ")" && count % 2 == 1 && depth > 0 { depth -= 1; continue }
+        if count % 2 == 0 {
+            if args.contains(v) { used = true }
+            else {
+                let number: Option<u64> = try std.num.parse_u64(v)
+                if number.is_none() { return false }
+            }
+        } else if v != "+" && v != "-" && v != "*" && v != "/" && v != "%" {
+            return false
+        }
+        count += 1
+        if count > exprs { return false }
+    }
+    false
+}

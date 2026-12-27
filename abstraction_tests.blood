@@ -1,0 +1,116 @@
+namespace urubu
+
+@derive(std.Json)
+priv struct HelperLint {
+    dead: Reachability,
+}
+
+priv fn helper_evidence(root: str) -> (Outline, Reachability) needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad } {
+    let graph = run_blood(root, ["map", "--outline", "--deps"])?
+    let lint = run_blood(root, ["lint", "--dead"])?
+    let outline = std.json.decode<Outline>(graph.stdout)?
+    let report = std.json.decode<HelperLint>(lint.stdout)?
+    (move outline, move report.dead)
+}
+
+test "M005 real outline: caller counts, live, dead, test-only and wrapper cutoff" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-helpers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.write_text(dir.join("package.blood")?, r#"Package { name: "sample", src: ".", entry: "sample.main" }"#)?
+        let text = r#"namespace sample
+priv fn small(x: u64) -> u64 { x * 2 + 1 }
+priv fn larger(x: u64) -> u64 { x * 2 + x + 1 }
+priv fn unused(x: u64) -> u64 { x * 4 + x + 1 }
+priv fn dead_leaf(x: u64) -> u64 { x + 3 }
+priv fn dead_parent(x: u64) -> u64 { dead_leaf(x) }
+priv fn tested(x: u64) -> u64 { x - 1 }
+priv fn shared(x: u64) -> u64 { x + 2 }
+priv fn forward(x: u64) -> u64 { shared(x) }
+priv fn long_expr(x: u64) -> u64 { x + 1 + 2 + 3 + 4 }
+pub fn main() {
+    assert small(2) + larger(2) == 12
+    assert shared(1) + forward(1) == 6
+    assert long_expr(1) == 11
+}
+test "calls" { assert tested(3) == 2 }
+"#
+        std.sys.write_text(dir.join("sample.blood")?, text)?
+        let findings: Vec<Finding> = []
+        let (outline, dead) = helper_evidence(root)?
+        for d in outline.outline {
+            if d.name == "sample.small" { assert d.exprs == 5 && d.wrapper }
+            if d.name == "sample.larger" { assert d.exprs == 7 && !d.wrapper }
+            if d.name == "sample.shared" { assert d.callers == 2 }
+        }
+        abstraction_candidates(root, outline, dead, mut findings)
+        let names = Set.new<str>()
+        for f in findings {
+            if f.rule != "M005" { continue }
+            assert f.severity == "info" && f.actual == 0 && f.limit == 0
+            assert f.path == "sample.blood" && f.column == 6
+            assert f.line == 2 || f.line == 3
+            assert names.insert(f.symbol.clone())
+        }
+        assert names.len() == 2
+        assert names.contains("sample.small") && names.contains("sample.larger")
+    }
+}
+
+test "M005 source vetoes semantic boundaries and compound bodies" {
+    for decl in [
+        "priv fn calc<T>(x: u64) -> u64 { x + 1 }",
+        "priv fn calc(mut x: u64) -> u64 { x + 1 }",
+        "priv fn calc(x: u64) -> u64 requires x > 1 { x + 1 }",
+        "priv fn calc(x: u64) -> u64 ensures result > 0 { x + 1 }",
+        "priv fn calc(x: u64) -> u64 needs { std.sys.Fs } { x + 1 }",
+        "priv fn calc(x: u64) -> u64 fails { std.Malformed } { x + 1 }",
+        "priv fn calc(x: u64) -> u64 { let y = x + 1 y }",
+        "priv fn calc(x: u64) -> u64 { x += 1 x }",
+        "priv fn calc(x: u64) -> u64 { other(x) }",
+        "priv fn calc(x: u64) -> u64 { if x > 1 { x } else { 1 } }",
+        "@overflow(wrap) priv fn calc(x: u64) -> u64 { x + 1 }",
+    ] {
+        let scan = source_scan("namespace sample\n$decl")
+        let start = if decl.starts_with("@") { 8u64 } else { 3u64 }
+        let .Some(h) = source_header(scan.tokens, start) else { assert false; return }
+        assert !simple_helper(scan.tokens, h, 3)
+    }
+}
+
+test "M005 metric vetoes visibility, branching, callees, test files and ambiguous identity" {
+    let d = Definition { file: "demo.blood", name: "demo.calc", module: ".", kind: "fn",
+        sig: "priv fn calc(x: u64) -> u64", exprs: 3, cc: 1, callers: 1, callees: 0, wrapper: true }
+    assert abstraction_metric(d)
+    d.callers = 0
+    assert !abstraction_metric(d)
+    d.callers = 2
+    assert !abstraction_metric(d)
+    d.callers = 1
+    d.cc = 2
+    assert !abstraction_metric(d)
+    d.cc = 1
+    d.callees = 1
+    assert !abstraction_metric(d)
+    d.callees = 0
+    d.file = "tests/demo.blood"
+    assert !abstraction_metric(d)
+    d.file = "demo.blood"
+    d.sig = "fn calc(x: u64) -> u64"
+    assert !abstraction_metric(d)
+    d.sig = "pub fn calc(x: u64) -> u64"
+    assert !abstraction_metric(d)
+    d.sig = "priv fn calc(x: u64) -> u64"
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/demo.blood", "namespace demo\npriv fn calc(x: u64) -> u64 { x + 1 }")?
+        let graph = Outline { outline: [d.clone()], deps: [], cycles: [], skipped: 0 }
+        let dead = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
+        let out: Vec<Finding> = []
+        abstraction_candidates("/", graph, dead, mut out)
+        assert out.len() == 1
+        graph.outline.push(d)
+        abstraction_candidates("/", graph, dead, mut out)
+        assert out.len() == 1
+    }
+}
