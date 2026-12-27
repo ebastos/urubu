@@ -128,3 +128,57 @@ test "D003: dead_component walks one connected component and picks the smallest 
     let again = dead_component(nodes, g, 2, mut seen)
     assert again.members.len() == 1 && again.anchor == 2
 }
+
+test "D003: caller_batch skips unshared rows, caps at 64 and splits repeated names" {
+    let quiet = Unused { name: "demo.quiet", binding: "demo.quiet", file: "a.blood", line: 1, sharers: 0 }
+    let nodes = [dead_node("a", "a.blood"), quiet, dead_node("b", "a.blood")]
+    let i: u64 = 0
+    let args: Vec<str> = ["show"]
+    let batch: Vec<u64> = []
+    assert caller_batch(nodes, mut i, mut args, mut batch) == ""
+    assert i == 3 && batch.len() == 2 && batch[0] == 0 && batch[1] == 2
+    assert args.len() == 3 && args[1] == "a.blood:demo.a" && args[2] == "a.blood:demo.b"
+    let twins = [dead_node("a", "a.blood"), dead_node("a", "b.blood")]
+    let j: u64 = 0
+    let first: Vec<u64> = []
+    let first_args: Vec<str> = []
+    assert caller_batch(twins, mut j, mut first_args, mut first) == ""
+    assert j == 1 && first.len() == 1
+    let second: Vec<u64> = []
+    assert caller_batch(twins, mut j, mut first_args, mut second) == ""
+    assert j == 2 && second.len() == 1 && second[0] == 1
+    let many: Vec<Unused> = []
+    for k in 0u64..70 { many.push(dead_node("f$k", "a.blood")) }
+    let m: u64 = 0
+    let capped: Vec<u64> = []
+    let capped_args: Vec<str> = []
+    assert caller_batch(many, mut m, mut capped_args, mut capped) == ""
+    assert m == 64 && capped.len() == 64 && capped_args.len() == 64
+}
+
+test "D003: caller_batch refuses option-like caller targets" {
+    let flag = Unused { name: "-rf", binding: "-rf", file: "a.blood", line: 1, sharers: 1 }
+    let i: u64 = 0
+    let args: Vec<str> = []
+    let batch: Vec<u64> = []
+    assert caller_batch([flag], mut i, mut args, mut batch) == "unsafe blood caller target: -rf"
+    assert args.is_empty() && batch.is_empty() && i == 0
+    let private = Unused { name: "-rf", binding: "~priv:a.blood:-rf", file: "a.blood", line: 1, sharers: 1 }
+    assert caller_batch([private], mut i, mut args, mut batch) == ""
+    assert args.len() == 1 && args[0] == "a.blood:-rf"
+}
+
+test "D003: query_callers reports a missing compiler and a failed query" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-query")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let nodes = [dead_node("a", "a.blood"), dead_node("b", "a.blood")]
+        let g = dead_graph(nodes)
+        let args: Vec<str> = ["show", "--callers", "--kind", "calls", "a.blood:demo.a"]
+        let missing = CompilerMode { executable: dir.join("no-blood")?, compare: true }
+        assert query_callers(dir.path(), args, missing, nodes, [0u64], mut g) == "cannot run blood show --callers"
+        let failed = query_callers(dir.path(), args, CompilerMode {}, nodes, [0u64], mut g)
+        assert failed.starts_with("blood show --callers failed for a.blood:demo.a: ")
+        assert g.neighbors[0].is_empty()
+    }
+}

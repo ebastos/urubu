@@ -125,6 +125,32 @@ fn caller_target(d: Unused) -> str {
     if d.binding.starts_with("~priv:") { "${d.file}:${d.name}" } else { d.name.clone() }
 }
 
+// Fill one caller query from nodes[i..]: only rows with sharers, at most 64
+// targets, and stop before a repeated display name without consuming it.
+priv fn caller_batch(nodes: [Unused], mut i: u64, mut args: Vec<str>, mut batch: Vec<u64>) -> str {
+    let names = Set.new<str>()
+    while i < nodes.len() && batch.len() < 64 {
+        let d = nodes[i]
+        if d.sharers > 0 {
+            // Keep identical private display names in different queries.
+            if !names.insert(d.name.clone()) { break }
+            let target = caller_target(d)
+            if target.starts_with("-") { return "unsafe blood caller target: $target" }
+            args.push(move target)
+            batch.push(i)
+        }
+        i += 1
+    }
+    ""
+}
+
+// Run one batched caller query and link the reported dead callers.
+priv fn query_callers(root: str, args: [str], mode: CompilerMode, nodes: [Unused], batch: [u64], mut g: DeadGraph) -> str needs { std.sys.Process } {
+    let reply = compiler_query(root, args, mode) ?? return "cannot run blood show --callers"
+    if !(reply.status is .Code { code: 0 }) { return "blood show --callers failed for ${args[4]}: ${reply.stderr}" }
+    caller_edges(reply.stdout, nodes, batch, mut g)
+}
+
 fn dead_chains(root: str, nodes: [Unused], mode: CompilerMode, mut out: Vec<Finding>) -> str needs { std.sys.Process } {
     if nodes.len() < 2 { return "" }
     let g = dead_graph(nodes)
@@ -132,23 +158,10 @@ fn dead_chains(root: str, nodes: [Unused], mode: CompilerMode, mut out: Vec<Find
     while i < nodes.len() {
         let args: Vec<str> = ["show", "--callers", "--kind", "calls"]
         let batch: Vec<u64> = []
-        let names = Set.new<str>()
-        while i < nodes.len() && batch.len() < 64 {
-            let d = nodes[i]
-            if d.sharers > 0 {
-                // Keep identical private display names in different queries.
-                if !names.insert(d.name.clone()) { break }
-                let target = caller_target(d)
-                if target.starts_with("-") { return "unsafe blood caller target: $target" }
-                args.push(move target)
-                batch.push(i)
-            }
-            i += 1
-        }
+        let problem = caller_batch(nodes, mut i, mut args, mut batch)
+        if problem != "" { return problem }
         if batch.is_empty() { continue }
-        let reply = compiler_query(root, args, mode) ?? return "cannot run blood show --callers"
-        if !(reply.status is .Code { code: 0 }) { return "blood show --callers failed for ${args[4]}: ${reply.stderr}" }
-        let problem = caller_edges(reply.stdout, nodes, batch, mut g)
+        problem = query_callers(root, args, mode, nodes, batch, mut g)
         if problem != "" { return problem }
     }
     chain_groups(nodes, g, mut out)
