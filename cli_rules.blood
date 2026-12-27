@@ -4,6 +4,10 @@ pub fn cli_rules() -> Map<str, str> {
     let rules: Map<str, str> = Map.new()
     rules.insert("D001", "Unreachable definition. Verify entry points before removing dead code.")
     rules.insert("D002", "Reachable only from tests. Consider moving the helper to test code.")
+    rules.insert("D003", "Connected group of unreachable functions. Review their shared entry points together.")
+    rules.insert("D004", "All production definitions in a non-entry module are unreachable. Check application wiring.")
+    rules.insert("D005", "Explicitly public function in an executable is unreachable or used only by tests. Verify intended callers.")
+    rules.insert("D006", "No observed use of a direct local workspace dependency. Check for implicit uses and intended wiring.")
     rules.insert("C001", "Cyclomatic complexity > 10. Extract independent decisions.")
     rules.insert("C002", "Cognitive complexity > 15. Simplify nested control flow.")
     rules.insert("C003", "Nesting depth > 4. Prefer guard clauses.")
@@ -13,6 +17,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("C007", "Branch count > 8. Consider a table or simpler predicates.")
     rules.insert("R001", "Identical bodies of at least 50 tokens. Consider sharing the implementation.")
     rules.insert("R002", "Identifier-normalized clones of at least 50 tokens. Check for shared logic.")
+    rules.insert("R003", "Identical nontrivial bodies of 15 to 49 tokens, capped by the R001 limit. Check whether sharing improves clarity.")
     rules.insert("R004", "Bodies of 80 to 16384 tokens with at least 90% five-token similarity. Check for shared logic.")
     rules.insert("R005", "A call of at least 12 tokens appears > 2 times in one function. Check side effects before extracting.")
     rules.insert("A001", "Dependency cycle. Separate shared concerns to break the cycle.")
@@ -26,9 +31,14 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("M002", "File length > 500 lines. Split by responsibility.")
     rules.insert("M003", "Module size > 100 definitions. Consider a separate module.")
     rules.insert("M004", "Module with > 50 explicitly public declarations. Review the API surface.")
+    rules.insert("M005", "Small private expression helper with one caller. Check whether its name clarifies the expression.")
     rules.insert("M006", "More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation.")
     rules.insert("M007", "Consecutive commented-out statements. Remove stale code or mark as an example.")
     rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work.")
+    rules.insert("M009", "An if contains only another if, without else branches or bindings. Consider combining their conditions.")
+    rules.insert("H001", "Complexity increased by > 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.")
+    rules.insert("H002", "An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.")
+    rules.insert("H003", "Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.")
     rules.insert("H004", "File touched > 10 times in the last 100 non-merge commits. Review churn.")
     rules.insert("H005", "Touches times peak cyclomatic complexity > 100. Prioritize simplification.")
     rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split.")
@@ -38,6 +48,19 @@ pub fn cli_rules() -> Map<str, str> {
 
 pub fn known_rule(id: str) -> bool {
     cli_rules().contains(id)
+}
+
+/// Only measurements emitted with a configurable upper limit accept a max.
+/// A fixed eligibility range (R003) or a growth count (H002) is not one.
+priv fn configurable_maximum(id: str) -> bool {
+    match id {
+        "C001" | "C002" | "C003" | "C004" | "C005" | "C006" | "C007" |
+        "R001" | "R002" | "R005" |
+        "A002" | "A003" | "A004" | "A006" |
+        "M002" | "M003" | "M004" | "M006" |
+        "H001" | "H004" | "H005" | "H006" | "H007" => true,
+        _ => false,
+    }
 }
 
 fn cli_family(command: str) -> str {

@@ -99,13 +99,7 @@ priv fn read_rules(value: std.json.Value, mut policy: Policy) -> str {
         let setting = RuleSetting {}
         let error = read_rule(values[i], mut setting)
         if !error.is_empty() { return "rules.$id: $error" }
-        if setting.maximum.is_some() {
-            match id {
-                "D001" | "D002" | "A001" | "A005" | "A007" | "M001" | "M007" | "M008" | "R004" =>
-                    return "rules.$id: not a threshold rule",
-                _ => (),
-            }
-        }
+        if setting.maximum.is_some() && !configurable_maximum(id) { return "rules.$id: not a threshold rule" }
         policy.rules.insert(id.clone(), move setting)
     }
     ""

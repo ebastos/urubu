@@ -1,0 +1,63 @@
+namespace urubu
+
+test "policy: all advanced IDs have descriptions, selectors and severity controls" {
+    let catalogue = cli_rules()
+    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H001", "H002", "H003"] {
+        assert known_rule(id)
+        let .Some(description) = catalogue.get_view(id) else { assert false; return }
+        assert !description.is_empty()
+        let config = "{\"rules\":{\"$id\":\"error\"}}"
+        let options = PolicyOptions { select: id.clone(), severity: "error" }
+        let .Ok(p) = parse_policy(config, options) else { assert false; return }
+        assert matches_rule(p, id) && !matches_rule(p, "C001")
+        let f = policy_fixture(4, 2)
+        f.rule = id.clone()
+        f.limit = if id == "H001" { 3 } else { 0 }
+        let .Ok(result) = filter_findings(p, [f.clone()], "") else { assert false; return }
+        assert result.len() == 1 && result[0].severity == "error"
+    }
+}
+
+test "policy: nonmetric advanced rules reject max, unrelated thresholds remain configurable" {
+    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H002", "H003"] {
+        let config = "{\"rules\":{\"$id\":{\"max\":5}}}"
+        let .Err(problem) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+        assert problem == "rules.$id: not a threshold rule"
+    }
+    for invalid in ["0", "-2", "1.5", "null", "\"4\""] {
+        let config = "{\"rules\":{\"H001\":{\"max\":$invalid}}}"
+        assert parse_policy(config, PolicyOptions {}).is_err()
+    }
+    let config = "{\"rules\":{\"R001\":{\"max\":26},\"R003\":\"info\"}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions { select: "R003" }) else { assert false; return }
+    assert rule_maximum(p, "R001", 49) == 26 && matches_rule(p, "R003")
+}
+
+priv fn complexity_delta(increase: u64, line: u64) -> Finding {
+    let f = policy_fixture(increase, line)
+    f.rule = "H001"
+    f.message = "Complexity changed from 8 to ${8 + increase}"
+    f.limit = 3
+    f
+}
+
+test "policy: H001 compares increases strictly against the selected maximum" {
+    let options = PolicyOptions { select: "H001" }
+    let .Ok(defaults) = parse_policy("", options) else { assert false; return }
+    let rows: Vec<Finding> = [complexity_delta(2, 1), complexity_delta(3, 2), complexity_delta(4, 3)]
+    let .Ok(over) = filter_findings(defaults, rows, "") else { assert false; return }
+    assert over.len() == 1 && over[0].actual == 4 && over[0].limit == 3
+    let .Ok(custom) = parse_policy("{\"rules\":{\"H001\":{\"max\":2}}}", options) else { assert false; return }
+    let .Ok(lowered) = filter_findings(custom, rows, "") else { assert false; return }
+    assert lowered.len() == 2 && lowered[0].actual == 3 && lowered[0].limit == 2
+}
+
+test "policy: H001 baseline survives line moves and improvements but not a larger increase" {
+    let .Ok(p) = parse_policy("", PolicyOptions { select: "H001" }) else { assert false; return }
+    let base = encode_baseline([complexity_delta(5, 10)])
+    for delta in [4u64, 5u64, 6u64] {
+        let .Ok(result) = filter_findings(p, [complexity_delta(delta, 24)], base) else { assert false; return }
+        if delta <= 5 { assert result.is_empty() }
+        else { assert result.len() == 1 && result[0].actual == 6 }
+    }
+}
