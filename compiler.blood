@@ -2,7 +2,7 @@ namespace urubu
 
 // Only the wire fields consumed below are required. Blood may add fields.
 @derive(std.Json)
-priv struct Definition {
+struct Definition {
     name: str,
     file: str,
     module: str,
@@ -16,7 +16,7 @@ priv struct Definition {
 }
 
 @derive(std.Json)
-priv struct Outline {
+struct Outline {
     outline: Vec<Definition>,
     deps: Vec<ModuleEdge>,
     cycles: Vec<Vec<str>>,
@@ -24,7 +24,7 @@ priv struct Outline {
 }
 
 @derive(std.Json)
-priv struct Unused {
+struct Unused {
     name: str,
     binding: str,
     sharers: u64,
@@ -33,7 +33,7 @@ priv struct Unused {
 }
 
 @derive(std.Json)
-priv struct Reachability {
+struct Reachability {
     dead: Vec<Unused>,
     test_only: Vec<Unused>,
     dead_count: u64,
