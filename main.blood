@@ -1,0 +1,200 @@
+namespace urubu
+
+priv fn usage_text() -> str {
+    r#"Urubu 0.1.0 | Blood maintainability checks
+
+Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
+       urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
+       urubu stats|report [PATH] [OPTIONS]
+       urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
+       urubu init [PATH] | doctor | rules | explain RULE
+
+  --format human|json|markdown|sarif|html
+  --output, -o FILE     Write a new report file instead of printing it
+  --select IDS          Comma-separated rule IDs or family prefixes
+  --ignore IDS          Exclude rules or families
+  --severity LEVEL      Minimum level: info, warning or error
+  --fail-on LEVEL       Gate: info, warning, error (default) or never
+  --config FILE         Override project urubu.json
+  --baseline FILE       Suppress previously recorded findings
+  --changed-since REV   Only files changed from a Git revision
+  --quiet, -q           Suppress stdout
+  --no-color            Plain text (default)
+  --help, -h            Show this help
+  --version, -V         Show version
+
+Exit codes: 0 success, 1 gate reached, 2 analysis or usage error.
+"#
+}
+
+priv fn cli_error(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("urubu: $msg")
+    2
+}
+
+priv fn cli_emit(opts: Cli, content: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    if opts.output != "" && opts.output != "-" {
+        cli_create(opts.output, content)?
+    } else if !opts.quiet {
+        std.sys.Stdio.write_out(content)?
+    }
+}
+
+priv fn cli_create(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let result = try std.sys.Fs.write_all(fd, content)
+    std.sys.Fs.close(move fd)?
+    if result is .Err(e) { fail e }
+}
+
+priv fn cli_doctor() -> Result<str, str> needs { std.sys.Process } {
+    let result = ""
+    for tool in ["blood", "git"] {
+        let cmd = std.sys.command(tool)
+        std.sys.arg(mut cmd, "--version")
+        let probe: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        let .Some(out) = probe else { return .Err("cannot run $tool --version; check PATH") }
+        result.push("${out.stdout.trim()}\n")
+    }
+    .Ok(result)
+}
+
+priv fn cli_changed(opts: Cli) -> Result<Set<str>, str> needs { std.sys.Process } {
+    let paths: Set<str> = Set.new()
+    if opts.revision.is_empty() { return .Ok(paths) }
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, opts.root)
+    for arg in ["--no-optional-locks", "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only", "-z",
+            "--end-of-options", opts.revision.clone(), "--", "."] {
+        std.sys.arg(mut cmd, arg)
+    }
+    let diff: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(out) = diff else { return .Err("cannot diff against ${opts.revision} in ${opts.root}") }
+    for path in out.stdout.split("\0") {
+        if path == "" { continue }
+        let _ = paths.insert(path.clone())
+        if path.ends_with(".blood") {
+            let dir = std.path.parent(path) ?? "."
+            let _ = paths.insert(if dir == "" { "." } else { dir.clone() })
+        }
+    }
+    .Ok(paths)
+}
+
+priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
+    if paths.contains(f.path) { return true }
+    if f.rule == "A001" {
+        for name in f.symbol.split(", ") {
+            if paths.contains(name) { return true }
+        }
+    }
+    false
+}
+
+priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
+    if opts.command == "hotspots" && opts.revision == "" { return true }
+    opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
+}
+
+priv fn cli_analyze(opts: Cli, policy: Policy, mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let compiler = collect(opts.root, mut raw)
+    if compiler != "" { return compiler }
+    let sources = analyze_sources(opts.root, policy, mut raw)
+    if sources != "" { return sources }
+    if cli_churn(opts, policy) {
+        let churn = history(opts.root, "", mut raw)
+        if churn != "" { return churn }
+    }
+    if opts.revision != "" {
+        return history(opts.root, opts.revision, mut raw)
+    }
+    ""
+}
+
+priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let config = ""
+    if opts.config != "" || std.sys.Fs.exists(config_path)? {
+        config = std.sys.Fs.read_text(config_path)?
+        if config.trim().is_empty() { return cli_error("empty config: $config_path") }
+    }
+    let parsed = parse_policy(config, PolicyOptions {
+        select: opts.select.clone(), ignore: opts.ignore.clone(), severity: opts.severity.clone(),
+    })
+    let policy = match parsed { .Err(e) => return cli_error(e), .Ok(p) => p }
+    if opts.revision == "" && opts.select != "" {
+        for id in opts.select.split(",") {
+            let rule = std.text.ascii_upper_str(id.trim())
+            if rule == "H006" || rule == "H007" {
+                return cli_error("${id.trim()} requires --changed-since REV or diff REV")
+            }
+        }
+    }
+    let baseline = ""
+    if opts.baseline != "" && opts.command != "baseline" {
+        baseline = std.sys.Fs.read_text(opts.baseline)?
+        if baseline.trim().is_empty() { return cli_error("empty baseline: ${opts.baseline}") }
+    }
+    let paths = match cli_changed(opts) { .Err(e) => return cli_error(e), .Ok(v) => v }
+    let raw: Vec<Finding> = []
+    let problem = cli_analyze(opts, policy, mut raw)
+    if problem != "" { return cli_error(problem) }
+    let family = cli_family(opts.command)
+    if family != "" || opts.revision != "" {
+        raw.retain { f => f.rule.starts_with(family) && (opts.revision == "" || cli_in_scope(f, paths)) }
+    }
+    let ready = suppress_findings(opts.root, raw)
+    raw.clear()
+    if opts.command == "stats" {
+        cli_emit(opts, render(filter_metrics(policy, ready), opts.format))?
+        return 0
+    }
+    let findings = match filter_findings(policy, ready, baseline) {
+        .Err(e) => return cli_error(e),
+        .Ok(v) => v,
+    }
+    if opts.command == "baseline" {
+        let path = if opts.output != "" { opts.output.clone() } else if opts.baseline != "" {
+            opts.baseline.clone()
+        } else { std.path.join(opts.root, "urubu-baseline.json") }
+        if path == "-" { std.sys.Stdio.write_out(encode_baseline(findings))? }
+        else { cli_create(path, encode_baseline(findings))? }
+        return 0
+    }
+    if !opts.quiet || opts.output != "" { cli_emit(opts, render(findings, opts.format))? }
+    if cli_fails(findings, opts.gate) { 1 } else { 0 }
+}
+
+priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed } {
+    let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
+    let content = match opts.command {
+        "version" => "urubu 0.1.0\n",
+        "help" => usage_text(),
+        "rules" => {
+            let out = ""
+            cli_rules().for_each { id, desc => out.push("$id  $desc\n") }
+            out
+        },
+        "explain" => {
+            let .Some(desc) = cli_rules().lookup(opts.root) else { return cli_error("unknown rule: ${opts.root}") }
+            "${opts.root}  $desc\n"
+        },
+        "doctor" => match cli_doctor() { .Ok(out) => out, .Err(e) => return cli_error(e) },
+        "init" => {
+            cli_create(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
+            "Created $config\n"
+        },
+        _ => return cli_scan(opts, config)?,
+    }
+    cli_emit(opts, content)?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    let opts = match parse_cli(std.os.args()) { .Ok(v) => v, .Err(e) => return cli_error(e) }
+    try { cli_run(opts)? } catch {
+        std.sys.IoError { path, kind } => cli_error("I/O failure: $path ($kind)"),
+        std.Malformed { .. } => cli_error("expected UTF-8 input"),
+    }
+}

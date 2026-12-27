@@ -1,0 +1,147 @@
+namespace urubu
+
+struct Cli {
+    command: str = "check",
+    root: str = ".",
+    format: str = "human",
+    output: str = "",
+    select: str = "",
+    ignore: str = "",
+    severity: str = "",
+    gate: str = "error",
+    config: str = "",
+    baseline: str = "",
+    revision: str = "",
+    quiet: bool = false,
+}
+
+fn cli_option(mut opts: Cli, key: str, value: str) -> str {
+    if value.is_empty() { return "missing value for $key" }
+    match key {
+        "--format" => opts.format = value.clone(),
+        "--output" | "-o" => opts.output = value.clone(),
+        "--select" => opts.select = value.clone(),
+        "--ignore" => opts.ignore = value.clone(),
+        "--severity" => opts.severity = value.clone(),
+        "--fail-on" => opts.gate = value.clone(),
+        "--config" => opts.config = value.clone(),
+        "--baseline" => opts.baseline = value.clone(),
+        "--changed-since" => opts.revision = value.clone(),
+        _ => return "unknown option: $key",
+    }
+    ""
+}
+
+priv fn protected_path(path: str) -> bool {
+    let name = std.text.ascii_lower_str(std.path.file_name(path) ?? "")
+    name == "urubu.json" || name.ends_with(".blood")
+}
+
+priv fn check_destination(opts: Cli) -> str {
+    if opts.command == "init" {
+        if opts.output != "" { return "init does not support --output; use --config FILE" }
+        if std.text.ascii_lower_str(opts.config).ends_with(".blood") { return "cannot initialize a Blood source file" }
+    }
+    if opts.command == "baseline" && opts.output != "" && opts.baseline != "" {
+        return "use either --output or --baseline for baseline create"
+    }
+    let path = if opts.command == "baseline" && opts.output == "" { opts.baseline.clone() } else { opts.output.clone() }
+    if path == "" || path == "-" { return "" }
+    if protected_path(path) || (opts.config != "" && std.path.normalize(path) == std.path.normalize(opts.config)) {
+        return "cannot write a report to a source or configuration file: $path"
+    }
+    ""
+}
+
+fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
+    let opts = Cli {}
+    let words: Vec<str> = []
+    let positional = false
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i = i + 1
+        if positional || !arg.starts_with("-") {
+            words.push(arg)
+        } else if arg == "--" {
+            positional = true
+        } else if arg == "--help" || arg == "-h" {
+            return .Ok(Cli { command: "help" })
+        } else if arg == "--version" || arg == "-V" {
+            return .Ok(Cli { command: "version" })
+        } else if arg == "--quiet" || arg == "-q" {
+            opts.quiet = true
+        } else if arg != "--no-color" {
+            let problem = if (try arg.split_once("=")) is .Ok(pair) {
+                cli_option(mut opts, pair.before, pair.after)
+            } else {
+                if i >= args.len() || args[i].starts_with("-") && args[i] != "-" {
+                    return .Err("unknown option or missing value: $arg")
+                }
+                i = i + 1
+                cli_option(mut opts, arg, args[i - 1])
+            }
+            if !problem.is_empty() { return .Err(problem) }
+        }
+    }
+    let formats: Vec<str> = ["human", "markdown", "json", "sarif", "html"]
+    if !formats.contains(opts.format) { return .Err("invalid format: ${opts.format}") }
+    let gates: Vec<str> = ["none", "never", "info", "warning", "error"]
+    if !gates.contains(opts.gate) { return .Err("invalid --fail-on: ${opts.gate}") }
+    if words.is_empty() { words.push("check") }
+    opts.command = words[0].clone()
+    let start = 1u64
+    match opts.command {
+        "baseline" => {
+            if words.len() < 2 || words[1] != "create" { return .Err("expected baseline create [PATH]") }
+            start = 2
+        },
+        "diff" => {
+            if opts.revision.is_empty() {
+                if words.len() < 2 { return .Err("expected diff REV [PATH]") }
+                opts.revision = words[1].clone()
+                start = 2
+            }
+        },
+        "explain" => if words.len() != 2 { return .Err("expected explain RULE") },
+        "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
+        "hotspots" | "stats" | "report" | "init" => {},
+        "doctor" | "rules" | "help" | "version" => {
+            if words.len() > 1 { return .Err("unexpected argument: ${words[1]}") }
+        },
+        _ => {
+            if !opts.command.contains("/") && opts.command != "." && opts.command != ".." {
+                return .Err("unknown command: ${opts.command}")
+            }
+            opts.command = "check"
+            start = 0
+        },
+    }
+    if words.len() > start + 1 { return .Err("unexpected argument: ${words[start + 1]}") }
+    if words.len() > start { opts.root = words[start].clone() }
+    if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
+        return .Err("expected one Git revision, not an option or range")
+    }
+    if opts.root == "" { return .Err("empty path or rule") }
+    let family = cli_family(opts.command)
+    if family != "" && opts.select != "" {
+        for prefix in opts.select.split(",") {
+            let id = std.text.ascii_upper_str(prefix.trim())
+            if id != "*" && !id.starts_with(family) { return .Err("$id is outside the ${opts.command} family") }
+        }
+    }
+    if opts.command == "stats" && opts.baseline != "" { return .Err("--baseline applies to findings, not stats") }
+    let error = check_destination(opts)
+    if error != "" { return .Err(error) }
+    .Ok(opts)
+}
+
+fn cli_fails(findings: Vec<Finding>, gate: str) -> bool {
+    if gate == "none" || gate == "never" { return false }
+    for f in findings {
+        if gate == "info" || f.severity == "error" || (gate == "warning" && f.severity == "warning") {
+            return true
+        }
+    }
+    false
+}

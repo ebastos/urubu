@@ -1,0 +1,60 @@
+namespace urubu
+
+test "CLI defaults and output aliases" {
+    let .Ok(a) = parse_cli([]) else { assert false; return }
+    assert a.command == "check" && a.root == "." && a.gate == "error"
+    let .Ok(b) = parse_cli(["--format=json", "report", "a b", "-o", "out", "--no-color", "--quiet"]) else { assert false; return }
+    assert b.output == "out" && b.root == "a b" && b.format == "json" && b.quiet
+}
+
+test "CLI rejects malformed arguments" {
+    assert parse_cli(["check", "--format", "bad"]).is_err()
+    assert parse_cli(["diff", "--", "--stat"]).is_err()
+    assert parse_cli(["baseline"]).is_err()
+    assert parse_cli(["--select", "--format"]).is_err()
+    assert parse_cli(["check", ".", "."]).is_err()
+    assert parse_cli(["wrong"]).is_err()
+    assert parse_cli(["--fail-on", "loud"]).is_err()
+    assert parse_cli(["diff", "A..B"]).is_err()
+    assert parse_cli(["--changed-since=--stat"]).is_err()
+    assert parse_cli(["dead", "--select", "C001"]).is_err()
+    assert parse_cli(["rules", "ignored"]).is_err()
+}
+
+test "CLI refuses source, config and ambiguous output destinations" {
+    assert parse_cli(["check", "-o", "src/main.blood"]).is_err()
+    assert parse_cli(["init", "-o", "out"]).is_err()
+    assert parse_cli(["baseline", "create", "--baseline", "project/urubu.json"]).is_err()
+    assert parse_cli(["report", "--output=MAIN.BLOOD"]).is_err()
+    assert parse_cli(["report", "--config", "settings.json", "-o", "./settings.json"]).is_err()
+    assert parse_cli(["baseline", "create", "--baseline", "a", "-o", "b"]).is_err()
+}
+
+test "CLI creates files exclusively even with symlink-like paths from arguments" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/out", "old")?
+        assert (try cli_create("/out", "new")).is_err()
+        assert std.sys.Fs.read_text("/out")? == "old"
+        cli_create("/new", "new")?
+        assert std.sys.Fs.read_text("/new")? == "new"
+    }
+}
+
+test "CLI parses focus and comparison options in either order" {
+    let .Ok(a) = parse_cli(["--select", "C", "complexity", "lib", "--ignore", "C003", "--severity=info"]) else { assert false; return }
+    assert a.root == "lib" && a.select == "C" && a.ignore == "C003" && a.severity == "info"
+    let .Ok(b) = parse_cli(["diff", "HEAD~1", "lib", "--fail-on", "never"]) else { assert false; return }
+    assert b.revision == "HEAD~1" && b.gate == "never" && b.root == "lib"
+    let .Ok(c) = parse_cli(["baseline", "create", "lib", "--output", "debt.json"]) else { assert false; return }
+    assert c.root == "lib" && c.output == "debt.json"
+}
+
+test "CLI respects warning and disabled gates" {
+    let fs: Vec<Finding> = [Finding { rule: "C004", path: "x", line: 1, column: 1, severity: "warning",
+        actual: 61, limit: 60, symbol: "foo", message: "length" }]
+    assert !cli_fails(fs, "error")
+    assert cli_fails(fs, "warning")
+    assert cli_fails(fs, "info")
+    assert !cli_fails(fs, "never")
+    assert !cli_fails([], "info")
+}
