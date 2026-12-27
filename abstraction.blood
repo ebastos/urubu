@@ -19,38 +19,55 @@ priv fn abstraction_metric(d: Definition) -> bool {
         d.cc == 1 && d.exprs >= 3 && d.exprs <= 7 && abstraction_scope(d.file)
 }
 
-fn abstraction_candidates(root: str, graph: Outline, dead: Reachability, mut findings: Vec<Finding>) needs { std.sys.Fs } {
-    let veto = Set.new<str>()
-    for row in dead.dead { veto.insert(abstraction_key(row.file, row.name)) }
-    for row in dead.test_only { veto.insert(abstraction_key(row.file, row.name)) }
+// Definitions eligible for M005, keyed by file and qualified name. Dead,
+// test-only and duplicate identities are vetoed.
+struct AbstractionIndex {
+    veto: Set<str>,
+    files: Set<str>,
+    candidates: Map<str, u64>,
+}
+
+fn abstraction_index(graph: Outline, dead: Reachability) -> AbstractionIndex {
+    let index = AbstractionIndex { veto: Set.new<str>(), files: Set.new<str>(), candidates: Map.new<str, u64>() }
+    for row in dead.dead { index.veto.insert(abstraction_key(row.file, row.name)) }
+    for row in dead.test_only { index.veto.insert(abstraction_key(row.file, row.name)) }
     let seen = Set.new<str>()
-    let files = Set.new<str>()
-    let candidates = Map.new<str, u64>()
     for i in 0..graph.outline.len() {
         let d = graph.outline[i]
         let key = abstraction_key(d.file, d.name)
-        if !seen.insert(key.clone()) { veto.insert(key.clone()) }
+        if !seen.insert(key.clone()) { index.veto.insert(key.clone()) }
         if !abstraction_metric(d) { continue }
-        files.insert(d.file.clone())
-        candidates.insert(move key, i)
+        index.files.insert(d.file.clone())
+        index.candidates.insert(move key, i)
     }
-    for path in files.items_view() {
+    index
+}
+
+priv fn abstraction_finding(path: str, at: SourceToken, name: str) -> Finding {
+    Finding { rule: "M005", severity: "info", path: path.clone(), line: at.line, column: at.column,
+        symbol: name.clone(), message: "One caller for a small private expression. Consider whether the name adds clarity.",
+        actual: 0, limit: 0 }
+}
+
+// Confirm indexed candidates against the source of one file.
+fn abstraction_file(path: str, text: str, graph: Outline, index: AbstractionIndex, mut findings: Vec<Finding>) {
+    let scan = source_scan(text)
+    let ns = abstraction_namespace(scan.tokens) ?? return
+    for i in 1..scan.tokens.len() {
+        if scan.tokens[i].value != "fn" || scan.tokens[i - 1].value != "priv" { continue }
+        let h = source_header(scan.tokens, i) ?? continue
+        let key = abstraction_key(path, "$ns.${h.name}")
+        if index.veto.contains(key) { continue }
+        let d = graph.outline[index.candidates.lookup(key) ?? continue]
+        if simple_helper(scan.tokens, h, d.exprs) { findings.push(abstraction_finding(path, scan.tokens[i], d.name)) }
+    }
+}
+
+fn abstraction_candidates(root: str, graph: Outline, dead: Reachability, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let index = abstraction_index(graph, dead)
+    for path in index.files.items_view() {
         let text = std.sys.Fs.read_text(std.path.join(root, path)) ?? continue
-        let scan = source_scan(text)
-        let ns = abstraction_namespace(scan.tokens) ?? continue
-        for i in 1..scan.tokens.len() {
-            if scan.tokens[i].value != "fn" || scan.tokens[i - 1].value != "priv" { continue }
-            let h = source_header(scan.tokens, i) ?? continue
-            let key = abstraction_key(path, "$ns.${h.name}")
-            if veto.contains(key) { continue }
-            let index = candidates.lookup(key) ?? continue
-            let d = graph.outline[index]
-            if !simple_helper(scan.tokens, h, d.exprs) { continue }
-            findings.push(Finding { rule: "M005", severity: "info", path: path.clone(),
-                line: scan.tokens[i].line, column: scan.tokens[i].column, symbol: d.name.clone(),
-                message: "One caller for a small private expression. Consider whether the name adds clarity.",
-                actual: 0, limit: 0 })
-        }
+        abstraction_file(path, text, graph, index, mut findings)
     }
 }
 

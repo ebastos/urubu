@@ -114,3 +114,42 @@ test "M005 metric vetoes visibility, branching, callees, test files and ambiguou
         assert out.len() == 1
     }
 }
+
+priv fn abstraction_def(file: str, name: str) -> Definition {
+    Definition { file: file.clone(), name: name.clone(), module: ".", kind: "fn",
+        sig: "priv fn calc(x: u64) -> u64", exprs: 3, cc: 1, callers: 1, callees: 0, wrapper: true }
+}
+
+test "M005 index keeps eligible definitions and vetoes dead, test-only and duplicates" {
+    let none = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
+    let empty = abstraction_index(Outline { outline: [], deps: [], cycles: [], skipped: 0 }, none)
+    assert empty.files.is_empty() && empty.candidates.len() == 0 && empty.veto.is_empty()
+    let big = abstraction_def("b.blood", "demo.big")
+    big.exprs = 9
+    let graph = Outline { outline: [abstraction_def("a.blood", "demo.calc"), big, abstraction_def("c.blood", "demo.dup"),
+        abstraction_def("c.blood", "demo.dup"), abstraction_def("d.blood", "demo.gone")], deps: [], cycles: [], skipped: 0 }
+    let dead = Reachability { dead: [Unused { name: "demo.gone", binding: "", sharers: 0, file: "d.blood", line: 1 }],
+        test_only: [], dead_count: 1, test_only_count: 0 }
+    let index = abstraction_index(graph, dead)
+    assert index.candidates.lookup(abstraction_key("a.blood", "demo.calc")) == .Some(0u64)
+    assert index.candidates.lookup(abstraction_key("b.blood", "demo.big")) == .None
+    assert index.files.contains("a.blood") && !index.files.contains("b.blood")
+    assert index.veto.contains(abstraction_key("c.blood", "demo.dup"))
+    assert index.veto.contains(abstraction_key("d.blood", "demo.gone"))
+    assert !index.veto.contains(abstraction_key("a.blood", "demo.calc"))
+}
+
+test "M005 file confirms candidates by namespace and visibility" {
+    let graph = Outline { outline: [abstraction_def("a.blood", "demo.calc")], deps: [], cycles: [], skipped: 0 }
+    let none = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
+    let index = abstraction_index(graph, none)
+    let out: Vec<Finding> = []
+    abstraction_file("a.blood", "namespace demo\npriv fn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
+    assert out.len() == 1 && out[0].rule == "M005" && out[0].line == 2 && out[0].column == 6
+    assert out[0].symbol == "demo.calc"
+    abstraction_file("a.blood", "namespace other\npriv fn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
+    abstraction_file("a.blood", "namespace demo\nfn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
+    abstraction_file("a.blood", "priv fn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
+    abstraction_file("b.blood", "namespace demo\npriv fn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
+    assert out.len() == 1
+}
