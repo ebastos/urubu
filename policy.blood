@@ -216,24 +216,37 @@ pub fn rule_maximum(policy: Policy, rule: str, fallback: u64) -> u64 {
     fallback
 }
 
+/// A configured severity overrides the default unless it is absent or "off".
+priv fn effective_severity(policy: Policy, f: Finding) -> str {
+    if policy.rules.get_view(f.rule) is .Some(setting) {
+        if setting.severity != "off" && !setting.severity.is_empty() { return setting.severity.clone() }
+    }
+    f.severity.clone()
+}
+
+/// Configured maxima replace only real thresholds; zero still means no limit.
+priv fn effective_limit(policy: Policy, f: Finding) -> u64 {
+    if f.limit == 0 { return 0 }
+    rule_maximum(policy, f.rule, f.limit)
+}
+
+/// Rewrite an A005 candidate as a boundary violation; false drops an allowed edge.
+priv fn boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bool {
+    if f.rule != "A005" { return true }
+    if !forbidden(policy, f.symbol, f.message) || excluded(policy, f.message) { return false }
+    finding.symbol = "${f.symbol} -> ${f.message}"
+    finding.message = "Forbidden dependency on ${f.message}; invert or remove the dependency"
+    true
+}
+
 priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
     if metrics && f.limit == 0 { return }
     if !matches_rule(policy, f.rule) || excluded(policy, f.path) { return }
-    let severity = f.severity.clone()
-    let limit = f.limit
-    if policy.rules.get_view(f.rule) is .Some(setting) {
-        if setting.severity != "off" && !setting.severity.is_empty() {
-            severity = setting.severity.clone()
-        }
-        if limit > 0 { limit = setting.maximum ?? limit }
-    }
+    let severity = effective_severity(policy, f)
+    let limit = effective_limit(policy, f)
     if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
     let finding = f.clone()
-    if f.rule == "A005" {
-        if !forbidden(policy, f.symbol, f.message) || excluded(policy, f.message) { return }
-        finding.symbol = "${f.symbol} -> ${f.message}"
-        finding.message = "Forbidden dependency on ${f.message}; invert or remove the dependency"
-    }
+    if !boundary_finding(policy, f, mut finding) { return }
     finding.limit = limit
     finding.severity = move severity
     out.push(move finding)

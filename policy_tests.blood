@@ -111,6 +111,50 @@ test "policy: architecture boundary needs exactly a module and non-empty forbidd
     assert !forbidden(p, "a", "b")
 }
 
+test "policy: configured severity applies unless absent or off" {
+    let config = "{\"rules\":{\"C001\":\"error\",\"C002\":\"off\",\"C003\":{\"max\":2}}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let f = policy_fixture(11, 1)
+    assert effective_severity(p, f) == "error"
+    for rule in ["C002", "C003", "C004"] {
+        let other = policy_fixture(11, 1)
+        other.rule = rule.clone()
+        assert effective_severity(p, other) == "warning"
+    }
+}
+
+test "policy: zero limits ignore configured maxima" {
+    let .Ok(p) = parse_policy("{\"rules\":{\"C001\":{\"max\":50}}}", PolicyOptions {}) else { assert false; return }
+    let unlimited = policy_fixture(11, 1)
+    unlimited.limit = 0
+    assert effective_limit(p, unlimited) == 0 && effective_limit(p, policy_fixture(1, 1)) == 50
+    let default_rule = policy_fixture(1, 1)
+    default_rule.rule = "C002"
+    assert effective_limit(p, default_rule) == 10
+    let .Ok(out) = filter_findings(p, [unlimited, policy_fixture(50, 2), policy_fixture(51, 3)], "") else { assert false; return }
+    assert out.len() == 2 && out[0].limit == 0 && out[1].limit == 50 && out[1].actual == 51
+}
+
+test "policy: boundary rewrite keeps other rules and drops allowed or excluded edges" {
+    let config = "{\"project\":{\"exclude\":[\"gen/**\"]},\"architecture\":{\"boundaries\":[{\"from\":\"app\",\"forbid\":[\"db\",\"gen\"]}]}}"
+    let .Ok(p) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let plain = policy_fixture(11, 1)
+    let copy = plain.clone()
+    assert boundary_finding(p, plain, mut copy) && copy.symbol == "example"
+    let edge = policy_fixture(0, 0)
+    edge.rule = "A005"
+    edge.symbol = "app"
+    edge.message = "db"
+    let rewritten = edge.clone()
+    assert boundary_finding(p, edge, mut rewritten)
+    assert rewritten.symbol == "app -> db" && rewritten.message == "Forbidden dependency on db; invert or remove the dependency"
+    for target in ["ui", "gen/x"] {
+        edge.message = target.clone()
+        let dropped = edge.clone()
+        assert !boundary_finding(p, edge, mut dropped)
+    }
+}
+
 test "policy: reasoned suppression applies only to the specified rule on its target line" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/src")?
