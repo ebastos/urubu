@@ -96,6 +96,21 @@ test "policy: rule objects reject empty, unknown and non-object settings" {
     assert read_rule(policy_json("{\"severity\":\"fatal\"}"), mut bad) == "severity must be info, warning, error or off"
 }
 
+test "policy: architecture boundary needs exactly a module and non-empty forbidden list" {
+    let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    assert read_boundary(policy_json("{\"from\":\"app\",\"forbid\":[\"db\",\"net/**\"]}"), mut p) == ""
+    assert forbidden(p, "app", "db") && forbidden(p, "app", "net/http") && !forbidden(p, "app", "ui")
+    assert read_boundary(policy_json("[]"), mut p) == "expected architecture boundary object"
+    assert read_boundary(policy_json("{\"from\":\"app\"}"), mut p) == "expected architecture boundary with from and forbid"
+    assert read_boundary(policy_json("{\"from\":1,\"forbid\":[]}"), mut p) == "expected module name in from"
+    assert read_boundary(policy_json("{\"from\":\"a\",\"forbid\":\"b\"}"), mut p) == "expected array in forbid"
+    assert read_boundary(policy_json("{\"from\":\" \",\"forbid\":[\"b\"]}"), mut p) == "empty architecture boundary"
+    assert read_boundary(policy_json("{\"from\":\"a\",\"forbid\":[]}"), mut p) == "empty architecture boundary"
+    assert read_boundary(policy_json("{\"from\":\"a\",\"forbid\":[2]}"), mut p) == "expected forbidden module name"
+    assert read_boundary(policy_json("{\"from\":\"a\",\"forbid\":[\"b\",\" \"]}"), mut p) == "empty forbidden module"
+    assert !forbidden(p, "a", "b")
+}
+
 test "policy: reasoned suppression applies only to the specified rule on its target line" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/src")?

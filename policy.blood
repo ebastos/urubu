@@ -117,23 +117,29 @@ priv fn read_rules(value: std.json.Value, mut policy: Policy) -> str {
     ""
 }
 
+priv fn read_boundary(item: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys: fields, .. } = item else { return "expected architecture boundary object" }
+    if fields.len() != 2 { return "expected architecture boundary with from and forbid" }
+    let .Str { value: origin } = item.get("from") ?? .Null else { return "expected module name in from" }
+    let .List { items: targets } = item.get("forbid") ?? .Null else { return "expected array in forbid" }
+    if origin.trim().is_empty() || targets.len() == 0 { return "empty architecture boundary" }
+    let names: Vec<str> = []
+    for j in 0..targets.len() {
+        let .Str { value: target } = targets[j] else { return "expected forbidden module name" }
+        if target.trim().is_empty() { return "empty forbidden module" }
+        names.push(target.clone())
+    }
+    policy.boundaries.push(Boundary { from: origin.clone(), forbid: move names })
+    ""
+}
+
 priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
     let .Object { keys, values } = value else { return "architecture must be an object" }
     if keys.len() != 1 || keys[0] != "boundaries" { return "expected architecture.boundaries" }
     let .List { items } = values[0] else { return "architecture.boundaries must be an array" }
     for i in 0..items.len() {
-        let .Object { keys: fields, .. } = items[i] else { return "expected architecture boundary object" }
-        if fields.len() != 2 { return "expected architecture boundary with from and forbid" }
-        let .Str { value: origin } = items[i].get("from") ?? .Null else { return "expected module name in from" }
-        let .List { items: targets } = items[i].get("forbid") ?? .Null else { return "expected array in forbid" }
-        if origin.trim().is_empty() || targets.len() == 0 { return "empty architecture boundary" }
-        let names: Vec<str> = []
-        for j in 0..targets.len() {
-            let .Str { value: target } = targets[j] else { return "expected forbidden module name" }
-            if target.trim().is_empty() { return "empty forbidden module" }
-            names.push(target.clone())
-        }
-        policy.boundaries.push(Boundary { from: origin.clone(), forbid: move names })
+        let error = read_boundary(items[i], mut policy)
+        if !error.is_empty() { return error }
     }
     ""
 }
