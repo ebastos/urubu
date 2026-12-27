@@ -9,6 +9,12 @@ priv struct PriorDefinitions {
     ambiguous: Set<str> = Set.new()
 }
 
+/// A key seen twice in one inventory cannot be compared reliably.
+priv fn record_prior(key: str, actual: u64, mut values: Map<str, u64>, mut ambiguous: Set<str>) {
+    if values.contains(key) { let _ = ambiguous.insert(key.clone()) }
+    values.insert(key.clone(), actual)
+}
+
 priv fn previous_definitions(previous: Vec<Finding>, scope: ComparisonScope, policy: Policy) -> PriorDefinitions {
     let prior = PriorDefinitions {}
     for f in previous {
@@ -17,11 +23,9 @@ priv fn previous_definitions(previous: Vec<Finding>, scope: ComparisonScope, pol
         let path = scope.renames.lookup(f.path) ?? f.path.clone()
         let key = comparison_key(path, f.symbol)
         if f.rule == "C001" {
-            if prior.complexity.contains(key) { let _ = prior.ambiguous.insert(key.clone()) }
-            prior.complexity.insert(move key, f.actual)
+            record_prior(key, f.actual, mut prior.complexity, mut prior.ambiguous)
         } else if f.rule == "previous-definition" {
-            if prior.definitions.contains(key) { let _ = prior.ambiguous.insert(key.clone()) }
-            prior.definitions.insert(move key, f.actual)
+            record_prior(key, f.actual, mut prior.definitions, mut prior.ambiguous)
         } else {
             let _ = prior.dead.insert(move key)
         }
@@ -53,17 +57,21 @@ priv fn newly_dead(f: Finding, key: str, prior: PriorDefinitions, mut out: Vec<F
     out.push(move change)
 }
 
+priv fn ambiguous_current(current: Vec<Finding>, mut ambiguous: Set<str>) {
+    let seen = Set.new<str>()
+    for f in current {
+        if f.rule != "C001" && f.rule != "D001" { continue }
+        let key = comparison_key(f.path, f.symbol)
+        if !seen.insert("${f.rule}$key") { let _ = ambiguous.insert(move key) }
+    }
+}
+
 // H003 can be caused by an edit in a different file. Restrict both comparisons
 // to tracked paths, but do not require a diff hunk on the definition itself.
 fn compare_definitions(root: str, previous: Vec<Finding>, current: Vec<Finding>, scope: ComparisonScope,
     policy: Policy, rules: Vec<str>, mut out: Vec<Finding>) needs { std.sys.Fs } {
     let prior = previous_definitions(previous, scope, policy)
-    let seen = Set.new<str>()
-    for f in current {
-        if f.rule != "C001" && f.rule != "D001" { continue }
-        let key = comparison_key(f.path, f.symbol)
-        if !seen.insert("${f.rule}$key") { let _ = prior.ambiguous.insert(move key) }
-    }
+    ambiguous_current(current, mut prior.ambiguous)
     let cache = Map.new<str, bool>()
     for f in current {
         if f.rule != "C001" && f.rule != "D001" { continue }

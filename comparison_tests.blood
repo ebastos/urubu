@@ -35,6 +35,25 @@ test "comparison: one rename record needs status, both paths and a trailing fiel
     assert scope.renames.len() == 1
 }
 
+test "comparison: repeated prior keys become ambiguous and keep the last value" {
+    let values: Map<str, u64> = Map.new()
+    let ambiguous: Set<str> = Set.new()
+    record_prior("k", 3, mut values, mut ambiguous)
+    record_prior("other", 1, mut values, mut ambiguous)
+    assert ambiguous.is_empty() && values.lookup("k") == .Some(3u64)
+    record_prior("k", 5, mut values, mut ambiguous)
+    assert ambiguous.contains("k") && !ambiguous.contains("other") && values.lookup("k") == .Some(5u64)
+}
+
+test "comparison: current duplicates are ambiguous per rule, ignoring other rules" {
+    let ambiguous: Set<str> = Set.new()
+    ambiguous_current([comparison_fact("C001", "a.blood", "f", 4), comparison_fact("D001", "a.blood", "f", 0),
+        comparison_fact("C002", "a.blood", "g", 1), comparison_fact("C002", "a.blood", "g", 1)], mut ambiguous)
+    assert ambiguous.is_empty()
+    ambiguous_current([comparison_fact("D001", "a.blood", "f", 0), comparison_fact("D001", "a.blood", "f", 0)], mut ambiguous)
+    assert ambiguous.len() == 1 && ambiguous.contains(comparison_key("a.blood", "f"))
+}
+
 test "comparison: reject package, source-root, executable and workspace identity changes" {
     provide { std.sys.MemFs } {
         let scope = ComparisonScope {}
