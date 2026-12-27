@@ -88,25 +88,40 @@ priv fn dep_local(ts: [SourceToken], dir: str, target: LocalPackage) -> bool {
     local
 }
 
+// Return the index just past the brace-balanced block after ts[start]. A
+// token other than an opening brace ends the block immediately.
+priv fn dep_block_end(ts: [SourceToken], start: u64) -> u64 {
+    let depth = 0u64
+    let j = start + 1
+    while j < ts.len() {
+        if ts[j].value == "{" { depth += 1 }
+        if ts[j].value == "}" && depth > 0 { depth -= 1 }
+        j += 1
+        if depth == 0 { break }
+    }
+    j
+}
+
+// Walk one deps list from ts[j]. .Some(result) ends the search: the line of a
+// matching declaration, or .None for an entry that is not a Dep block.
+// .None continues with the next deps list.
+priv fn dep_list_match(ts: [SourceToken], j: u64, dir: str, target: LocalPackage) -> Option<Option<u64>> {
+    let k = j
+    while k < ts.len() && ts[k].value != "]" {
+        if ts[k].value == "," { k += 1; continue }
+        if ts[k].value != "Dep" { return .Some(.None) }
+        let start = k
+        k = dep_block_end(ts, start)
+        if dep_local(ts[start..k], dir, target) { return .Some(.Some(ts[start].line)) }
+    }
+    .None
+}
+
 fn dep_declaration(owner: LocalPackage, target: LocalPackage) -> Option<u64> {
     let ts = owner.tokens.view_of()
     for i in 2u64..ts.len() {
         if ts[i - 2].value != "deps" || ts[i - 1].value != ":" || ts[i].value != "[" { continue }
-        let j = i + 1
-        while j < ts.len() && ts[j].value != "]" {
-            if ts[j].value == "," { j += 1; continue }
-            if ts[j].value != "Dep" { return .None }
-            let start = j
-            let depth = 0u64
-            j += 1
-            while j < ts.len() {
-                if ts[j].value == "{" { depth += 1 }
-                if ts[j].value == "}" && depth > 0 { depth -= 1 }
-                j += 1
-                if depth == 0 { break }
-            }
-            if dep_local(ts[start..j], owner.dir, target) { return .Some(ts[start].line) }
-        }
+        if dep_list_match(ts, i + 1, owner.dir, target) is .Some(result) { return result }
     }
     .None
 }

@@ -94,3 +94,27 @@ test "D006: qualified siblings do not hide an unused homonym; receivers remain a
         assert dep_mentions(text, mut e, false)
     }
 }
+
+test "D006: dep_block_end skips one balanced block after the start token" {
+    let ts = source_scan("Dep { name: \"a\", source: .Path { path: \"x\" } }, Dep { }").tokens
+    let end = dep_block_end(ts, 0)
+    assert ts[end].value == "," && ts[end - 1].value == "}"
+    let next = end + 1
+    assert ts[next].value == "Dep" && dep_block_end(ts, next) == ts.len()
+    let bare = source_scan("Dep x Dep").tokens
+    assert dep_block_end(bare, 0) == 2
+    let open = source_scan("Dep { name: { \"a\"").tokens
+    assert dep_block_end(open, 0) == open.len()
+    assert dep_block_end(bare, bare.len() - 1) == bare.len()
+}
+
+test "D006: dep_list_match stops on a match or a non-Dep entry and otherwise continues" {
+    let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
+    let found = source_scan("Dep { name: \"other\" }, Dep { name: \"helper\" } ]").tokens
+    assert dep_list_match(found, 0, "app", lib) == .Some(.Some(1))
+    let missing = source_scan("Dep { name: \"other\" }, ] Dep { name: \"helper\" }").tokens
+    assert dep_list_match(missing, 0, "app", lib).is_none()
+    let foreign = source_scan("Dep { name: \"other\" }, helper, Dep { name: \"helper\" } ]").tokens
+    assert dep_list_match(foreign, 0, "app", lib) == .Some(.None)
+    assert dep_list_match(found, found.len(), "app", lib).is_none()
+}
