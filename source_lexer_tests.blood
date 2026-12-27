@@ -51,3 +51,17 @@ test "source lexer: ignores require reasons and target code lines" {
     assert ignores.lookup(4) == .Some("C001")
     assert ignores.lookup(5) == .Some("C002")
 }
+
+test "source lexer: ignore directive parser needs line comment, rules and reason" {
+    assert ignore_rules("// urubu:ignore C001 - legacy") == .Some("C001")
+    assert ignore_rules("//urubu:ignore C001, C002  -  shim ") == .Some("C001, C002")
+    assert ignore_rules("// urubu:ignore C001 - x - y") == .Some("C001")
+    assert ignore_rules("// urubu:ignore C001") is .None
+    assert ignore_rules("// urubu:ignore C001 -  ") is .None
+    assert ignore_rules("// urubu:ignore  - reason") is .None
+    assert ignore_rules("// urubu:ignore - reason") is .None
+    assert ignore_rules("/* urubu:ignore C001 - reason */") is .None
+    assert ignore_rules("/// urubu:ignore C001 - reason") is .None
+    assert ignore_rules("// urubu:ignoreC001 - reason") is .None
+    assert ignore_rules("") is .None
+}

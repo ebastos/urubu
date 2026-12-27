@@ -170,6 +170,20 @@ fn source_scan(s: str) -> SourceScan {
     scan
 }
 
+/// Parse a `// urubu:ignore RULES - reason` comment into its rule list.
+/// A directive without a reason or without rules is not an ignore.
+priv fn ignore_rules(comment: str) -> Option<str> {
+    if !comment.starts_with("//") { return .None }
+    let body = comment[2..comment.len()].trim()
+    let prefix = "urubu:ignore "
+    if !body.starts_with(prefix) { return .None }
+    let split = (try body.find(" - ")).ok() ?? return .None
+    if split < prefix.len() || body[split + 3..body.len()].trim().is_empty() { return .None }
+    let rules = body[prefix.len()..split].trim()
+    if rules.is_empty() { return .None }
+    .Some(rules.clone())
+}
+
 /// A trailing directive applies to the current line; a standalone one
 /// applies to the next code line, even across blank lines and comments.
 pub fn collect_ignores(text: str, mut ignores: Map<u64, str>) {
@@ -177,14 +191,7 @@ pub fn collect_ignores(text: str, mut ignores: Map<u64, str>) {
     let scan = source_scan(text)
     let i: u64 = 0
     for note in scan.comments {
-        if !note.value.starts_with("//") { continue }
-        let body = note.value[2..note.value.len()].trim()
-        let prefix = "urubu:ignore "
-        if !body.starts_with(prefix) { continue }
-        let split = (try body.find(" - ")).ok() ?? continue
-        if split < prefix.len() || body[split + 3..body.len()].trim().is_empty() { continue }
-        let rules = body[prefix.len()..split].trim()
-        if rules.is_empty() { continue }
+        let rules = ignore_rules(note.value) ?? continue
         while i < scan.tokens.len() && scan.tokens[i].line < note.line { i += 1 }
         if i == scan.tokens.len() { break }
         let target = scan.tokens[i].line
