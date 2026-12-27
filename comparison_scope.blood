@@ -5,25 +5,36 @@ struct ComparisonScope {
     renames: Map<str, str> = Map.new()
 }
 
-fn comparison_paths(names: str, changes: str, mut scope: ComparisonScope) -> str {
-    if !names.is_empty() && !names.ends_with("\0") { return "incomplete Git index paths" }
-    for path in names.split("\0") {
-        if path.is_empty() { continue }
-        if !scope.tracked.insert(path.clone()) { return "unmerged index entry: $path" }
-    }
+/// Record the (status, old, new) triple at `i`; false rejects a malformed or repeated rename.
+fn rename_record(parts: Vec<str>, i: u64, mut scope: ComparisonScope) -> bool {
+    if i + 3 >= parts.len() || !parts[i].starts_with("R") ||
+        parts[i + 1].is_empty() || parts[i + 2].is_empty() { return false }
+    if scope.renames.contains(parts[i + 1]) { return false }
+    scope.renames.insert(parts[i + 1].clone(), parts[i + 2].clone())
+    true
+}
+
+// Rename records are NUL-terminated (status, old, new) triples.
+fn comparison_renames(changes: str, mut scope: ComparisonScope) -> str {
     if changes.is_empty() { return "" }
     let bad = "incomplete or invalid Git rename records"
     if !changes.ends_with("\0") { return bad.clone() }
     let parts = changes.split("\0")
     let i: u64 = 0
     while i + 1 < parts.len() {
-        if i + 3 >= parts.len() || !parts[i].starts_with("R") ||
-            parts[i + 1].is_empty() || parts[i + 2].is_empty() { return bad.clone() }
-        if scope.renames.contains(parts[i + 1]) { return bad.clone() }
-        scope.renames.insert(parts[i + 1].clone(), parts[i + 2].clone())
+        if !rename_record(parts, i, mut scope) { return bad.clone() }
         i += 3
     }
     ""
+}
+
+fn comparison_paths(names: str, changes: str, mut scope: ComparisonScope) -> str {
+    if !names.is_empty() && !names.ends_with("\0") { return "incomplete Git index paths" }
+    for path in names.split("\0") {
+        if path.is_empty() { continue }
+        if !scope.tracked.insert(path.clone()) { return "unmerged index entry: $path" }
+    }
+    comparison_renames(changes, mut scope)
 }
 
 fn comparison_scope(root: str, tree: str, mut scope: ComparisonScope) -> str needs { std.sys.Process } {

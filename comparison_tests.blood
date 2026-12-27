@@ -13,6 +13,28 @@ test "comparison: incomplete Git records and conflicts fail explicitly" {
     assert comparison_paths("bad.blood\0bad.blood\0", "", mut scope) != ""
 }
 
+test "comparison: rename records parse complete triples and reject malformed ones" {
+    let bad = "incomplete or invalid Git rename records"
+    let scope = ComparisonScope {}
+    assert comparison_renames("", mut scope) == "" && scope.renames.is_empty()
+    assert comparison_renames("R100\0a.blood\0b.blood\0R050\0c.blood\0d e.blood\0", mut scope) == ""
+    assert scope.renames.len() == 2 && scope.renames.lookup("c.blood") == .Some("d e.blood")
+    for changes in ["R100\0x.blood\0y.blood", "M\0x.blood\0y.blood\0", "R100\0\0y.blood\0",
+        "R100\0x.blood\0\0", "R100\0x.blood\0", "R100\0a.blood\0z.blood\0"] {
+        assert comparison_renames(changes, mut scope) == bad
+    }
+}
+
+test "comparison: one rename record needs status, both paths and a trailing field" {
+    let scope = ComparisonScope {}
+    assert rename_record(["R100", "a", "b", ""], 0, mut scope) && scope.renames.lookup("a") == .Some("b")
+    assert !rename_record(["R100", "a", "c", ""], 0, mut scope)
+    assert !rename_record(["R100", "x", "y"], 0, mut scope)
+    assert !rename_record(["C100", "x", "y", ""], 0, mut scope)
+    assert !rename_record(["R100", "", "y", ""], 0, mut scope) && !rename_record(["R100", "x", "", ""], 0, mut scope)
+    assert scope.renames.len() == 1
+}
+
 test "comparison: reject package, source-root, executable and workspace identity changes" {
     provide { std.sys.MemFs } {
         let scope = ComparisonScope {}
