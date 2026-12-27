@@ -98,6 +98,13 @@ pub fn collect_selected(root: str, policy: Policy, family: str, compare: bool, m
     }, mut findings)
 }
 
+/// Blood lint exits 1 when it reports findings; that run is usable only
+/// when it still produced a JSON report. Any other status is a failure.
+priv fn lint_usable(lint: std.sys.Output) -> bool {
+    if lint.status is .Code { code: 0 } { return true }
+    lint.status is .Code { code: 1 } && lint.stdout.contains("\"schema_version\"")
+}
+
 priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let mode = options.clone()
     if mode.compare || mode.previous {
@@ -110,12 +117,7 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
         let graph = compiler_query(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"], mode)?
         if !(graph.status is .Code { code: 0 }) { return compiler_error("map", graph) }
         let lint = compiler_query(root, ["lint", "--dead"], mode)?
-        if !(lint.status is .Code { code: 0 }) && !(lint.status is .Code { code: 1 }) {
-            return compiler_error("lint", lint)
-        }
-        if lint.status is .Code { code: 1 } && !lint.stdout.contains("\"schema_version\"") {
-            return compiler_error("lint", lint)
-        }
+        if !lint_usable(lint) { return compiler_error("lint", lint) }
         decode_reports(root, graph.stdout, lint.stdout, mode, mut findings)
     } catch {
         std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",

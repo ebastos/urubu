@@ -93,3 +93,14 @@ test "compiler: definition findings order and wrapper boundary" {
     definition_findings(compiler_definition(4, 1, false), 0, mut plain)
     assert plain.len() == 8 && plain.filter { f => f.rule == "M001" }.is_empty()
 }
+
+test "compiler: lint output is usable on success or findings with a report" {
+    let report = "{\"schema_version\":1}"
+    assert lint_usable(std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" })
+    assert lint_usable(std.sys.Output { status: .Code { code: 1 }, stdout: report.clone(), stderr: "" })
+    assert !lint_usable(std.sys.Output { status: .Code { code: 1 }, stdout: "schema_version", stderr: "" })
+    assert !lint_usable(std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: "boom" })
+    assert !lint_usable(std.sys.Output { status: .Code { code: 2 }, stdout: report.clone(), stderr: "" })
+    assert !lint_usable(std.sys.Output { status: .Signal { number: 9 }, stdout: report.clone(), stderr: "" })
+    assert !lint_usable(std.sys.Output { status: .Unknown, stdout: report.clone(), stderr: "" })
+}
