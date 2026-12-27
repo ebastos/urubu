@@ -122,50 +122,71 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
     }
 }
 
-fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+// Validate both reports before emitting any evidence, including in historical mode.
+priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachability), str> {
     try {
         let outline = std.json.decode<Outline>(graph)?
-        if outline.skipped > 0 { return "blood map skipped ${outline.skipped} definitions" }
-        if outline.deps.len() >= EDGE_LIMIT { return "blood map dependency limit reached; graph may be incomplete" }
+        if outline.skipped > 0 { return .Err("blood map skipped ${outline.skipped} definitions") }
+        if outline.deps.len() >= EDGE_LIMIT { return .Err("blood map dependency limit reached; graph may be incomplete") }
         let report = std.json.decode<LintReport>(lint)?
-        if report.schema_version != 1 { return "unsupported blood lint schema" }
-        let dead = report.dead
+        if report.schema_version != 1 { return .Err("unsupported blood lint schema") }
+        let dead = move report.dead
         if dead.dead_count != dead.dead.len() || dead.test_only_count != dead.test_only.len() {
-            return "incomplete blood lint --dead report"
+            return .Err("incomplete blood lint --dead report")
         }
-        analyze_outline(root, outline, mut findings)
-        analyze_reachability(root, dead, mut findings)
-        if mode.previous {
-            let cache = Map.new<str, bool>()
-            for d in outline.outline {
-                let app = executable_file(root, d.file, mut cache)
-                findings.push(measure(d, 0, "previous-definition", "info", d.kind, if app { 1 } else { 0 }, 0))
-            }
-            return ""
-        }
-        let sizes = Map.new<str, u64>()
-        for d in outline.outline {
-            let count = sizes.lookup(d.module) ?? 0u64
-            sizes.insert(d.module.clone(), count + 1)
-        }
-        module_metrics(sizes, outline.deps, mut findings)
-        let app = entry_present(std.sys.Fs.read_text("$root/package.blood") ?? "") &&
-            !(std.sys.Fs.exists("$root/workspace.blood") ?? true)
-        module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
-        explicit_api(outline.outline, mut findings)
-        abstraction_candidates(root, outline, dead, mut findings)
-        if app {
-            let nodes = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
-            if mode.chains {
-                let issue = dead_chains(root, nodes, mode, mut findings)
-                if issue != "" { return issue }
-            }
-        }
-        if mode.dependencies { return dependency_findings(root, outline, mode, mut findings) }
-        ""
+        .Ok((move outline, move dead))
     } catch {
-        std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports"),
     }
+}
+
+fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let (outline, dead) = match validated_reports(graph, lint) {
+        .Err(problem) => return problem,
+        .Ok(reports) => reports,
+    }
+    analyze_outline(root, outline, mut findings)
+    analyze_reachability(root, dead, mut findings)
+    if mode.previous {
+        previous_inventory(root, outline.outline, mut findings)
+        return ""
+    }
+    analyze_current(root, outline, dead, mode, mut findings)
+}
+
+priv fn previous_inventory(root: str, defs: [Definition], mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let cache = Map.new<str, bool>()
+    for d in defs {
+        let app = executable_file(root, d.file, mut cache)
+        findings.push(measure(d, 0, "previous-definition", "info", d.kind, if app { 1 } else { 0 }, 0))
+    }
+}
+
+priv fn analyze_modules(outline: Outline, app: bool, mut findings: Vec<Finding>) {
+    let sizes = Map.new<str, u64>()
+    for d in outline.outline {
+        let count = sizes.lookup(d.module) ?? 0u64
+        sizes.insert(d.module.clone(), count + 1)
+    }
+    module_metrics(sizes, outline.deps, mut findings)
+    module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
+    explicit_api(outline.outline, mut findings)
+}
+
+priv fn analyze_current(root: str, outline: Outline, dead: Reachability, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let app = entry_present(std.sys.Fs.read_text("$root/package.blood") ?? "") &&
+        !(std.sys.Fs.exists("$root/workspace.blood") ?? true)
+    analyze_modules(outline, app, mut findings)
+    abstraction_candidates(root, outline, dead, mut findings)
+    if app {
+        let nodes = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
+        if mode.chains {
+            let issue = dead_chains(root, nodes, mode, mut findings)
+            if issue != "" { return issue }
+        }
+    }
+    if mode.dependencies { return dependency_findings(root, outline, mode, mut findings) }
+    ""
 }
 
 // Blood 0.0.25 labels unqualified and synthesized definitions "pub" in
