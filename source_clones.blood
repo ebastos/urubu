@@ -3,6 +3,7 @@ namespace urubu
 struct SourceClones {
     similar: SimilarityIndex = SimilarityIndex {}
     floor: u64 = 49
+    short_max: u64 = 49
     exact: Map<str, str> = Map.new()
     renamed: Map<str, str> = Map.new()
 }
@@ -46,20 +47,43 @@ priv fn renamed_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
     renamed
 }
 
+/// Demand actual work, not just a long literal, argument list, constructor,
+/// discard-only stub, or forwarding call padded out by qualified names.
+priv fn short_implementation(ts: Vec<SourceToken>, start: u64, end: u64) -> bool {
+    for i in start..end {
+        match ts[i].value {
+            "if" | "match" | "while" | "for" | "loop" | "catch" |
+            "+" | "-" | "*" | "/" | "%" | "&&" | "||" | "^" => return true
+            "let" if i + 1 < end && ts[i + 1].value != "_" => return true
+            _ => (),
+        }
+    }
+    false
+}
+
 fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
     mut clones: SourceClones, mut findings: Vec<Finding>) {
     let count = stats.end - h.open - 1
     repeated_calls(path, h, stats, ts, mut findings)
-    if count <= clones.floor && count < 80 { return }
+    let short = count >= 15 && count <= clones.short_max && short_implementation(ts, h.open + 1, stats.end)
+    let regular = count > clones.floor || count >= 80
+    if !regular && !short { return }
     let exact = exact_body_key(ts, h.open + 1, stats.end)
     let line = ts[h.start].line
     let here = "$path:$line (${h.name})"
     let rule = "R001"
     let other = ""
     if clones.exact.lookup(exact) is .Some(first) {
+        if short {
+            findings.push(Finding { rule: "R003", path: path.clone(), line: line, column: ts[h.start].column,
+                symbol: h.name.clone(), message: "Identical short implementation ($count tokens); first occurrence $first",
+                severity: "info", actual: 0, limit: 0 })
+            return
+        }
         other = first.clone()
     } else {
         clones.exact.insert(move exact, here.clone())
+        if !regular { return }
         let renamed = renamed_body_key(ts, h.open + 1, stats.end)
         if clones.renamed.lookup(renamed) is .Some(first) {
             rule = "R002"

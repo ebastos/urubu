@@ -1,0 +1,113 @@
+namespace urubu
+
+priv fn short_fixture(count: u64) -> str {
+    let body = "let base = x + 1\n"
+    if count == 14 { return "${body}return base * 2 + x * 3" }
+    if count == 50 { body.push("return ") }
+    body.push("base * 2 + x * 3 + 4")
+    if count >= 49 {
+        for n in 0..17 { body.push(" + $n") }
+    }
+    body
+}
+
+priv fn short_pair(body: str) -> Vec<Finding> {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let _ = source_file("a.blood", "fn a(x: u64) -> u64 { $body }", mut clones, mut out)
+    let _ = source_file("b.blood", "fn b(x: u64) -> u64 { /* comment */ $body }", mut clones, mut out)
+    out
+}
+
+test "source rules: exact short bodies at both boundaries are disjoint from long clones" {
+    for count in [14u64, 15u64, 49u64, 50u64] {
+        let body = short_fixture(count)
+        assert source_scan(body).tokens.len() == count
+        let out = short_pair(body)
+        let short = source_rule(out, "R003")
+        let exact = source_rule(out, "R001")
+        assert source_rule(out, "R002").is_empty()
+        if count == 14 { assert short.is_empty() && exact.is_empty() }
+        else if count == 50 { assert short.is_empty() && exact.len() == 1 }
+        else {
+            assert exact.is_empty() && short.len() == 1
+            assert short[0].severity == "info" && short[0].limit == 0
+            assert short[0].path == "b.blood" && short[0].message.contains("a.blood:1")
+        }
+    }
+}
+
+test "source rules: literal changes, renamed locals and forwarding stubs are not short duplicates" {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let body = short_fixture(15)
+    let changed = body.replace("4", "5")
+    let renamed = body.replace("base", "price")
+    assert source_file("a", "fn f(x: u64) -> u64 { $body }", mut clones, mut out) == ""
+    assert source_file("b", "fn g(x: u64) -> u64 { $changed }", mut clones, mut out) == ""
+    assert source_file("c", "fn h(x: u64) -> u64 { $renamed }", mut clones, mut out) == ""
+    assert source_rule(out, "R003").is_empty()
+    for stub in ["return service.run(x, x, x, x, x, x)", "let _ = x; let _ = x; let _ = x; 0"] {
+        assert source_scan(stub).tokens.len() >= 15
+        assert source_rule(short_pair(stub), "R003").is_empty()
+    }
+}
+
+test "source rules: custom maxima do not restore excluded long bodies or overlap renamed matches" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/short")?
+        let body = short_fixture(15)
+        let renamed = body.replace("base", "price")
+        let big = short_fixture(50)
+        for name in ["a", "b"] {
+            std.sys.write_text("/short/$name.blood", "fn $name(x: u64) -> u64 { $body }\nfn large_$name(x: u64) -> u64 { $big }")?
+        }
+        std.sys.write_text("/short/c.blood", "fn c(x: u64) -> u64 { $renamed }")?
+        for max in [14u64, 15u64, 60u64] {
+            let config = "{\"rules\":{\"R001\":{\"max\":$max},\"R002\":{\"max\":10}}}"
+            let .Ok(policy) = parse_policy(config, PolicyOptions { select: "R" }) else { assert false; return }
+            let out: Vec<Finding> = []
+            assert analyze_sources("/short", policy, mut out) == ""
+            let .Ok(kept) = filter_findings(policy, out, "") else { assert false; return }
+            assert source_rule(kept, "R002").len() == 1
+            assert source_rule(kept, "R002")[0].path == "c.blood"
+            let exact = source_rule(kept, "R001")
+            let short = source_rule(kept, "R003")
+            if max == 14 { assert exact.len() == 2 && short.is_empty() }
+            if max == 15 { assert exact.len() == 1 && short.len() == 1 }
+            if max == 60 { assert exact.is_empty() && short.len() == 1 }
+        }
+    }
+}
+
+priv fn condition_fixture(body: str) -> Vec<Finding> {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let _ = source_file("guards.blood", "fn check(a: bool, b: bool) {\n$body\n}", mut clones, mut out)
+    source_rule(out, "M009")
+}
+
+test "source rules: nested simple guards identify the inner line despite comments" {
+    let out = condition_fixture("if a { // guard\n  /* explanation */\n  if !b { return }\n}")
+    assert out.len() == 1 && out[0].line == 4 && out[0].column == 3
+    assert out[0].limit == 0 && out[0].severity == "info" && out[0].symbol == "check"
+    assert condition_fixture("if (a || b) { if a != b { work() } }").len() == 1
+}
+
+test "source rules: no collapse across else, siblings, bindings, loops or effectful conditions" {
+    for body in [
+        "if a { if b { return } else { work() } }",
+        "if a { if b { return } } else { work() }",
+        "if a {} else if b { if a { return } }",
+        "if a { if b { return } else if a { work() } }",
+        "if a { if b { return } work() }",
+        "if a { work(); if b { return } }",
+        "if a { while b { if a { return } } }",
+        "while a { if b { return } }",
+        "if value is .Some(v) { if v { return } }",
+        "if a { if value is .Some(v) { return } }",
+        "if update(mut a) { if b { return } }",
+        "if a { if obj.advance() { return } }",
+        "if a { if b {} }",
+    ] { assert condition_fixture(body).is_empty() }
+}

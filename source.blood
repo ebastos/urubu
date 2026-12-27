@@ -24,7 +24,11 @@ pub fn analyze_sources(root: str, policy: Policy, mut findings: Vec<Finding>) ->
     let error = source_files(root, "", policy, mut paths)
     if !error.is_empty() { return error }
     paths.sort()
-    let clones = SourceClones { floor: std.num.min(rule_maximum(policy, "R001", 49), rule_maximum(policy, "R002", 49)) }
+    let exact_max = rule_maximum(policy, "R001", 49)
+    let clones = SourceClones {
+        floor: std.num.min(exact_max, rule_maximum(policy, "R002", 49)),
+        short_max: std.num.min(49, exact_max),
+    }
     for path in paths {
         let file = std.path.join(root, path)
         let text = (try std.sys.Fs.read_text(file)).ok() ?? return "cannot read Blood source $file"
@@ -74,6 +78,7 @@ fn source_file(path: str, text: str, mut clones: SourceClones, mut findings: Vec
                 let stats = source_body(scan.tokens, header.open)
                 if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
                 source_metrics(path, header, stats, scan.tokens, mut findings)
+                if stats.nesting >= 2 { nested_conditions(path, header, stats, scan.tokens, mut findings) }
                 source_clones(path, header, stats, scan.tokens, mut clones, mut findings)
                 i = stats.end
             }
