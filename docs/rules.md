@@ -1,6 +1,6 @@
-# Urubu 0.1.0 rule guide
+# Urubu 0.2.0 rule guide
 
-`urubu rules` lists the 31 implemented checks. Numeric limits below are
+`urubu rules` lists the 41 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -10,12 +10,27 @@ proof that it is safe to remove or merge code.
 | --- | --- | --- |
 | D001 | Compiler reports unreachable definition. In a package without an explicit entry, also require a private binding with zero sharers. | Verify runtime hooks and package entry points before deleting. |
 | D002 | Test-only definition in an executable package. | Move fixtures to tests or check missing production wiring. |
+| D003 | Two or more dead functions connected by direct caller evidence. | Review the group together, including cycles and shared helpers. |
+| D004 | Every production definition in a non-entry module is dead and the module contains a function. | Check whether a refactor disconnected the module. |
+| D005 | Explicitly public executable function is dead or reached only by tests. | Verify intended callers and contracts. |
+| D006 | No observed use of a direct local workspace dependency. | Review the manifest and potential implicit uses before removal. |
 
 Blood 0.0.25 can report an entire library as test-only because its consumers
 are outside the project. Urubu deliberately favors missing an unused export
 over falsely recommending removal. It finds the nearest package manifest
 and checks for an explicit entry. It does not infer external use from a
 zero caller count.
+
+D003 through D005 require a standalone executable with an explicit entry.
+D003 queries direct callers in batches of up to 64 and groups connected
+functions only if both endpoints are dead. Self-calls alone do not count.
+D004 can fire on modules with outgoing edges. D005 excludes foreign exports.
+
+D006 checks executable workspace members against local libraries. Evidence
+includes compiler package metadata, edges and source references, including
+tests. It targets simple libraries with top-level functions in one namespace
+and disjoint source roots. Aliases, remote packages, extensions, traits and
+ambiguous receivers are deliberately not treated as proof of non-use.
 
 ## Complexity
 
@@ -41,6 +56,7 @@ the threshold.
 | --- | --- |
 | R001 | Identical token sequences across whole function bodies, at least 50 tokens. |
 | R002 | Same as R001 after numbering identifiers by first use. Repeated references must agree; literals are preserved. |
+| R003 | Exact nontrivial short bodies from 15 tokens through the smaller of 49 and the R001 maximum. Simple stubs and plain forwarding calls do not qualify. |
 | R004 | At least 90% Dice similarity between multisets of five-token sequences, for bodies of 80 to 16,384 tokens. |
 | R005 | More than two identical, nonoverlapping call expressions of 12 to 96 tokens in one function. |
 
@@ -77,23 +93,48 @@ to a module that both layers may import.
 | M002 | File exceeds 500 physical lines. |
 | M003 | Module exceeds 100 compiler definitions. |
 | M004 | More than 50 outline signatures beginning with explicit pub. Modules with no such signature have no M004 stats row. |
+| M005 | Explicit private numeric helper, one caller, zero callees, complexity one and a single expression with one to three arithmetic operations. |
 | M006 | More than 12 tiny non-public functions and at least 75% of functions are tiny non-public helpers. Tiny means 1 to 12 body tokens, no branches, at most three body lines. |
 | M007 | Consecutive standalone comments resembling statements, including an assignment. Documentation and fenced examples are skipped. |
 | M008 | Uppercase TODO or FIXME word inside a comment. |
+| M009 | An if contains only another if, neither has an else and both guards are simple. Consider combining parenthesized predicates with short-circuit AND. |
 
 Inspect whether a wrapper protects an API boundary and whether small helpers
 carry meaningful names. Do not flatten functions solely to satisfy a metric.
+M005 checks three to seven compiler expressions and skips annotations,
+generics, mutation, effect boundaries and dead or test-only helpers. M009
+skips calls and pattern bindings; it is not a second depth threshold.
 
 ## Git history
 
 | Rule | Trigger | Scope |
 | --- | --- | --- |
+| H001 | Complexity increases by more than three points. | Matched file and qualified function, including detected Git renames. The maximum applies to the increase, not final complexity. |
+| H002 | A whole-body exact clone group gains redundant copies. | Compare tracked source inventories at the R001 threshold. Count added copies once per group, even when a new copy sorts first. |
+| H003 | Newly unreachable executable definition. | Compare compiler reachability against the old tree, including tracked definitions in unchanged files. |
 | H004 | More than 10 touches to the same tracked path. | Last 100 non-merge commits in scope, without following renames. |
 | H005 | Touches times peak current function complexity exceeds 100. | Same history, when a compiler metric is available. |
 | H006 | Net growth exceeds 100 physical lines. | Current tracked file compared with one revision, with rename detection. |
 | H007 | Net growth exceeds five explicitly public declarations. | Lexical pub fn, struct, enum, const, type, trait and effect declarations. |
 
 Use `hotspots` for churn and `diff REV` for growth. A normal check does not
-require Git. Baselines handle new or worse reported findings; Urubu does not
-check out or recompile old revisions, infer semantic equivalence or recover
-missing history in a shallow clone.
+require Git. Use `diff REV --compare` or explicitly select H001, H002 or H003
+with a revision. H002 measures max(group size minus one, zero), not a count
+of R001 messages. H001 skips added and ambiguous symbols rather than assuming
+zero prior complexity. These checks do not infer semantic equivalence.
+
+### Comparison limits
+
+Use Git 2.45+ with the requested objects already local. Urubu reads regular
+files from one tree under the project root. Historical comparisons disable
+configured clean and process filters for their worktree diffs. Use a trusted
+local toolchain and Git configuration. Comparison does not require a checkout.
+
+Source roots, package names and executable versus library status must match.
+Use explicit, unchanged workspace member directories. Historical symlinks,
+submodules, unsafe paths, remote dependency declarations, toolchain overrides
+and unsupported native build instructions are refused. Only Blood source,
+manifests, package locks and Blood lint configuration are reconstructed.
+Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest
+and an 8 MiB Git listing. H002 alone does not validate historical types.
+Unsupported evidence is an analysis error, not a clean result.

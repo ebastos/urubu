@@ -8,6 +8,7 @@ toolchain can update its own project store during a scan.
 ## Build and run
 
 Use Blood **0.0.25** on PATH. Git is needed for history and diff commands.
+Use Git 2.45 or newer for historical comparisons and the development tests.
 There are no other runtime dependencies. From this repository:
 
 ```sh
@@ -48,6 +49,7 @@ their test coverage before splitting a function.
 | `stats` | Show collected threshold metrics, including nonviolations. Not a quality gate or a complete symbol inventory. |
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV, plus growth metrics. Equivalent to `check --changed-since REV`. |
+| `diff REV [PATH] --compare` | Also compare complexity, exact duplication and dead code with the old tree. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Run a scan with the same gates and format options as check. |
 | `init [PATH]` | Create a minimal urubu.json without replacing an existing file. |
@@ -120,6 +122,29 @@ compiler runs. Stage new files to include them. Use a baseline to distinguish
 existing problems from new ones. Churn uses available history, so shallow
 clones can undercount it.
 
+### Compare with an earlier revision
+
+Ordinary diff reports current findings in changed files. To ask what
+actually got worse, request historical checks explicitly:
+
+```sh
+./urubu diff HEAD~1 --compare
+./urubu diff HEAD~1 --select H001,H002,H003 --fail-on warning
+./urubu check . --changed-since HEAD~1 --select H003 --format json
+```
+
+Use the second command for **only regressions**. The first also reports
+ordinary findings. Selecting H alone does not reconstruct history. H003
+can report an unchanged file if its last caller was removed elsewhere.
+Use the same policy for both sides. Stage new files to include them.
+
+Urubu reads one Git tree into a private temporary directory without
+checking it out or running the target application. H001 and H003 request
+frozen compiler reports using an isolated historical store. H002 alone
+reads historical tokens without typechecking them. See [comparison
+limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
+comparison exits 2, not a clean 0.
+
 Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. For automation
 use `--format json`: the v1 object has schema_version, count and findings.
 Each finding has rule, path, line, column, symbol, message, severity, actual
@@ -129,11 +154,11 @@ comments, identifiers and paths; review before sharing.
 
 ## Development
 
-Run `bash tests/integration.sh` with Bash, Git, Node and Blood on PATH. It
-builds an executable and checks disposable projects, including invalid code,
+Run `bash tests/integration.sh` and `bash tests/advanced.sh` with Bash, Git,
+Node and Blood on PATH. They check disposable projects, including invalid code,
 output safety, threshold equality, Git comparisons and machine-readable reports.
 Use [the rule guide](docs/rules.md) for implemented behavior and limitations.
-[SPEC.md](SPEC.md) also records design targets that are not yet shipped.
+[SPEC.md](SPEC.md) records the design contract.
 
 From a source checkout, run `scripts/package.sh` to build a native release
 archive and SHA-256 checksum under `dist/`. Pass a new directory to prepare
