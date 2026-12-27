@@ -65,3 +65,11 @@ test "source lexer: ignore directive parser needs line comment, rules and reason
     assert ignore_rules("// urubu:ignoreC001 - reason") is .None
     assert ignore_rules("") is .None
 }
+
+test "source lexer: triple quote detection at and near the end of text" {
+    assert triple_quote("\"\"\"x", 0)
+    assert triple_quote("a\"\"\"", 1)
+    assert !triple_quote("a\"\"", 1)
+    assert !triple_quote("\"\"x", 0) && !triple_quote("\"x\"", 0)
+    assert !triple_quote("\"\"", 0) && !triple_quote("", 0)
+}

@@ -49,10 +49,16 @@ priv fn source_hole_end(s: str, begin: u64, level: u64) -> u64 {
     i
 }
 
+/// True when the two bytes after `at` are double quotes, so `at` opens or
+/// closes a triple-quoted string.
+priv fn triple_quote(s: str, at: u64) -> bool {
+    at + 2 < s.len() && s.byte(at + 1) == '"' && s.byte(at + 2) == '"'
+}
+
 priv fn source_quote_end(s: str, at: u64, level: u64, interpolate: bool) -> u64 {
     if level > 128 { return s.len() }
     let quote = s.byte(at)
-    let triple = interpolate && at + 2 < s.len() && s.byte(at + 1) == '"' && s.byte(at + 2) == '"'
+    let triple = interpolate && triple_quote(s, at)
     let i = at + 1
     if triple { i += 2 }
     while i < s.len() {
@@ -70,7 +76,7 @@ priv fn source_quote_end(s: str, at: u64, level: u64, interpolate: bool) -> u64 
         }
         if s.byte(i) == quote {
             if !triple { return i + 1 }
-            if i + 2 < s.len() && s.byte(i + 1) == '"' && s.byte(i + 2) == '"' { return i + 3 }
+            if triple_quote(s, i) { return i + 3 }
         }
         i += 1
     }
