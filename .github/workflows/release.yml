@@ -24,7 +24,7 @@ jobs:
             archive: tar.gz
             sha256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
           - platform: macos-arm64
-            os: macos-14
+            os: macos-15
             archive: tar.gz
             sha256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
           - platform: windows-x86_64
