@@ -1,0 +1,47 @@
+namespace urubu
+
+priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
+    scope: ComparisonScope, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let identity = comparison_identity(root, previous_root, scope)
+    if !identity.is_empty() { return identity }
+    let changes: Vec<Finding> = []
+    if rules.contains("H001") || rules.contains("H003") {
+        let previous: Vec<Finding> = []
+        let issue = collect_previous(previous_root, mut previous)
+        if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
+        compare_definitions(root, previous, findings, scope, policy, rules, mut changes)
+    }
+    if rules.contains("H002") {
+        let groups = ComparisonClones {}
+        let old = comparison_inventory(previous_root, true, scope, policy, mut groups)
+        if !old.is_empty() { return "historical source evidence unavailable: $old" }
+        let current = comparison_inventory(root, false, scope, policy, mut groups)
+        if !current.is_empty() { return current }
+        let problem = comparison_duplicates(groups, mut changes)
+        if !problem.is_empty() { return problem }
+    }
+    for change in changes { findings.push(change.clone()) }
+    ""
+}
+
+/// Use one disposable historical tree, never a worktree checkout. Every
+/// collector returns a diagnostic instead of exiting across the cleanup path.
+pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
+    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if rules.is_empty() { return "" }
+    if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
+    let scope = ComparisonScope {}
+    let problem = comparison_scope(root, tree, mut scope)
+    if !problem.is_empty() { return problem }
+    comparison_exclusions(policy, mut scope)
+    match snapshot_open(root, tree) {
+        .Err(reason) => reason,
+        .Ok(snap) => {
+            let issue = compare_snapshot(root, snap.root, policy, rules, scope, mut findings)
+            let cleanup = snapshot_close(move snap)
+            if cleanup.is_empty() { return issue }
+            if issue.is_empty() { return cleanup }
+            "$issue; $cleanup"
+        },
+    }
+}

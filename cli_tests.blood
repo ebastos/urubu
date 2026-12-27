@@ -67,3 +67,48 @@ test "CLI respects warning and disabled gates" {
     assert !cli_fails(fs, "never")
     assert !cli_fails([], "info")
 }
+
+test "CLI historical comparison requires a single revision and a compatible command" {
+    for id in ["H001", "h002", "H003"] {
+        assert parse_cli(["check", "--select", id.clone()]).is_err()
+    }
+    assert parse_cli(["--compare"]).is_err()
+    assert parse_cli(["diff", "a..b", "--compare"]).is_err()
+    assert parse_cli(["complexity", "--changed-since", "HEAD", "--compare"]).is_err()
+    let .Ok(opts) = parse_cli(["report", "--compare", "--changed-since=HEAD~1"]) else { assert false; return }
+    assert opts.compare && opts.revision == "HEAD~1"
+}
+
+test "CLI ordinary diff, family selection and wildcard do not request historical builds" {
+    for selection in ["", "H", "H00", "*", "H006,H007"] {
+        let opts = Cli { command: "diff", revision: "HEAD", select: selection.clone() }
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: selection.clone() }) else { assert false; return }
+        let .Ok(ids) = comparison_rules(opts, policy) else { assert false; return }
+        assert ids.is_empty()
+    }
+}
+
+test "CLI comparison selection deduplicates, filters ignored IDs and rejects empty plans" {
+    let opts = Cli { command: "diff", revision: "HEAD", select: "h003, H001,H003" }
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: opts.select.clone() }) else { assert false; return }
+    let .Ok(ids) = comparison_rules(opts, policy) else { assert false; return }
+    assert ids.len() == 2 && ids.contains("H003") && ids.contains("H001")
+    let all = Cli { command: "diff", revision: "HEAD", compare: true }
+    let .Ok(filtered) = parse_policy("", PolicyOptions { ignore: "H002" }) else { assert false; return }
+    let .Ok(enabled) = comparison_rules(all, filtered) else { assert false; return }
+    assert enabled.len() == 2 && !enabled.contains("H002")
+    let .Ok(disabled) = parse_policy("", PolicyOptions { ignore: "H" }) else { assert false; return }
+    assert comparison_rules(all, disabled).is_err()
+}
+
+test "CLI comparison scopes indirect regressions without leaking ordinary dead code" {
+    let changed: Set<str> = Set.new()
+    let _ = changed.insert("caller.blood")
+    let f = Finding { rule: "H003", path: "unchanged.blood", line: 1, column: 1,
+        severity: "warning", actual: 0, limit: 0, symbol: "helper", message: "lost last caller" }
+    assert cli_in_scope(f, changed)
+    f.rule = "D001"
+    assert !cli_in_scope(f, changed)
+    f.path = "caller.blood"
+    assert cli_in_scope(f, changed)
+}

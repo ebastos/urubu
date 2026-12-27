@@ -12,6 +12,7 @@ struct Cli {
     config: str = "",
     baseline: str = "",
     revision: str = "",
+    compare: bool = false,
     quiet: bool = false,
 }
 
@@ -89,6 +90,7 @@ priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
                 return .Ok(["version"])
             },
             "--quiet" | "-q" => opts.quiet = true,
+            "--compare" => opts.compare = true,
             "--no-color" => {},
             _ => {
                 let problem = read_value(mut opts, args, mut i)
@@ -151,7 +153,43 @@ priv fn validate_command(opts: Cli) -> str {
         }
     }
     if opts.command == "stats" && opts.baseline != "" { return "--baseline applies to findings, not stats" }
+    let problem = validate_comparison(opts)
+    if problem != "" { return problem }
     check_destination(opts)
+}
+
+// Selecting a family, including H or *, must not implicitly request an old scan.
+priv fn comparison_ids(opts: Cli) -> Vec<str> {
+    let ids: Vec<str> = []
+    for token in opts.select.split(",") {
+        let id = std.text.ascii_upper_str(token.trim())
+        if id == "H001" || id == "H002" || id == "H003" { ids.push(move id) }
+    }
+    ids
+}
+
+priv fn validate_comparison(opts: Cli) -> str {
+    let requested = comparison_ids(opts)
+    if !opts.compare && requested.is_empty() { return "" }
+    if opts.revision == "" { return "historical comparison requires --changed-since REV or diff REV" }
+    match opts.command {
+        "diff" | "hotspots" | "check" | "report" | "baseline" => "",
+        _ => "historical comparison is unavailable for ${opts.command}",
+    }
+}
+
+priv fn comparison_rules(opts: Cli, policy: Policy) -> Result<Vec<str>, str> {
+    let requested = comparison_ids(opts)
+    let rules: Vec<str> = []
+    for id in ["H001", "H002", "H003"] {
+        if (opts.compare || requested.contains(id)) && matches_rule(policy, id) {
+            rules.push(id.clone())
+        }
+    }
+    if rules.is_empty() && (opts.compare || !requested.is_empty()) {
+        return .Err("historical comparison requires at least one enabled rule from H001, H002, H003")
+    }
+    .Ok(move rules)
 }
 
 fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
