@@ -118,3 +118,37 @@ test "D006: dep_list_match stops on a match or a non-Dep entry and otherwise con
     assert dep_list_match(foreign, 0, "app", lib) == .Some(.None)
     assert dep_list_match(found, found.len(), "app", lib).is_none()
 }
+
+test "D006: dep_eligible requires an app owner, a disjoint plain library and no module edge" {
+    let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
+    let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
+    let graph = Outline { outline: [], skipped: 0, cycles: [], deps: [] }
+    assert dep_eligible(app, lib, graph)
+    assert !dep_eligible(lib, lib, graph)
+    assert !dep_eligible(app, app, graph)
+    let .Some(dotted) = dep_package("lib", "Package { name: \"helper.core\" }") else { assert false; return }
+    assert !dep_eligible(app, dotted, graph)
+    let .Some(nested) = dep_package("app/lib", DEP_LIB) else { assert false; return }
+    assert !dep_eligible(app, nested, graph)
+    let .Some(root) = dep_package(".", DEP_APP) else { assert false; return }
+    assert !dep_eligible(root, lib, graph)
+    graph.deps.push(ModuleEdge { from: "lib", to: "app", count: 1 })
+    assert dep_eligible(app, lib, graph)
+    graph.deps.push(ModuleEdge { from: "app/sub", to: "lib", count: 1 })
+    assert !dep_eligible(app, lib, graph)
+}
+
+test "D006: dep_target_name keeps target functions and rejects other target definitions" {
+    let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
+    assert dep_target_name(lib, dep_definition("lib", "helper.number")) == .Some("number")
+    assert dep_target_name(lib, dep_definition("app", "demo.main")) == .Some("")
+    assert dep_target_name(lib, dep_definition("app", "helper.shadow")).is_none()
+    assert dep_target_name(lib, dep_definition("lib", "alias.x")).is_none()
+    assert dep_target_name(lib, dep_definition("lib", "helper.inner.x")).is_none()
+    let value = dep_definition("lib", "helper.limit")
+    value.kind = "const"
+    assert dep_target_name(lib, value).is_none()
+    let stray = dep_definition("lib", "helper.number")
+    stray.module = "other"
+    assert dep_target_name(lib, stray).is_none()
+}

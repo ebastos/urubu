@@ -144,23 +144,38 @@ priv fn dep_under(dir: str, path: str) -> bool {
 
 // Limit the rule to simple function libraries. Traits, impls, extensions,
 // derives and foreign exports can be selected without naming the package.
-fn dep_symbols(owner: LocalPackage, target: LocalPackage, graph: Outline) -> Vec<str> {
+// An application may depend on a disjoint single-segment library only when
+// no compiler module edge already proves use of it.
+priv fn dep_eligible(owner: LocalPackage, target: LocalPackage, graph: Outline) -> bool {
     if owner.entry == "" || target.entry != "" || target.name.contains(".") ||
-        dep_under(owner.src, target.src) || dep_under(target.src, owner.src) { return [] }
+        dep_under(owner.src, target.src) || dep_under(target.src, owner.src) { return false }
     for edge in graph.deps {
-        if dep_under(owner.src, edge.from) && dep_under(target.src, edge.to) { return [] }
+        if dep_under(owner.src, edge.from) && dep_under(target.src, edge.to) { return false }
     }
+    true
+}
+
+// Classify one outline row against the target library: .Some("") when it lies
+// outside the target source, .Some(short) for a target.short function, and
+// .None when the row means the target is not a simple function library.
+priv fn dep_target_name(target: LocalPackage, d: Definition) -> Option<str> {
+    if !dep_under(target.src, d.file) {
+        if d.name.starts_with("${target.name}.") { return .None }
+        return .Some("")
+    }
+    let parts = d.name.split(".")
+    if d.kind != "fn" || parts.len() != 2 || parts[0] != target.name || !dep_under(target.src, d.module) { return .None }
+    .Some(parts[1].clone())
+}
+
+fn dep_symbols(owner: LocalPackage, target: LocalPackage, graph: Outline) -> Vec<str> {
+    if !dep_eligible(owner, target, graph) { return [] }
     let entry = false
     let names: Vec<str> = [target.name.clone()]
     for d in graph.outline {
         if d.name == owner.entry && dep_under(owner.src, d.file) && d.kind == "fn" { entry = true }
-        if !dep_under(target.src, d.file) {
-            if d.name.starts_with("${target.name}.") { return [] }
-            continue
-        }
-        let parts = d.name.split(".")
-        if d.kind != "fn" || parts.len() != 2 || parts[0] != target.name || !dep_under(target.src, d.module) { return [] }
-        names.push(parts[1].clone())
+        let short = dep_target_name(target, d) ?? return []
+        if short != "" { names.push(move short) }
     }
     if !entry || names.len() == 1 { return [] }
     names
