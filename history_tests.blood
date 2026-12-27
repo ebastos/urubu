@@ -46,9 +46,61 @@ test "history: compare net file and API growth, ignoring comments and literals" 
 test "history: reject incomplete diff records and revision options" {
     provide { std.sys.Host } {
         let findings: Vec<Finding> = []
-        assert !history_changes(".", ":100644 100644 a b R100\0a.blood\0", mut findings).is_empty()
-        assert !history(".", "--help", mut findings).is_empty()
-        assert !history(".", "HEAD~1..HEAD", mut findings).is_empty()
+        assert !history_changes(".", ":100644 100644 a b R100\0a.blood\0", false, mut findings).is_empty()
+        assert history_tree(".", "--help", false).is_err()
+        assert history_tree(".", "HEAD~1..HEAD", true).is_err()
+        assert !history(".", "HEAD", false, mut findings).is_empty()
         assert findings.is_empty()
+    }
+}
+
+test "history: filter overrides use argument boundaries and reject malformed keys" {
+    let cmd = std.sys.command("git")
+    assert history_filter_args("filter.A B.clean\0filter.A B.required\0filter.A B.process\0", mut cmd) == ""
+    assert cmd.args.len() == 6
+    assert cmd.args[1] == "filter.A B.clean=" && cmd.args[3] == "filter.A B.required=false"
+    assert cmd.args[5] == "filter.A B.process="
+    assert history_filter_args("filter.x=bad.clean\0", mut cmd) != ""
+    assert history_filter_args("filter.x.clean", mut cmd) != ""
+}
+
+test "history: comparison diffs disable required clean and process filters in a disposable repository" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-git-filters")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        std.sys.write_text(dir.join("a.blood")?, "namespace sample\n")?
+        let _ = snapshot_test_git(root, ["add", "a.blood"])?
+        let tree = snapshot_test_git(root, ["write-tree"])?
+        std.sys.write_text(dir.join(".gitattributes")?, "*.blood filter=probe\n")?
+        std.sys.write_text(dir.join("a.blood")?, "namespace sample\nfn f() {}\n")?
+        let _ = snapshot_test_git(root, ["config", "filter.probe.required", "true"])?
+        for key in ["filter.probe.clean", "filter.probe.process"] {
+            let _ = snapshot_test_git(root, ["config", key.clone(), "urubu-nonexistent-driver"])?
+            let diff = history_git(root, ["diff", "--name-only", "-z", tree.trim(), "--", "."], true)
+            let .Ok(names) = diff else { assert false; return }
+            assert names == "a.blood\0"
+        }
+        assert snapshot_test_git(root, ["config", "filter.probe.required"])? == "true"
+    }
+}
+
+test "history: Git rename pairs are relative to the package and untracked copies are ignored" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-git-rename")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        std.sys.Fs.make_dir_all("$root/sub dir")?
+        std.sys.write_text("$root/sub dir/a.blood", "namespace sample\n")?
+        let _ = snapshot_test_git(root, ["add", "sub dir/a.blood"])?
+        let tree = snapshot_test_git(root, ["write-tree"])?
+        let _ = snapshot_test_git(root, ["mv", "sub dir/a.blood", "sub dir/b.blood"])?
+        std.sys.write_text("$root/sub dir/c.blood", "namespace sample\n")?
+        let scope = ComparisonScope {}
+        assert comparison_scope("$root/sub dir", tree, mut scope) == ""
+        assert scope.renames.lookup("a.blood") == .Some("b.blood")
+        assert scope.tracked.contains("b.blood") && !scope.tracked.contains("c.blood")
     }
 }

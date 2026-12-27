@@ -59,18 +59,16 @@ priv fn cli_doctor() -> Result<str, str> needs { std.sys.Process } {
     .Ok(result)
 }
 
-priv fn cli_changed(opts: Cli) -> Result<Set<str>, str> needs { std.sys.Process } {
+priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, str> needs { std.sys.Process } {
     let paths: Set<str> = Set.new()
-    if opts.revision.is_empty() { return .Ok(paths) }
-    let cmd = std.sys.command("git")
-    std.sys.in_dir(mut cmd, opts.root)
-    for arg in ["--no-optional-locks", "-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only", "-z",
-            "--end-of-options", opts.revision.clone(), "--", "."] {
-        std.sys.arg(mut cmd, arg)
-    }
-    let diff: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    let .Some(out) = diff else { return .Err("cannot diff against ${opts.revision} in ${opts.root}") }
-    for path in out.stdout.split("\0") {
+    if tree.is_empty() { return .Ok(paths) }
+    // Include both ends of a move for module scoping. The comparison engine
+    // also obtains rename pairs to correlate the old and new symbols.
+    let diff = history_git(opts.root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--relative", "--name-only", "-z", "--end-of-options", tree.clone(), "--", "."], comparing)
+    let names = match diff { .Err(e) => return .Err(e), .Ok(s) => s }
+    if names != "" && !names.ends_with("\0") { return .Err("incomplete Git diff path list") }
+    for path in names.split("\0") {
         if path == "" { continue }
         let _ = paths.insert(path.clone())
         if path.ends_with(".blood") {
@@ -82,6 +80,8 @@ priv fn cli_changed(opts: Cli) -> Result<Set<str>, str> needs { std.sys.Process 
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
+    // Removing the last caller can make a definition dead in an unchanged file.
+    if f.rule == "H003" { return true }
     if paths.contains(f.path) { return true }
     if f.rule == "A001" {
         for name in f.symbol.split(", ") {
@@ -96,17 +96,22 @@ priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
     opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let compiler = collect_selected(opts.root, policy, cli_family(opts.command), false, mut raw)
+priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, mut raw: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let family = cli_family(opts.command)
+    let comparing = !comparisons.is_empty()
+    let compiler = collect_selected(opts.root, policy, family, comparing, mut raw)
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
     if cli_churn(opts, policy) {
-        let churn = history(opts.root, "", mut raw)
+        let churn = history(opts.root, "", comparing, mut raw)
         if churn != "" { return churn }
     }
-    if opts.revision != "" {
-        return history(opts.root, opts.revision, mut raw)
+    if tree == "" { return "" }
+    if (family == "" || family == "H") && (matches_rule(policy, "H006") || matches_rule(policy, "H007")) {
+        let growth = history(opts.root, tree, comparing, mut raw)
+        if growth != "" { return growth }
     }
     ""
 }
@@ -134,9 +139,17 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
 }
 
 priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let paths = match cli_changed(opts) { .Err(e) => return .Err(e), .Ok(v) => v }
+    let comparisons: Vec<str> = []
+    // Resolve the user reference exactly once. All Git queries share its immutable tree.
+    let tree = if opts.revision == "" { "" } else {
+        match history_tree(opts.root, opts.revision, !comparisons.is_empty()) {
+            .Err(e) => return .Err(e),
+            .Ok(oid) => oid,
+        }
+    }
+    let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
-    let problem = cli_analyze(opts, policy, mut raw)
+    let problem = cli_analyze(opts, policy, tree, comparisons, mut raw)
     if problem != "" { return .Err(problem) }
     let family = cli_family(opts.command)
     if family != "" || opts.revision != "" {

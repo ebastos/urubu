@@ -1,0 +1,52 @@
+namespace urubu
+
+struct ComparisonScope {
+    tracked: Set<str> = Set.new()
+    renames: Map<str, str> = Map.new()
+}
+
+fn comparison_paths(names: str, changes: str, mut scope: ComparisonScope) -> str {
+    if !names.is_empty() && !names.ends_with("\0") { return "incomplete Git index paths" }
+    for path in names.split("\0") {
+        if path.is_empty() { continue }
+        if !scope.tracked.insert(path.clone()) { return "unmerged index entry: $path" }
+    }
+    if changes.is_empty() { return "" }
+    let bad = "incomplete or invalid Git rename records"
+    if !changes.ends_with("\0") { return bad.clone() }
+    let parts = changes.split("\0")
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        if i + 3 >= parts.len() || !parts[i].starts_with("R") ||
+            parts[i + 1].is_empty() || parts[i + 2].is_empty() { return bad.clone() }
+        if scope.renames.contains(parts[i + 1]) { return bad.clone() }
+        scope.renames.insert(parts[i + 1].clone(), parts[i + 2].clone())
+        i += 3
+    }
+    ""
+}
+
+fn comparison_scope(root: str, tree: str, mut scope: ComparisonScope) -> str needs { std.sys.Process } {
+    let files = history_git(root, ["ls-files", "-z", "--", "."], true)
+    let names = match files { .Ok(s) => s.clone(), .Err(reason) => return reason.clone() }
+    let renames = history_git(root, ["diff", "--relative", "--name-status", "--find-renames",
+        "--diff-filter=R", "--no-ext-diff", "--no-textconv", "-z", tree.clone(), "--", "."], true)
+    match renames {
+        .Ok(changes) => comparison_paths(names, changes, mut scope),
+        .Err(reason) => reason.clone(),
+    }
+}
+
+fn comparison_key(path: str, symbol: str) -> str {
+    "${path.len()}:$path$symbol"
+}
+
+// A rename from an excluded location is not evidence that a definition or
+// duplicate is new: there is no comparable old inventory for this path.
+fn comparison_exclusions(policy: Policy, mut scope: ComparisonScope) {
+    for old in scope.renames.keys_view() {
+        if !excluded(policy, old) { continue }
+        let path = scope.renames.lookup(old) ?? continue
+        let _ = scope.tracked.remove(path)
+    }
+}
