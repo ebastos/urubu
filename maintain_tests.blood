@@ -84,3 +84,29 @@ test "maintain M006: findings report the first tiny helper and its count" {
     assert f.rule == "M006" && f.line == 2 && f.column == 3 && f.actual == 0 && f.limit == 12
     assert fragment_finding("a.blood", at, 13).actual == 13
 }
+
+test "maintain M007: plain comments exclude docs and trailing comments" {
+    let scan = source_scan("// a\nlet x = 1 // b\n/// c\n//! d\n/* e */")
+    assert plain_comment(scan.comments[0], scan.tokens, 0)
+    assert !plain_comment(scan.comments[1], scan.tokens, 0)
+    assert plain_comment(scan.comments[1], scan.tokens, scan.tokens.len())
+    assert !plain_comment(scan.comments[2], scan.tokens, scan.tokens.len())
+    assert !plain_comment(scan.comments[3], scan.tokens, scan.tokens.len())
+    assert !plain_comment(scan.comments[4], scan.tokens, scan.tokens.len())
+}
+
+test "maintain M007: comment evidence separates fences, labels, code and prose" {
+    assert comment_evidence("```blood") == .Fence && comment_evidence("~~~") == .Fence
+    assert comment_evidence("Example:") == .Label && comment_evidence("let a = 1:") == .Label
+    assert comment_evidence("let a: u64 = read()") == .Anchor && comment_evidence("x = load()") == .Anchor
+    assert comment_evidence("save(a)") == .Statement && comment_evidence("return a") == .Statement
+    assert comment_evidence("x == 1") == .Prose && comment_evidence("") == .Prose
+    assert comment_evidence("read the file") == .Prose
+}
+
+test "maintain M007: findings use the first comment of the run" {
+    let start = source_scan("\n  // x = 1  ").comments[0]
+    let f = comment_finding("a.blood", start)
+    assert f.rule == "M007" && f.line == 2 && f.column == 3 && f.symbol == "// x = 1"
+    assert f.actual == 0 && f.limit == 0
+}

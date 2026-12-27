@@ -63,6 +63,32 @@ priv fn code_statement(ts: Vec<SourceToken>) -> bool {
     i < ts.len() && ts[i].value == "(" && ts[ts.len() - 1].value == ")"
 }
 
+/// A standalone line comment: not documentation and not trailing code.
+/// `code` indexes the first token at or after the comment line.
+priv fn plain_comment(note: SourceToken, tokens: Vec<SourceToken>, code: u64) -> bool {
+    if !note.value.starts_with("//") || note.value.starts_with("///") || note.value.starts_with("//!") { return false }
+    code >= tokens.len() || tokens[code].line != note.line
+}
+
+@derive(Copy, std.Eq)
+priv enum CommentEvidence { Fence, Label, Anchor, Statement, Prose }
+
+/// Classify a line comment body. Fences and labels change example state;
+/// only assignments anchor a run of commented-out statements.
+priv fn comment_evidence(body: str) -> CommentEvidence {
+    if body.starts_with("```") || body.starts_with("~~~") { return .Fence }
+    if body.ends_with(":") { return .Label }
+    let statement = source_scan(body)
+    if assignment(statement.tokens) { return .Anchor }
+    if code_statement(statement.tokens) { .Statement } else { .Prose }
+}
+
+priv fn comment_finding(path: str, start: SourceToken) -> Finding {
+    Finding { rule: "M007", severity: "info", path: path.clone(), line: start.line, column: start.column,
+        symbol: start.value.trim(), message: "Possible commented-out statements. Remove stale code or mark it as an example.",
+        actual: 0, limit: 0 }
+}
+
 priv fn commented_code(path: str, scan: SourceScan, mut findings: Vec<Finding>) {
     let code: u64 = 0
     let first: u64 = 0
@@ -78,23 +104,21 @@ priv fn commented_code(path: str, scan: SourceScan, mut findings: Vec<Finding>) 
             example = false
         }
         while code < scan.tokens.len() && scan.tokens[code].line < note.line { code += 1 }
-        if !note.value.starts_with("//") || note.value.starts_with("///") || note.value.starts_with("//!") ||
-            (code < scan.tokens.len() && scan.tokens[code].line == note.line) {
+        if !plain_comment(note, scan.tokens, code) {
             run = 0
             continue
         }
-        let body = note.value[2..note.value.len()].trim()
-        if body.starts_with("```") || body.starts_with("~~~") {
+        let kind = comment_evidence(note.value[2..note.value.len()].trim())
+        if kind == .Fence {
             fenced = !fenced
             run = 0
             continue
         }
         if fenced { continue }
-        if body.ends_with(":") { example = true }
+        if kind == .Label { example = true }
         if example { continue }
-        let statement = source_scan(body)
-        let anchor = assignment(statement.tokens)
-        if !anchor && !code_statement(statement.tokens) { run = 0; continue }
+        if kind == .Prose { run = 0; continue }
+        let anchor = kind == .Anchor
         if run == 0 {
             first = i
             anchored = false
@@ -103,11 +127,7 @@ priv fn commented_code(path: str, scan: SourceScan, mut findings: Vec<Finding>) 
         run += 1
         anchored = anchored || anchor
         if run >= 2 && anchored && !reported {
-            let start = scan.comments[first]
-            findings.push(Finding { rule: "M007", severity: "info", path: path.clone(),
-                line: start.line, column: start.column, symbol: start.value.trim(),
-                message: "Possible commented-out statements. Remove stale code or mark it as an example.",
-                actual: 0, limit: 0 })
+            findings.push(comment_finding(path, scan.comments[first]))
             reported = true
         }
     }
