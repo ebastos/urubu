@@ -1,0 +1,143 @@
+namespace urubu
+
+priv fn history_git(root: str, args: [str]) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, root)
+    std.sys.arg(mut cmd, "--no-optional-locks")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "core.fsmonitor=false")
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run_status(cmd) ?? return .Err("cannot run git in $root")
+    if !(out.status is .Code { code: 0 }) {
+        return .Err("git ${args[0]} failed: ${out.stderr.trim()}")
+    }
+    .Ok(out.stdout.clone())
+}
+
+priv fn history_file(path: str) -> bool {
+    if !path.ends_with(".blood") || path.starts_with("/") { return false }
+    for part in path.split("/") {
+        if part.starts_with(".") || part == "package.blood" || part == "workspace.blood" || part == "vendor" ||
+            part == "dist" || part == "build" || part == "target" { return false }
+    }
+    true
+}
+
+priv fn history_metric(rule: str, path: str, actual: u64, limit: u64, message: str) -> Finding {
+    Finding { rule: rule.clone(), path: path.clone(), line: 0, column: 0, symbol: path.clone(),
+        severity: "warning", message: message.clone(), actual: actual, limit: limit }
+}
+
+fn history_touches(log: str, tracked: str, mut findings: Vec<Finding>) -> str {
+    if (!log.is_empty() && !log.ends_with("\0")) || (!tracked.is_empty() && !tracked.ends_with("\0")) {
+        return "incomplete git path list"
+    }
+    let peaks = Map.new<str, u64>()
+    for f in findings {
+        if f.rule == "C001" && f.actual > (peaks.lookup(f.path) ?? 0u64) {
+            peaks.insert(f.path.clone(), f.actual)
+        }
+    }
+    let counts = Map.new<str, u64>()
+    for path in log.split("\0") {
+        if !history_file(path) { continue }
+        let n = counts.lookup(path) ?? 0u64
+        counts.insert(path.clone(), n + 1)
+    }
+    for path in tracked.split("\0") {
+        let n = counts.lookup(path) ?? continue
+        findings.push(history_metric("H004", path, n, 10,
+            "Touched in $n recent non-merge commits; review frequently changing responsibilities."))
+        if peaks.lookup(path) is .Some(cc) {
+            findings.push(history_metric("H005", path, n * cc, 100,
+                "$n touches × peak cyclomatic complexity $cc; simplify the most complex function."))
+        }
+    }
+    ""
+}
+
+priv fn history_exports(scan: SourceScan) -> u64 {
+    let count: u64 = 0
+    for i in 1..scan.tokens.len() {
+        if scan.tokens[i - 1].value != "pub" { continue }
+        match scan.tokens[i].value {
+            "fn" | "struct" | "enum" | "const" | "type" | "trait" | "effect" => count += 1,
+            _ => (),
+        }
+    }
+    count
+}
+
+fn history_growth(path: str, before: str, after: str, mut findings: Vec<Finding>) {
+    let old = source_scan(before)
+    let now = source_scan(after)
+    if now.lines > old.lines {
+        findings.push(history_metric("H006", path, now.lines - old.lines, 100,
+            "File grew from ${old.lines} to ${now.lines} lines; consider splitting responsibilities."))
+    }
+    let prior = history_exports(old)
+    let current = history_exports(now)
+    if current > prior {
+        findings.push(history_metric("H007", path, current - prior, 5,
+            "Public declarations grew from $prior to $current; check which need external visibility."))
+    }
+}
+
+// Git --raw -z emits a header, a path, and for renames a destination path.
+// The old blob ID avoids rev:path parsing and works from nested package roots.
+fn history_changes(root: str, raw: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    if raw.is_empty() { return "" }
+    let bad = "malformed or incomplete git diff --raw"
+    if !raw.ends_with("\0") { return bad.clone() }
+    let fields = raw.split("\0")
+    let i: u64 = 0
+    while i + 1 < fields.len() {
+        let header = fields[i].split(" ")
+        if header.len() != 5 || !header[0].starts_with(":") { return bad.clone() }
+        let status = header[4]
+        i += if status.starts_with("R") { 2 } else { 1 }
+        if i + 1 >= fields.len() || fields[i].is_empty() { return bad.clone() }
+        let path = fields[i]
+        i += 1
+        if !history_file(path) || status == "D" { continue }
+        if status != "A" && status != "M" && !status.starts_with("R") {
+            return "unsupported git change $status for $path"
+        }
+        if !header[1].starts_with("100") { return "not a regular Blood source: $path" }
+        let before = ""
+        if status != "A" {
+            let blob = history_git(root, ["cat-file", "blob", header[2].clone()])
+            before = match blob {
+                .Ok(text) => text.clone(),
+                .Err(reason) => return reason.clone(),
+            }
+        }
+        let after = std.sys.Fs.read_text(std.path.join(root, path)) ?? return "cannot read changed source: $path"
+        history_growth(path, before, after, mut findings)
+    }
+    ""
+}
+
+pub fn history(root: str, revision: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    if revision.is_empty() {
+        let log = history_git(root, ["log", "--no-merges", "-100", "--relative", "--format=",
+            "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--", "."])
+        let names = history_git(root, ["ls-files", "-z", "--", "."])
+        let paths = match names { .Ok(s) => s.clone(), .Err(reason) => return reason.clone() }
+        return match log {
+            .Ok(s) => history_touches(s, paths, mut findings),
+            .Err(reason) => reason.clone(),
+        }
+    }
+    if revision.starts_with("-") || revision.contains("..") || revision.contains("\0") {
+        return "expected one Git revision, not an option or range"
+    }
+    let reference = history_git(root, ["rev-parse", "--verify", "${revision}^{tree}"])
+    let tree = match reference { .Ok(s) => s.trim(), .Err(reason) => return reason.clone() }
+    let diff = history_git(root, ["diff", "--relative", "--raw", "--no-abbrev", "--find-renames",
+        "--no-ext-diff", "--no-textconv", "-z", tree.clone(), "--", "."])
+    match diff {
+        .Ok(s) => history_changes(root, s, mut findings),
+        .Err(reason) => reason.clone(),
+    }
+}

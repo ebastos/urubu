@@ -1,0 +1,54 @@
+namespace urubu
+
+test "history: exact-path touches and peak complexity, preserving odd filenames" {
+    let path = "src/a b\nfile.blood"
+    let findings: Vec<Finding> = []
+    for cc in [10u64, 4u64] {
+        findings.push(Finding { rule: "C001", path: path.clone(), line: 1, column: 1,
+            symbol: "", severity: "warning", actual: cc, limit: 10, message: "" })
+    }
+    let log = "deleted.blood\0target/g.blood\0"
+    for _ in 0..10 { log.push("$path\0") }
+    assert history_touches(log, "$path\0target/g.blood\0", mut findings).is_empty()
+    assert findings.len() == 4
+    assert findings[2].rule == "H004" && findings[2].actual == findings[2].limit
+    assert findings[3].rule == "H005" && findings[3].actual == findings[3].limit
+    log.push("$path\0")
+    assert history_touches(log, "$path\0", mut findings).is_empty()
+    assert findings[4].actual == 11 && findings[5].actual == 110
+}
+
+test "history: missing complexity is not zero; truncated lists fail" {
+    let findings: Vec<Finding> = []
+    assert !history_touches("a.blood", "a.blood\0", mut findings).is_empty()
+    assert history_touches("a.blood\0", "a.blood\0", mut findings).is_empty()
+    assert findings.len() == 1 && findings[0].rule == "H004"
+}
+
+test "history: compare net file and API growth, ignoring comments and literals" {
+    let findings: Vec<Finding> = []
+    let before = "pub fn old() {}\n"
+    let after = "// pub fn hidden\n/* pub struct Example */\n\"pub fn quoted\"\n"
+    for _ in 0..6 { after.push("pub fn exported() {}\n") }
+    for _ in 0..92 { after.push("\n") }
+    history_growth("a.blood", before, after, mut findings)
+    assert findings.len() == 2
+    assert findings[0].rule == "H006" && findings[0].actual == findings[0].limit
+    assert findings[1].rule == "H007" && findings[1].actual == findings[1].limit
+    history_growth("a.blood", after, before, mut findings)
+    history_growth("a.blood", after, "", mut findings)
+    history_growth("a.blood", before, before, mut findings)
+    assert findings.len() == 2
+    history_growth("a.blood", "", after, mut findings)
+    assert findings[2].actual == 101 && findings[3].actual == 6
+}
+
+test "history: reject incomplete diff records and revision options" {
+    provide { std.sys.Host } {
+        let findings: Vec<Finding> = []
+        assert !history_changes(".", ":100644 100644 a b R100\0a.blood\0", mut findings).is_empty()
+        assert !history(".", "--help", mut findings).is_empty()
+        assert !history(".", "HEAD~1..HEAD", mut findings).is_empty()
+        assert findings.is_empty()
+    }
+}
