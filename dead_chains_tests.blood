@@ -1,0 +1,56 @@
+namespace urubu
+
+priv fn dead_node(name: str, file: str) -> Unused {
+    Unused { name: "demo.$name", binding: "~priv:$file:demo.$name", file: file.clone(), line: 2, sharers: 1 }
+}
+
+test "D003: cycle is a single stable group, same-name privates and production callers stay separate" {
+    let nodes = [dead_node("b", "a.blood"), dead_node("a", "a.blood"), dead_node("a", "b.blood")]
+    let g = dead_graph(nodes)
+    let response = "{\"ok\":true,\"count\":2,\"items\":[{\"target\":\"demo.b\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":2,\"callers\":[{\"name\":\"demo.a\",\"file\":\"a.blood\",\"kind\":\"fn\",\"depth\":1},{\"name\":\"demo.live\",\"file\":\"a.blood\",\"kind\":\"fn\",\"depth\":1}]},{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":1,\"callers\":[{\"name\":\"demo.b\",\"file\":\"a.blood\",\"kind\":\"fn\",\"depth\":1}]}]}"
+    assert caller_edges(response, nodes, [0u64, 1u64], mut g) == ""
+    let single = "{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":1,\"callers\":[{\"name\":\"demo.live\",\"file\":\"a.blood\",\"kind\":\"fn\",\"depth\":1}]}"
+    assert caller_edges(single, nodes, [2u64], mut g) == ""
+    let out: Vec<Finding> = []
+    chain_groups(nodes, g, mut out)
+    assert out.len() == 1 && out[0].rule == "D003" && out[0].actual == 2
+    assert out[0].symbol == "a.blood:demo.a, a.blood:demo.b"
+    assert caller_target(nodes[2]) == "b.blood:demo.a"
+    let public = Unused { name: "demo.top", binding: "demo.top", file: "main.blood", line: 1, sharers: 1 }
+    assert caller_target(public) == "demo.top"
+}
+
+test "D003: missing, partial, transitive and mismatched replies are errors" {
+    let nodes = [dead_node("a", "a.blood"), dead_node("b", "a.blood")]
+    let g = dead_graph(nodes)
+    assert caller_edges("{}", nodes, [0u64], mut g) != ""
+    assert caller_edges("{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":1,\"callers\":[]}", nodes, [0u64], mut g) != ""
+    assert caller_edges("{\"target\":\"demo.b\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":0,\"callers\":[]}", nodes, [0u64], mut g) != ""
+    assert caller_edges("{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":1,\"callers\":[{\"name\":\"demo.b\",\"file\":\"a.blood\",\"kind\":\"fn\",\"depth\":2}]}", nodes, [0u64], mut g) != ""
+    assert caller_edges("{\"ok\":false,\"count\":1,\"items\":[{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":0,\"callers\":[]}],\"missing\":[\"demo.b\"]}", nodes, [0u64, 1u64], mut g) != ""
+    assert caller_edges("{\"ok\":true,\"count\":1,\"items\":[{\"target\":\"demo.a\",\"mode\":\"direct\",\"edges\":\"calls\",\"count\":0,\"callers\":[]}]}", nodes, [0u64, 1u64], mut g) != ""
+    let out: Vec<Finding> = []
+    chain_groups(nodes, g, mut out)
+    assert out.is_empty()
+}
+
+test "D003: real batched private and unqualified function targets" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-callers")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("package.blood")?, r#"Package { name: "demo", entry: "demo.main" }"#)?
+        std.sys.write_text(dir.join("main.blood")?, r#"namespace demo
+pub fn main() -> u8 { 0 }
+pub fn orphan() -> u8 { middle() }
+fn middle() -> u8 { leaf() }
+priv fn leaf() -> u8 { 1 }
+priv fn isolated() -> u8 { 2 }
+"#)?
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: "D003" }) else { assert false; return }
+        let out: Vec<Finding> = []
+        assert collect_selected(dir.path(), policy, "D", false, mut out) == ""
+        let groups = [f.clone() for f in out if f.rule == "D003"]
+        assert groups.len() == 1 && groups[0].actual == 3
+        assert !groups[0].symbol.contains("isolated")
+    }
+}

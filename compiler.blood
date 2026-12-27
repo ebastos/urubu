@@ -155,7 +155,11 @@ fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut find
         explicit_api(outline.outline, mut findings)
         abstraction_candidates(root, outline, dead, mut findings)
         if app {
-            let _ = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
+            let nodes = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
+            if mode.chains {
+                let issue = dead_chains(root, nodes, mode, mut findings)
+                if issue != "" { return issue }
+            }
         }
         if mode.dependencies { return dependency_findings(root, outline, mode, mut findings) }
         ""

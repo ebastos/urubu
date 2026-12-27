@@ -1,0 +1,128 @@
+namespace urubu
+
+@derive(std.Json)
+priv struct DirectCaller {
+    name: str, file: str, kind: str, depth: u64,
+}
+
+@derive(std.Json)
+priv struct CallerReport {
+    target: str, mode: str, edges: str, count: u64, callers: Vec<DirectCaller>,
+}
+
+@derive(std.Json)
+priv struct CallerBatch {
+    ok: bool, count: u64, items: Vec<CallerReport>,
+    @std.Json(default: true) missing: Vec<str>,
+}
+
+struct DeadGraph {
+    ids: Map<str, u64> = Map.new(),
+    neighbors: Vec<Vec<u64>> = [],
+}
+
+fn dead_graph(nodes: [Unused]) -> DeadGraph {
+    let g = DeadGraph {}
+    for i in 0..nodes.len() {
+        g.ids.insert(dead_key(nodes[i].file, nodes[i].name), i)
+        g.neighbors.push([])
+    }
+    g
+}
+
+// Blood returns one bare report for a singleton, an envelope otherwise.
+// In v0.0.25 items follow request order; reply bindings omit private paths.
+fn caller_edges(text: str, nodes: [Unused], requested: [u64], mut g: DeadGraph) -> str {
+    try {
+        let items: Vec<CallerReport> = []
+        if requested.len() == 1 {
+            items.push(std.json.decode<CallerReport>(text)?)
+        } else {
+            let batch = std.json.decode<CallerBatch>(text)?
+            if !batch.ok || batch.count != requested.len() || batch.items.len() != batch.count ||
+                !batch.missing.is_empty() { return "incomplete blood show --callers batch" }
+            items = move batch.items
+        }
+        for i in 0..items.len() {
+            let report = items[i]
+            let dst = requested[i]
+            if report.target != nodes[dst].name || report.mode != "direct" || report.edges != "calls" ||
+                report.count != report.callers.len() { return "inconsistent blood show --callers result" }
+            for caller in report.callers {
+                if caller.depth != 1 || caller.file == "" || caller.name == "" { return "invalid direct caller record" }
+                if caller.kind != "fn" { continue }
+                let src = g.ids.lookup(dead_key(caller.file, caller.name)) ?? continue
+                if src == dst { continue }
+                g.neighbors[src].push(dst)
+                g.neighbors[dst].push(src)
+            }
+        }
+        ""
+    } catch {
+        std.json.Bad { .. } => "unexpected blood show --callers JSON",
+    }
+}
+
+fn chain_groups(nodes: [Unused], g: DeadGraph, mut out: Vec<Finding>) {
+    let seen = Vec.filled(nodes.len(), false)
+    for start in 0..nodes.len() {
+        if seen[start] || g.neighbors[start].is_empty() { continue }
+        let stack: Vec<u64> = [start]
+        let members: Vec<str> = []
+        let anchor = start
+        seen[start] = true
+        while stack.len() > 0 {
+            let i = stack.pop() ?? break
+            let row = nodes[i]
+            members.push("${row.file}:${row.name}")
+            let first = nodes[anchor]
+            if row.file < first.file || (row.file == first.file && row.name < first.name) { anchor = i }
+            for next in g.neighbors[i] {
+                if seen[next] { continue }
+                seen[next] = true
+                stack.push(next)
+            }
+        }
+        if members.len() < 2 { continue }
+        members.sort()
+        out.push(Finding {
+            rule: "D003", severity: "info", path: nodes[anchor].file.clone(), line: nodes[anchor].line,
+            column: 0, symbol: std.text.join(members, ", "), actual: members.len(), limit: 0,
+            message: "${members.len()} unreachable functions connected by direct calls; review their entry points together",
+        })
+    }
+}
+
+fn caller_target(d: Unused) -> str {
+    if d.binding.starts_with("~priv:") { "${d.file}:${d.name}" } else { d.name.clone() }
+}
+
+fn dead_chains(root: str, nodes: [Unused], mode: CompilerMode, mut out: Vec<Finding>) -> str needs { std.sys.Process } {
+    if nodes.len() < 2 { return "" }
+    let g = dead_graph(nodes)
+    let i: u64 = 0
+    while i < nodes.len() {
+        let args: Vec<str> = ["show", "--callers", "--kind", "calls"]
+        let batch: Vec<u64> = []
+        let names = Set.new<str>()
+        while i < nodes.len() && batch.len() < 64 {
+            let d = nodes[i]
+            if d.sharers > 0 {
+                // Keep identical private display names in different queries.
+                if !names.insert(d.name.clone()) { break }
+                let target = caller_target(d)
+                if target.starts_with("-") { return "unsafe blood caller target: $target" }
+                args.push(move target)
+                batch.push(i)
+            }
+            i += 1
+        }
+        if batch.is_empty() { continue }
+        let reply = compiler_query(root, args, mode) ?? return "cannot run blood show --callers"
+        if !(reply.status is .Code { code: 0 }) { return "blood show --callers failed for ${args[4]}: ${reply.stderr}" }
+        let problem = caller_edges(reply.stdout, nodes, batch, mut g)
+        if problem != "" { return problem }
+    }
+    chain_groups(nodes, g, mut out)
+    ""
+}
