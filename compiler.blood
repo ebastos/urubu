@@ -96,6 +96,9 @@ fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) 
             sizes.insert(d.module.clone(), count + 1)
         }
         module_metrics(sizes, outline.deps, mut findings)
+        let app = entry_present(std.sys.Fs.read_text("$root/package.blood") ?? "") &&
+            !(std.sys.Fs.exists("$root/workspace.blood") ?? true)
+        module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
         ""
     } catch {
         std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",

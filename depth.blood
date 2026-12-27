@@ -1,0 +1,79 @@
+namespace urubu
+
+// Index the reverse graph, retaining original connectivity for A007. An edge
+// to a cyclic module must not make an otherwise connected module "isolated".
+priv struct ModuleDag {
+    incoming: Vec<Vec<u64>>,
+    remaining: Vec<u64>,
+    connected: Vec<bool>,
+    cyclic: Vec<bool>,
+}
+
+priv fn module_dag(names: [str], edges: [ModuleEdge], cycles: [Vec<str>]) -> ModuleDag {
+    let ids = Map.new<str, u64>()
+    for i in 0..names.len() { ids.insert(names[i].clone(), i) }
+    let graph = ModuleDag {
+        incoming: Vec.filled(names.len(), Vec.new<u64>()),
+        remaining: Vec.filled(names.len(), 0u64),
+        connected: Vec.filled(names.len(), false),
+        cyclic: Vec.filled(names.len(), false),
+    }
+    for group in cycles {
+        for name in group {
+            let id = ids.lookup(name) ?? continue
+            graph.cyclic[id] = true
+        }
+    }
+    for edge in edges {
+        if edge.count == 0 || edge.from == edge.to { continue }
+        let src = ids.lookup(edge.from) ?? continue
+        graph.connected[src] = true
+        let dst = ids.lookup(edge.to) ?? continue
+        graph.connected[dst] = true
+        if graph.cyclic[src] || graph.cyclic[dst] { continue }
+        graph.incoming[dst].push(src)
+        graph.remaining[src] += 1
+    }
+    graph
+}
+
+// Sink-first Kahn traversal. Depth counts modules (including the origin),
+// not edges. Each vertex is queued at most once, even with parallel edges.
+priv fn longest_chains(mut graph: ModuleDag) -> Vec<u64> {
+    let ready: Vec<u64> = []
+    let depth = Vec.filled(graph.remaining.len(), 1u64)
+    for i in 0..graph.remaining.len() {
+        if !graph.cyclic[i] && graph.remaining[i] == 0 { ready.push(i) }
+    }
+    while ready.len() > 0 {
+        let leaf = ready.pop() ?? break
+        let candidate = depth[leaf] + 1
+        for parent in graph.incoming[leaf] {
+            if depth[parent] < candidate { depth[parent] = candidate }
+            graph.remaining[parent] -= 1
+            if graph.remaining[parent] == 0 { ready.push(parent) }
+        }
+    }
+    depth
+}
+
+fn module_depth(names: [str], edges: [ModuleEdge], cycles: [Vec<str>], application: bool, mut out: Vec<Finding>) {
+    let graph = module_dag(names, edges, cycles)
+    let depth = longest_chains(mut graph)
+    for i in 0..names.len() {
+        if graph.cyclic[i] || graph.remaining[i] > 0 { continue }
+        let name = names[i]
+        out.push(Finding {
+            rule: "A006", path: name.clone(), symbol: name.clone(), line: 0, column: 0,
+            severity: "warning", message: "Longest acyclic dependency chain in modules",
+            actual: depth[i], limit: 6,
+        })
+        if application && names.len() > 1 && !graph.connected[i] {
+            out.push(Finding {
+                rule: "A007", path: name.clone(), symbol: name.clone(), line: 0, column: 0,
+                severity: "info", message: "No incoming or outgoing module dependencies; review application wiring",
+                actual: 0, limit: 0,
+            })
+        }
+    }
+}

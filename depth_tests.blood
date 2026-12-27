@@ -1,0 +1,43 @@
+namespace urubu
+
+test "depth: longest branch counts modules, not edges or reference multiplicity" {
+    let names: Vec<str> = []
+    let edges: Vec<ModuleEdge> = []
+    for i in 0..2000u64 {
+        names.push("node/$i")
+        if i > 0 { edges.push(ModuleEdge { from: "node/${i - 1}", to: "node/$i", count: 2 }) }
+    }
+    edges.push(ModuleEdge { from: "node/0", to: "node/1999", count: 1 })
+    let out: Vec<Finding> = []
+    module_depth(names, edges, [], true, mut out)
+    assert out.len() == 2000
+    assert out[0].rule == "A006" && out[0].actual == 2000
+    assert out[1993].actual == 7 && out[1993].limit == 6
+    assert out[1994].actual == out[1994].limit
+    assert out[1999].actual == 1
+}
+
+test "depth: remove cyclic nodes without introducing false isolation" {
+    let names = ["a", "b", "c", "d", "orphan"]
+    let edges = [
+        ModuleEdge { from: "a", to: "b", count: 1 },
+        ModuleEdge { from: "b", to: "c", count: 1 },
+        ModuleEdge { from: "c", to: "b", count: 1 },
+        ModuleEdge { from: "c", to: "d", count: 1 },
+    ]
+    let cycles: Vec<Vec<str>> = [["b", "c"]]
+    let out: Vec<Finding> = []
+    module_depth(names, edges, cycles, true, mut out)
+    assert out.len() == 4
+    assert out[0].symbol == "a" && out[0].actual == 1
+    assert out[1].symbol == "d" && out[1].actual == 1
+    assert out[3].rule == "A007" && out[3].symbol == "orphan"
+}
+
+test "depth: single modules and libraries do not produce isolated-module suggestions" {
+    let out: Vec<Finding> = []
+    module_depth(["entry"], [], [], true, mut out)
+    module_depth(["lib", "other"], [], [], false, mut out)
+    assert out.len() == 3
+    for f in out { assert f.rule == "A006" }
+}
