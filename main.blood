@@ -177,9 +177,8 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
         .Ok(v) => v,
     }
     if opts.command == "baseline" {
-        let path = if opts.output != "" { opts.output.clone() } else if opts.baseline != "" {
-            opts.baseline.clone()
-        } else { std.path.join(opts.root, "urubu-baseline.json") }
+        let chosen = report_destination(opts)
+        let path = if chosen != "" { chosen } else { std.path.join(opts.root, "urubu-baseline.json") }
         if path == "-" { std.sys.Stdio.write_out(encode_baseline(findings))? }
         else { create_new_file(path, encode_baseline(findings))? }
         return 0

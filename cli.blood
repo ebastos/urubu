@@ -38,15 +38,26 @@ priv fn protected_path(path: str) -> bool {
     name == "urubu.json" || name.ends_with(".blood")
 }
 
+priv fn init_problem(opts: Cli) -> str {
+    if opts.command != "init" { return "" }
+    if opts.output != "" { return "init does not support --output; use --config FILE" }
+    if std.text.ascii_lower_str(opts.config).ends_with(".blood") { return "cannot initialize a Blood source file" }
+    ""
+}
+
+// The file a command writes: --output, or --baseline for baseline create.
+// Empty means the command's default (stdout or a baseline beside the root).
+priv fn report_destination(opts: Cli) -> str {
+    if opts.command == "baseline" && opts.output == "" { opts.baseline.clone() } else { opts.output.clone() }
+}
+
 priv fn check_destination(opts: Cli) -> str {
-    if opts.command == "init" {
-        if opts.output != "" { return "init does not support --output; use --config FILE" }
-        if std.text.ascii_lower_str(opts.config).ends_with(".blood") { return "cannot initialize a Blood source file" }
-    }
+    let problem = init_problem(opts)
+    if problem != "" { return problem }
     if opts.command == "baseline" && opts.output != "" && opts.baseline != "" {
         return "use either --output or --baseline for baseline create"
     }
-    let path = if opts.command == "baseline" && opts.output == "" { opts.baseline.clone() } else { opts.output.clone() }
+    let path = report_destination(opts)
     if path == "" || path == "-" { return "" }
     if protected_path(path) || (opts.config != "" && std.path.normalize(path) == std.path.normalize(opts.config)) {
         return "cannot write a report to a source or configuration file: $path"

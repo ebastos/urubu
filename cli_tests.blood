@@ -131,3 +131,20 @@ test "family_select_problem limits family commands to their own rules" {
     assert family_select_problem("hotspots", "H001, r002") == "R002 is outside the hotspots family"
     assert family_select_problem("smells", ",M001") == " is outside the smells family"
 }
+
+test "init_problem rejects output and Blood config only for init" {
+    assert init_problem(Cli { command: "init" }) == ""
+    assert init_problem(Cli { command: "init", config: "settings.json" }) == ""
+    assert init_problem(Cli { command: "init", output: "x" }) == "init does not support --output; use --config FILE"
+    assert init_problem(Cli { command: "init", config: "Main.BLOOD" }) == "cannot initialize a Blood source file"
+    assert init_problem(Cli { command: "check", output: "x", config: "a.blood" }) == ""
+}
+
+test "report_destination prefers output and uses baseline only for baseline create" {
+    assert report_destination(Cli {}) == ""
+    assert report_destination(Cli { output: "r.json", baseline: "b.json" }) == "r.json"
+    assert report_destination(Cli { command: "check", baseline: "b.json" }) == ""
+    assert report_destination(Cli { command: "baseline", baseline: "b.json" }) == "b.json"
+    assert report_destination(Cli { command: "baseline", output: "-", baseline: "b.json" }) == "-"
+    assert report_destination(Cli { command: "baseline" }) == ""
+}
