@@ -153,3 +153,33 @@ test "M005 file confirms candidates by namespace and visibility" {
     abstraction_file("b.blood", "namespace demo\npriv fn calc(x: u64) -> u64 { x + 1 }", graph, index, mut out)
     assert out.len() == 1
 }
+
+test "M005 helper operators are plain arithmetic only" {
+    for v in ["+", "-", "*", "/", "%"] { assert helper_operator(v) }
+    for v in ["", "<<", "&", "==", "+=", "x"] { assert !helper_operator(v) }
+}
+
+test "M005 helper operands are parameters or unsigned literals" {
+    let args = Set.new<str>()
+    args.insert("x")
+    assert helper_operand("x", args) == .Some(true)
+    assert helper_operand("0", args) == .Some(false)
+    assert helper_operand("18446744073709551615", args) == .Some(false)
+    assert helper_operand("18446744073709551616", args) == .None
+    assert helper_operand("y", args) == .None && helper_operand("-1", args) == .None
+    assert helper_operand("", args) == .None
+}
+
+test "M005 helper terms alternate operands and operators" {
+    let args = Set.new<str>()
+    args.insert("x")
+    assert helper_term("x", true, args) == .Some(true) && helper_term("2", true, args) == .Some(false)
+    assert helper_term("+", false, args) == .Some(false)
+    assert helper_term("+", true, args) == .None && helper_term("x", false, args) == .None
+}
+
+test "M005 helper parentheses balance around operands" {
+    assert helper_depth("(", true, 0) == .Some(1u64) && helper_depth(")", false, 2) == .Some(1u64)
+    assert helper_depth(")", false, 0) == .None && helper_depth("(", false, 0) == .None
+    assert helper_depth(")", true, 1) == .None && helper_depth("x", true, 0) == .None
+}

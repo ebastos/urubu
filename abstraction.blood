@@ -109,6 +109,31 @@ priv fn simple_helper(ts: Vec<SourceToken>, h: SourceHeader, exprs: u64) -> bool
     simple_expression(ts, h.open + 1, exprs, args)
 }
 
+priv fn helper_operator(v: str) -> bool {
+    v == "+" || v == "-" || v == "*" || v == "/" || v == "%"
+}
+
+// An operand is a parameter (Some(true)) or an unsigned literal (Some(false)).
+priv fn helper_operand(v: str, args: Set<str>) -> Option<bool> {
+    if args.contains(v) { return .Some(true) }
+    let number: Option<u64> = try std.num.parse_u64(v)
+    if number.is_none() { return .None }
+    .Some(false)
+}
+
+// Operands and operators alternate; Some(true) marks a parameter use.
+priv fn helper_term(v: str, operand: bool, args: Set<str>) -> Option<bool> {
+    if operand { return helper_operand(v, args) }
+    if helper_operator(v) { .Some(false) } else { .None }
+}
+
+// Parentheses open before an operand and close after one; None otherwise.
+priv fn helper_depth(v: str, operand: bool, depth: u64) -> Option<u64> {
+    if v == "(" && operand { return .Some(depth + 1) }
+    if v == ")" && !operand && depth > 0 { return .Some(depth - 1) }
+    .None
+}
+
 priv fn simple_expression(ts: Vec<SourceToken>, begin: u64, exprs: u64, args: Set<str>) -> bool {
     let depth: u64 = 0
     let count: u64 = 0
@@ -116,17 +141,10 @@ priv fn simple_expression(ts: Vec<SourceToken>, begin: u64, exprs: u64, args: Se
     for i in begin..ts.len() {
         let v = ts[i].value
         if v == "}" { return used && depth == 0 && count == exprs && count % 2 == 1 }
-        if v == "(" && count % 2 == 0 { depth += 1; continue }
-        if v == ")" && count % 2 == 1 && depth > 0 { depth -= 1; continue }
-        if count % 2 == 0 {
-            if args.contains(v) { used = true }
-            else {
-                let number: Option<u64> = try std.num.parse_u64(v)
-                if number.is_none() { return false }
-            }
-        } else if v != "+" && v != "-" && v != "*" && v != "/" && v != "%" {
-            return false
-        }
+        let operand = count % 2 == 0
+        if helper_depth(v, operand, depth) is .Some(next) { depth = next; continue }
+        let arg = helper_term(v, operand, args) ?? return false
+        used = used || arg
         count += 1
         if count > exprs { return false }
     }
