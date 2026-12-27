@@ -40,29 +40,19 @@ priv fn source_hole_end(s: str, begin: u64, level: u64) -> u64 {
     let depth: u64 = 1
     while i < s.len() {
         let c = s.byte(i)
-        if c == 'r' {
-            let end = source_raw_end(s, i)
-            if end > i { i = end; continue }
-        }
-        if c == '"' || c == '\'' { i = source_quote_end(s, i, level); continue }
-        if c == '/' && i + 1 < s.len() {
-            if s.byte(i + 1) == '*' { i = source_block_end(s, i); continue }
-            if s.byte(i + 1) == '/' {
-                while i < s.len() && s.byte(i) != '\n' { i += 1 }
-                continue
-            }
-        }
         if c == '{' { depth += 1 }
         if c == '}' { depth -= 1; if depth == 0 { return i + 1 } }
-        i += 1
+        // Consume entire tokens, so a tag ending in r/b/c is not a prefix.
+        let (end, _) = source_span(s, i, level)
+        i = end
     }
     i
 }
 
-priv fn source_quote_end(s: str, at: u64, level: u64) -> u64 {
+priv fn source_quote_end(s: str, at: u64, level: u64, interpolate: bool) -> u64 {
     if level > 128 { return s.len() }
     let quote = s.byte(at)
-    let triple = quote == '"' && at + 2 < s.len() && s.byte(at + 1) == '"' && s.byte(at + 2) == '"'
+    let triple = interpolate && at + 2 < s.len() && s.byte(at + 1) == '"' && s.byte(at + 2) == '"'
     let i = at + 1
     if triple { i += 2 }
     while i < s.len() {
@@ -70,9 +60,13 @@ priv fn source_quote_end(s: str, at: u64, level: u64) -> u64 {
             i += 2
             continue
         }
-        if quote == '"' && s.byte(i) == '$' && i + 1 < s.len() && s.byte(i + 1) == '{' {
-            i = source_hole_end(s, i + 2, level + 1)
-            continue
+        if interpolate && s.byte(i) == '$' && i + 1 < s.len() {
+            // Consume an escaped dollar as a pair before looking for a hole.
+            if s.byte(i + 1) == '$' { i += 2; continue }
+            if s.byte(i + 1) == '{' {
+                i = source_hole_end(s, i + 2, level + 1)
+                continue
+            }
         }
         if s.byte(i) == quote {
             if !triple { return i + 1 }
@@ -126,16 +120,16 @@ priv fn source_pair(c: u8, next: u8) -> bool {
 
 /// Recognize raw and prefixed strings before identifiers. In particular,
 /// r#name is one word, while r#"name"# is one literal.
-priv fn source_literal_end(s: str, at: u64, next: u8) -> u64 {
+priv fn source_literal_end(s: str, at: u64, next: u8, level: u64) -> u64 {
     match s.byte(at) {
         'r' => source_raw_end(s, at)
-        'b' | 'c' if next == '"' => source_quote_end(s, at + 1, 0)
-        '"' | '\'' => source_quote_end(s, at, 0)
+        'b' | 'c' if next == '"' => source_quote_end(s, at + 1, level, false)
+        '"' | '\'' => source_quote_end(s, at, level, s.byte(at) == '"')
         _ => at
     }
 }
 
-priv fn source_span(s: str, at: u64) -> (u64, SourceKind) {
+priv fn source_span(s: str, at: u64, level: u64) -> (u64, SourceKind) {
     let c = s.byte(at)
     if c <= ' ' { return (at + 1, .Space) }
     let next: u8 = if at + 1 < s.len() { s.byte(at + 1) } else { 0 }
@@ -143,7 +137,7 @@ priv fn source_span(s: str, at: u64) -> (u64, SourceKind) {
         if next == '/' { return (source_line_end(s, at), .Comment) }
         if next == '*' { return (source_block_end(s, at), .Comment) }
     }
-    let literal = source_literal_end(s, at, next)
+    let literal = source_literal_end(s, at, next, level)
     if literal > at { return (literal, .Other) }
     if source_word(c) { return (source_word_end(s, at, next), .Word) }
     if source_pair(c, next) { return (at + 2, .Other) }
@@ -164,7 +158,7 @@ fn source_scan(s: str) -> SourceScan {
     let line: u64 = 1
     let column: u64 = 1
     while i < s.len() {
-        let (end, kind) = source_span(s, i)
+        let (end, kind) = source_span(s, i, 0)
         if !(kind is .Space) {
             let tok = SourceToken { value: s[i..end].clone(), line: line, column: column, word: kind is .Word }
             if kind is .Comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }

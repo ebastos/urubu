@@ -1,5 +1,25 @@
 namespace urubu
 
+test "source lexer: escaped dollars and non-interpolated bytes keep functions balanced" {
+    let text = r##"fn f() {
+        if line.contains("$${") { return }
+        let b = b"${"
+        let c = c"${"
+        let d = "$$${length(b"${")}"
+        let e = "${color"tag\"quoted"}"
+        let block = """
+            $${
+            """
+    }
+    fn g() {}"##
+    let scan = source_scan(text)
+    let .Some(header) = source_header(scan.tokens, 0) else { assert false; return }
+    let body = source_body(scan.tokens, header.open)
+    assert body.end + 1 < scan.tokens.len()
+    assert scan.tokens[body.end + 1].value == "fn"
+    assert scan.tokens[body.end + 1].line == 11
+}
+
 test "source lexer: hash quotes and interpolation cannot suppress code" {
     let text = r###"let a = r##"x"# // urubu:ignore C003 - not real
 }"##
