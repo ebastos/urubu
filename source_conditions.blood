@@ -10,26 +10,31 @@ priv fn guard_word(v: str) -> bool {
     }
 }
 
+/// Return zero for unrecognized syntax. A parenthesis may group a boolean
+/// expression, but must not invoke a function, a generic or a result value.
+priv fn guard_step(ts: Vec<SourceToken>, i: u64) -> u64 {
+    let v = ts[i].value
+    if ts[i].word { return if guard_word(v) { 1 } else { 0 } }
+    match v {
+        "(" => match ts[i - 1].value {
+            "if" | "(" | "!" | "&&" | "||" | "=" | "<" => 1
+            _ => 0
+        }
+        "=" => if ts[i + 1].value == "=" { 2 } else { 0 }
+        "!" | ">" | "<" => if ts[i + 1].value == "=" { 2 } else { 1 }
+        "." | ")" | "&&" | "||" => 1
+        _ => 0
+    }
+}
+
 priv fn guard_open(ts: Vec<SourceToken>, start: u64, end: u64) -> u64 {
     if ts[start - 1].value == "else" { return 0 }
     let i = start + 1
     while i < end {
-        let v = ts[i].value
-        if v == "{" { return i }
-        if ts[i].word {
-            if !guard_word(v) { return 0 }
-        } else if v == "(" {
-            let prev = ts[i - 1]
-            if i > start + 1 && (prev.word || prev.value == ")" || prev.value == "]" || prev.value == ">") { return 0 }
-        } else if v == "=" {
-            if i + 1 >= end || ts[i + 1].value != "=" { return 0 }
-            i += 1
-        } else if (v == "!" || v == ">" || v == "<") && i + 1 < end && ts[i + 1].value == "=" {
-            i += 1
-        } else if v != "." && v != ")" && v != "!" && v != ">" && v != "<" && v != "&&" && v != "||" {
-            return 0
-        }
-        i += 1
+        if ts[i].value == "{" { return i }
+        let step = guard_step(ts, i)
+        if step == 0 { return 0 }
+        i += step
     }
     0
 }
@@ -38,6 +43,11 @@ priv fn guard_open(ts: Vec<SourceToken>, start: u64, end: u64) -> u64 {
 priv struct DecisionBlock {
     guard: u64 = 0
     open: u64 = 0
+}
+
+priv fn lone_guard(ts: Vec<SourceToken>, outer: DecisionBlock, inner: DecisionBlock, close: u64) -> bool {
+    if inner.open == 0 || outer.open == 0 || close == inner.open + 1 { return false }
+    outer.open + 1 == inner.guard && ts[close + 1].value == "}" && ts[close + 2].value != "else"
 }
 
 /// The inner if must occupy the entire outer block. Pair braces in one
@@ -55,10 +65,8 @@ fn nested_conditions(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<Sou
             next = DecisionBlock {}
         } else if v == "}" {
             let inner = (try blocks.pop()).ok() ?? continue
-            if inner.open == 0 || blocks.is_empty() || i == inner.open + 1 { continue }
-            let outer = blocks[blocks.len() - 1]
-            if outer.open == 0 || outer.open + 1 != inner.guard { continue }
-            if i + 1 >= stats.end || ts[i + 1].value != "}" || ts[i + 2].value == "else" { continue }
+            if blocks.is_empty() || i + 1 >= stats.end { continue }
+            if !lone_guard(ts, blocks[blocks.len() - 1], inner, i) { continue }
             let at = ts[inner.guard]
             findings.push(Finding { rule: "M009", path: path.clone(), line: at.line, column: at.column,
                 symbol: h.name.clone(), message: "Nested if is the only statement; consider combining the guards with short-circuit &&",
