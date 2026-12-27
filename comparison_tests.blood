@@ -1,0 +1,160 @@
+namespace urubu
+
+priv fn comparison_fact(rule: str, path: str, name: str, value: u64) -> Finding {
+    Finding { rule: rule.clone(), path: path.clone(), line: 30, column: 2,
+        symbol: name.clone(), message: "example", actual: value, limit: 0,
+        severity: if rule == "D001" { "error" } else { "warning" } }
+}
+
+test "comparison: incomplete Git records and conflicts fail explicitly" {
+    let scope = ComparisonScope {}
+    assert comparison_paths("a.blood", "", mut scope) != ""
+    assert comparison_paths("", "R075\0from.blood\0", mut scope) != ""
+    assert comparison_paths("bad.blood\0bad.blood\0", "", mut scope) != ""
+}
+
+test "comparison: reject package, source-root, executable and workspace identity changes" {
+    provide { std.sys.MemFs } {
+        let scope = ComparisonScope {}
+        assert comparison_paths("package.blood\0workspace.blood\0app/package.blood\0", "", mut scope) == ""
+        std.sys.Fs.make_dir_all("/old/app")?
+        std.sys.Fs.make_dir_all("/new/app")?
+        let app = r#"Package { name: "demo", src: ".", entry: "demo.main" }"#
+        std.sys.write_text("/old/package.blood", app)?
+        for variant in [app.replace("demo", "other"), app.replace(".", "src"), r#"Package { name: "demo", src: "." }"#] {
+            std.sys.write_text("/new/package.blood", variant)?
+            assert comparison_identity("/new", "/old", scope) != ""
+        }
+        std.sys.write_text("/new/package.blood", app)?
+        assert comparison_identity("/new", "/old", scope) == ""
+        let workspace = r#"Workspace { members: ["app"] }"#
+        std.sys.write_text("/new/workspace.blood", workspace)?
+        assert comparison_identity("/new", "/old", scope) != ""
+        std.sys.write_text("/old/workspace.blood", workspace)?
+        std.sys.write_text("/new/app/package.blood", app)?
+        std.sys.write_text("/old/app/package.blood", app)?
+        assert comparison_identity("/new", "/old", scope) == ""
+        std.sys.write_text("/old/workspace.blood", workspace.replace("app", "lib"))?
+        assert comparison_identity("/new", "/old", scope) != ""
+    }
+}
+
+test "comparison: a rename out of an excluded directory has no comparable inventory" {
+    let scope = ComparisonScope {}
+    let .Ok(policy) = parse_policy(r#"{"project":{"exclude":["legacy/**"]}}"#, PolicyOptions {}) else { assert false; return }
+    assert comparison_paths("new.blood\0x.blood\0", "R100\0legacy/old.blood\0new.blood\0", mut scope) == ""
+    comparison_exclusions(policy, mut scope)
+    assert !scope.tracked.contains("new.blood") && scope.tracked.contains("x.blood")
+}
+
+test "comparison: H001 uses matched qualified names, not positions or missing evidence" {
+    provide { std.sys.MemFs } {
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let scope = ComparisonScope {}
+        assert comparison_paths("new name.blood\0", "R077\0old.blood\0new name.blood\0", mut scope) == ""
+        let previous: Vec<Finding> = []
+        let current: Vec<Finding> = []
+        for name in ["demo.boundary", "demo.above", "demo.same", "demo.ambiguous", "demo.multi"] {
+            let prev = comparison_fact("C001", "old.blood", name, 2)
+            prev.line = 1
+            previous.push(move prev)
+        }
+        previous.push(comparison_fact("C001", "old.blood", "demo.ambiguous", 1))
+        current.push(comparison_fact("C001", "new name.blood", "demo.boundary", 5))
+        current.push(comparison_fact("C001", "new name.blood", "demo.above", 6))
+        current.push(comparison_fact("C001", "new name.blood", "demo.same", 2))
+        for name in ["other.same", "demo.added", "demo.ambiguous", "demo.multi", "demo.multi"] {
+            current.push(comparison_fact("C001", "new name.blood", name, 99))
+        }
+        let out: Vec<Finding> = []
+        let rules: Vec<str> = ["H001"]
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.len() == 2 && out[0].actual == 3 && out[0].limit == 3
+        let .Ok(kept) = filter_findings(policy, out, "") else { assert false; return }
+        assert kept.len() == 1 && kept[0].rule == "H001" && kept[0].actual == 4
+        assert kept[0].message.contains("from 2 to 6") && kept[0].line == 30
+        let config = r#"{"rules":{"H001":{"max":2}}}"#
+        let .Ok(lower) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+        let .Ok(all) = filter_findings(lower, out, "") else { assert false; return }
+        assert all.len() == 2
+    }
+}
+
+test "comparison: H003 lost caller in unchanged file, new definition, preexisting debt and library" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(".//package.blood", r#"Package { entry: "demo.main" }"#)?
+        let scope = ComparisonScope {}
+        assert comparison_paths("same.blood\0new.blood\0", "R100\0old.blood\0new.blood\0", mut scope) == ""
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let previous: Vec<Finding> = []
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.live", 1))
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.library", 0))
+        previous.push(comparison_fact("D001", "old.blood", "demo.debt", 0))
+        let current: Vec<Finding> = []
+        for name in ["demo.live", "demo.added", "demo.library"] {
+            current.push(comparison_fact("D001", "same.blood", name, 0))
+        }
+        current.push(comparison_fact("D001", "new.blood", "demo.debt", 0))
+        current.push(comparison_fact("D001", "untracked.blood", "demo.ignore", 0))
+        let rules: Vec<str> = ["H003"]
+        let out: Vec<Finding> = []
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.len() == 2 && out[0].rule == "H003" && out[0].message.contains("callers")
+        assert out[1].message.contains("New definition") && out[1].limit == 0
+        std.sys.write_text(".//package.blood", r#"Package { name: "lib" }"#)?
+        out.clear()
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.is_empty()
+    }
+}
+
+test "comparison: H002 unchanged, moved, shrinking and growing exact groups" {
+    let body = "fn f() { return 1 + 2 }"
+    let groups = ComparisonClones {}
+    let out: Vec<Finding> = []
+    for path in ["y.blood", "z.blood"] {
+        assert comparison_bodies(path, body, true, 3, mut groups) == ""
+    }
+    assert comparison_bodies("a.blood", body, false, 3, mut groups) == ""
+    assert comparison_duplicates(groups, mut out) == "" && out.is_empty()
+    assert comparison_bodies("y.blood", body, false, 3, mut groups) == ""
+    assert comparison_duplicates(groups, mut out) == "" && out.is_empty()
+    assert comparison_bodies("z.blood", body, false, 3, mut groups) == ""
+    assert comparison_duplicates(groups, mut out) == ""
+    assert out.len() == 1 && out[0].rule == "H002" && out[0].path == "a.blood"
+    assert out[0].actual == 1 && out[0].limit == 0
+    let fresh = ComparisonClones {}
+    for path in ["a.blood", "b.blood", "c.blood"] {
+        assert comparison_bodies(path, body, false, 4, mut fresh) == ""
+    }
+    out.clear()
+    assert comparison_duplicates(fresh, mut out) == "" && out.is_empty()
+    for path in ["a.blood", "b.blood", "c.blood"] {
+        assert comparison_bodies(path, body, false, 3, mut fresh) == ""
+    }
+    assert comparison_duplicates(fresh, mut out) == ""
+    assert out.len() == 1 && out[0].actual == 2
+    assert comparison_bodies("bad.blood", "fn f() {", true, 3, mut fresh) != ""
+}
+
+test "comparison: H002 skips untracked copies and excludes both inventories" {
+    provide { std.sys.MemFs } {
+        let scope = ComparisonScope {}
+        assert comparison_paths("x.blood\0y.blood\0skip.blood\0", "", mut scope) == ""
+        let config = r#"{"rules":{"R001":{"max":3}},"project":{"exclude":["skip.blood"]}}"#
+        let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+        let body = "fn f() { return 1 + 2 }"
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.Fs.make_dir_all("/now")?
+        for file in ["/old/y.blood", "/old/skip.blood", "/now/y.blood", "/now/x.blood", "/now/untracked.blood"] {
+            std.sys.write_text(file, body)?
+        }
+        std.sys.write_text("/now/skip.blood", "fn invalid() {")?
+        let groups = ComparisonClones {}
+        assert comparison_inventory("/old", true, scope, policy, mut groups) == ""
+        assert comparison_inventory("/now", false, scope, policy, mut groups) == ""
+        let out: Vec<Finding> = []
+        assert comparison_duplicates(groups, mut out) == ""
+        assert out.len() == 1 && out[0].path == "x.blood" && out[0].actual == 1
+    }
+}

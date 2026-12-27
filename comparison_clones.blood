@@ -1,0 +1,86 @@
+namespace urubu
+
+struct ComparisonClones {
+    bodies: Map<str, u64> = Map.new()
+    before: Map<u64, u64> = Map.new()
+    after: Map<u64, u64> = Map.new()
+    remaining: Map<str, u64> = Map.new()
+    anchors: Map<u64, Finding> = Map.new()
+}
+
+// Consume matched occurrences rather than comparing R001 diagnostics: R001
+// suppresses the first copy, which may itself be the newly introduced one.
+priv fn compare_occurrence(mut groups: ComparisonClones, old: bool, body: str, path: str,
+    name: str, token: SourceToken) {
+    let id = groups.bodies.lookup(body) ?? groups.bodies.len()
+    if id == groups.bodies.len() { groups.bodies.insert(body.clone(), id) }
+    let location = "$id:${comparison_key(path, name)}"
+    let left = groups.remaining.lookup(location) ?? 0u64
+    if old {
+        let count = groups.before.lookup(id) ?? 0u64
+        groups.before.insert(id, count + 1)
+        groups.remaining.insert(move location, left + 1)
+        return
+    }
+    let count = groups.after.lookup(id) ?? 0u64
+    groups.after.insert(id, count + 1)
+    if left > 0 {
+        groups.remaining.insert(move location, left - 1)
+    } else if !groups.anchors.contains(id) {
+        groups.anchors.insert(id, Finding { rule: "H002", path: path.clone(), line: token.line,
+            column: token.column, symbol: name.clone(), severity: "warning", actual: 0, limit: 0, message: "" })
+    }
+}
+
+fn comparison_bodies(path: str, text: str, old: bool, floor: u64, mut groups: ComparisonClones) -> str {
+    let scan = source_scan(text)
+    let i: u64 = 0
+    while i < scan.tokens.len() {
+        if scan.tokens[i].value == "fn" {
+            if source_header(scan.tokens, i) is .Some(header) {
+                let stats = source_body(scan.tokens, header.open)
+                if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
+                if stats.end - header.open - 1 > floor {
+                    let body = exact_body_key(scan.tokens, header.open + 1, stats.end)
+                    compare_occurrence(mut groups, old, body, path, header.name, scan.tokens[header.start])
+                }
+                i = stats.end
+            }
+        }
+        i += 1
+    }
+    ""
+}
+
+fn comparison_inventory(root: str, old: bool, scope: ComparisonScope, policy: Policy,
+    mut groups: ComparisonClones) -> str needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let issue = source_files(root, "", policy, mut paths)
+    if !issue.is_empty() { return issue }
+    paths.sort()
+    let floor = rule_maximum(policy, "R001", 49)
+    for path in paths {
+        if !old && !scope.tracked.contains(path) { continue }
+        let file = std.path.join(root, path)
+        let text = (try std.sys.Fs.read_text(file)).ok() ?? return "cannot read comparison source: $path"
+        let name = if old { scope.renames.lookup(path) ?? path.clone() } else { path.clone() }
+        let problem = comparison_bodies(name, text, old, floor, mut groups)
+        if !problem.is_empty() { return problem }
+    }
+    ""
+}
+
+fn comparison_duplicates(groups: ComparisonClones, mut out: Vec<Finding>) -> str {
+    for id in groups.after.keys_view() {
+        let before = groups.before.lookup(id) ?? 0u64
+        let after = groups.after.lookup(id) ?? 0u64
+        if after <= 1 || after <= before { continue }
+        let anchor = groups.anchors.lookup(id) ?? return "missing added clone occurrence"
+        let was = if before > 0 { before - 1 } else { 0u64 }
+        let now = after - 1
+        anchor.actual = now - was
+        anchor.message = "Redundant copies of this exact body grew from $was to $now; consider sharing the implementation."
+        out.push(move anchor)
+    }
+    ""
+}

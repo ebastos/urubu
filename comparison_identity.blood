@@ -1,0 +1,38 @@
+namespace urubu
+
+priv fn comparable_package(root: str, previous: str, dir: str, scope: ComparisonScope) -> str needs { std.sys.Fs } {
+    let file = if dir == "." { "package.blood" } else { "$dir/package.blood" }
+    if !scope.tracked.contains(file) { return "comparison requires a tracked $file" }
+    let now = std.sys.Fs.read_text(std.path.join(root, file)) ?? return "cannot read current $file"
+    let old = std.sys.Fs.read_text(std.path.join(previous, file)) ?? return "cannot read historical $file"
+    let current = dep_package(dir, now) ?? return "unsupported current package identity in $file"
+    let prior = dep_package(dir, old) ?? return "unsupported historical package identity in $file"
+    if current.name != prior.name || current.src != prior.src || current.entry.is_empty() != prior.entry.is_empty() {
+        return "cannot compare $file: package name, source root or executable status changed"
+    }
+    ""
+}
+
+fn comparison_identity(root: str, previous: str, scope: ComparisonScope) -> str needs { std.sys.Fs } {
+    let path = std.path.join(root, "workspace.blood")
+    let old_path = std.path.join(previous, "workspace.blood")
+    let workspace = std.sys.Fs.exists(path) ?? return "cannot inspect current workspace"
+    let was = std.sys.Fs.exists(old_path) ?? return "cannot inspect historical workspace"
+    if workspace != was { return "cannot compare a package with a workspace" }
+    if !workspace { return comparable_package(root, previous, ".", scope) }
+    if !scope.tracked.contains("workspace.blood") { return "comparison requires a tracked workspace.blood" }
+    let now = std.sys.Fs.read_text(path) ?? return "cannot read current workspace"
+    let old = std.sys.Fs.read_text(old_path) ?? return "cannot read historical workspace"
+    let members = dep_members(now)
+    let prior = dep_members(old)
+    members.sort()
+    prior.sort()
+    if members.is_empty() || members != prior {
+        return "comparison requires the same explicit workspace member directories"
+    }
+    for dir in members {
+        let issue = comparable_package(root, previous, dir, scope)
+        if !issue.is_empty() { return issue }
+    }
+    ""
+}

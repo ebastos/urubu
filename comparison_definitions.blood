@@ -1,0 +1,80 @@
+namespace urubu
+
+// Use qualified symbols exactly as supplied by the compiler. Private bindings
+// and source coordinates can both change across independent compiler runs.
+priv struct PriorDefinitions {
+    complexity: Map<str, u64> = Map.new()
+    definitions: Map<str, u64> = Map.new()
+    dead: Set<str> = Set.new()
+    ambiguous: Set<str> = Set.new()
+}
+
+priv fn previous_definitions(previous: Vec<Finding>, scope: ComparisonScope, policy: Policy) -> PriorDefinitions {
+    let prior = PriorDefinitions {}
+    for f in previous {
+        if f.rule != "C001" && f.rule != "previous-definition" && f.rule != "D001" { continue }
+        if excluded(policy, f.path) { continue }
+        let path = scope.renames.lookup(f.path) ?? f.path.clone()
+        let key = comparison_key(path, f.symbol)
+        if f.rule == "C001" {
+            if prior.complexity.contains(key) { let _ = prior.ambiguous.insert(key.clone()) }
+            prior.complexity.insert(move key, f.actual)
+        } else if f.rule == "previous-definition" {
+            if prior.definitions.contains(key) { let _ = prior.ambiguous.insert(key.clone()) }
+            prior.definitions.insert(move key, f.actual)
+        } else {
+            let _ = prior.dead.insert(move key)
+        }
+    }
+    prior
+}
+
+priv fn complexity_growth(f: Finding, old: u64, mut out: Vec<Finding>) {
+    if old >= f.actual { return }
+    let change = f.clone()
+    change.rule = "H001"
+    change.message = "Cyclomatic complexity rose from $old to ${f.actual}; simplify the new decision paths."
+    change.actual = f.actual - old
+    change.limit = 3
+    out.push(move change)
+}
+
+priv fn newly_dead(f: Finding, key: str, prior: PriorDefinitions, mut out: Vec<Finding>) {
+    if prior.dead.contains(key) { return }
+    let status = prior.definitions.lookup(key)
+    if status == .Some(0u64) { return }
+    let change = f.clone()
+    change.rule = "H003"
+    change.message = if status.is_some() {
+        "Previously reachable definition is now unreachable; check removed callers or entry points."
+    } else {
+        "New definition is unreachable; check whether it is wired into the executable."
+    }
+    out.push(move change)
+}
+
+// H003 can be caused by an edit in a different file. Restrict both comparisons
+// to tracked paths, but do not require a diff hunk on the definition itself.
+fn compare_definitions(root: str, previous: Vec<Finding>, current: Vec<Finding>, scope: ComparisonScope,
+    policy: Policy, rules: Vec<str>, mut out: Vec<Finding>) needs { std.sys.Fs } {
+    let prior = previous_definitions(previous, scope, policy)
+    let seen = Set.new<str>()
+    for f in current {
+        if f.rule != "C001" && f.rule != "D001" { continue }
+        let key = comparison_key(f.path, f.symbol)
+        if !seen.insert("${f.rule}$key") { let _ = prior.ambiguous.insert(move key) }
+    }
+    let cache = Map.new<str, bool>()
+    for f in current {
+        if f.rule != "C001" && f.rule != "D001" { continue }
+        if !scope.tracked.contains(f.path) || excluded(policy, f.path) { continue }
+        let key = comparison_key(f.path, f.symbol)
+        if prior.ambiguous.contains(key) { continue }
+        if f.rule == "C001" && rules.contains("H001") {
+            let old = prior.complexity.lookup(key) ?? continue
+            complexity_growth(f, old, mut out)
+        } else if f.rule == "D001" && rules.contains("H003") && executable_file(root, f.path, mut cache) {
+            newly_dead(f, key, prior, mut out)
+        }
+    }
+}
