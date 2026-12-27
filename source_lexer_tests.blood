@@ -73,3 +73,13 @@ test "source lexer: triple quote detection at and near the end of text" {
     assert !triple_quote("\"\"x", 0) && !triple_quote("\"x\"", 0)
     assert !triple_quote("\"\"", 0) && !triple_quote("", 0)
 }
+
+test "source lexer: whitespace runs, UTF-8 columns, raw EOF and comment EOF" {
+    let ws = source_scan("   \t\n  \n")
+    assert ws.tokens.is_empty() && ws.comments.is_empty() && ws.lines == 2
+    let uni = source_scan("  \"café\"   x // tail")
+    assert uni.lines == 1 && uni.tokens.len() == 2 && uni.comments.len() == 1
+    assert uni.tokens[0].column == 3 && uni.tokens[1].column == 12 && uni.comments[0].column == 14
+    let raw_eof = source_scan("let s = r##\"unclosed \"# still raw")
+    assert raw_eof.tokens.len() == 4 && raw_eof.tokens[3].value == "r##\"unclosed \"# still raw"
+}
