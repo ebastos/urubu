@@ -92,7 +92,7 @@ jobs:
           # Same layout as scripts/package.sh: executable, docs and agent skill.
           mkdir -p "$stage/docs" "$stage/.agents/skills/urubu" dist
           blood build --release -o "$stage/urubu${ext}"
-          cp README.md SPEC.md "$stage/"
+          cp README.md SPEC.md CHANGELOG.md "$stage/"
           cp docs/rules.md "$stage/docs/"
           cp .agents/skills/urubu/SKILL.md "$stage/.agents/skills/urubu/"
           cd "$RUNNER_TEMP/stage"
@@ -114,6 +114,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
@@ -123,6 +127,18 @@ jobs:
         working-directory: dist
         run: sha256sum urubu-* > SHA256SUMS.txt
 
+      - name: Extract release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -f CHANGELOG.md ]; then
+            awk -v tag="$TAG" '
+              index($0, "## " tag) == 1 && (length($0) == length("## " tag) || substr($0, length("## " tag) + 1, 1) ~ /[ \t]/) { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md | sed -e '/./,$!d' > "$RUNNER_TEMP/release-notes.md"
+          fi
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,6 +147,8 @@ jobs:
         run: |
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          elif [ -s "$RUNNER_TEMP/release-notes.md" ]; then
+            gh release create "$TAG" dist/* --repo "$REPO" --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag
           else
             gh release create "$TAG" dist/* --repo "$REPO" --title "$TAG" --generate-notes --verify-tag
           fi
