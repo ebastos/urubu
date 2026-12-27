@@ -90,22 +90,38 @@ priv fn helper_number(name: str) -> bool {
     }
 }
 
+// `name: N` at ts[i], with N a primitive number type.
+priv fn helper_param(ts: Vec<SourceToken>, i: u64) -> bool {
+    ts[i].word && ts[i + 1].value == ":" && helper_number(ts[i + 2].value)
+}
+
+// `) -> N` at ts[i], with N a primitive number type.
+priv fn helper_result(ts: Vec<SourceToken>, i: u64) -> bool {
+    ts[i].value == ")" && ts[i + 1].value == "->" && helper_number(ts[i + 2].value)
+}
+
+// Parameter names of `(a: N, b: N) -> N` with numeric N and at least one
+// parameter. Anything else between the parentheses and body is rejected.
+priv fn helper_args(ts: Vec<SourceToken>, h: SourceHeader) -> Option<Set<str>> {
+    let args = Set.new<str>()
+    let i = h.start + 3
+    while i + 2 < h.open && ts[i].value != ")" {
+        if !helper_param(ts, i) { return .None }
+        args.insert(ts[i].value.clone())
+        i += 3
+        if i < h.open && ts[i].value == "," { i += 1 }
+    }
+    if args.len() == 0 || i + 3 != h.open || !helper_result(ts, i) { return .None }
+    .Some(move args)
+}
+
 // Accept only plain numeric signatures. This excludes type parameters,
 // mutation, capabilities, failure sets, contracts and custom operators.
 priv fn simple_helper(ts: Vec<SourceToken>, h: SourceHeader, exprs: u64) -> bool {
     if h.start < 2 || h.start + 2 >= h.open || ts[h.start + 2].value != "(" { return false }
     let prior = ts[h.start - 2].value
     if prior == ")" || (h.start >= 3 && ts[h.start - 3].value == "@") { return false }
-    let args = Set.new<str>()
-    let i = h.start + 3
-    while i + 2 < h.open && ts[i].value != ")" {
-        if !ts[i].word || ts[i + 1].value != ":" || !helper_number(ts[i + 2].value) { return false }
-        args.insert(ts[i].value.clone())
-        i += 3
-        if i < h.open && ts[i].value == "," { i += 1 }
-    }
-    if args.len() == 0 || i + 3 != h.open || ts[i].value != ")" ||
-        ts[i + 1].value != "->" || !helper_number(ts[i + 2].value) { return false }
+    let args = helper_args(ts, h) ?? return false
     simple_expression(ts, h.open + 1, exprs, args)
 }
 

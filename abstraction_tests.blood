@@ -183,3 +183,29 @@ test "M005 helper parentheses balance around operands" {
     assert helper_depth(")", false, 0) == .None && helper_depth("(", false, 0) == .None
     assert helper_depth(")", true, 1) == .None && helper_depth("x", true, 0) == .None
 }
+
+priv fn helper_args_probe(decl: str) -> Option<Set<str>> {
+    let scan = source_scan("namespace sample\n$decl")
+    let h = source_header(scan.tokens, 3) ?? return .None
+    helper_args(scan.tokens, h)
+}
+
+test "M005 helper arguments require numeric parameters and result" {
+    let .Some(two) = helper_args_probe("priv fn f(a: u64, b: i32) -> f64 { a }") else { assert false; return }
+    assert two.len() == 2 && two.contains("a") && two.contains("b")
+    let .Some(one) = helper_args_probe("priv fn f(a: u8,) -> u8 { a }") else { assert false; return }
+    assert one.len() == 1
+    assert helper_args_probe("priv fn f() -> u64 { 1 }").is_none()
+    assert helper_args_probe("priv fn f(a: str) -> u64 { 1 }").is_none()
+    assert helper_args_probe("priv fn f(a: u64) -> bool { a }").is_none()
+    assert helper_args_probe("priv fn f(a: u64) { a }").is_none()
+    assert helper_args_probe("priv fn f(a: u64) -> u64 needs { X } { a }").is_none()
+}
+
+test "M005 helper parameter and result tokens" {
+    let ts = source_scan("a: u64) -> i8 b: str) -> bool : u8").tokens
+    assert helper_param(ts, 0) && helper_result(ts, 3)
+    assert !helper_param(ts, 6) && !helper_result(ts, 9)
+    assert !helper_param(ts, 3) && !helper_result(ts, 0)
+    assert helper_param(ts, 11) && !helper_param(ts, 12)
+}
