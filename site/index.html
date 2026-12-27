@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Urubu: local code health checker for Blood</title>
-  <meta name="description" content="Urubu is a local maintainability checker for Blood. It combines compiler reachability with token checks and optional Git analysis. It never runs the target application or its tests.">
+  <meta name="description" content="Urubu finds dead code, tangled functions, copy-pasted bodies, dependency cycles and Git regressions in Blood projects. Local, fast, and never runs your app or its tests.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="icon" href="./favicon-32.png" sizes="32x32">
@@ -37,16 +37,14 @@
         <div>
           <h1 class="wordmark">URUBU</h1>
           <p class="lede">
-            a local <span class="stamp">code health checker</span> for Blood.
-            compiler reachability and dependency data, plus
-            <span class="stamp">token checks</span> and optional
-            <span class="stamp">Git analysis</span>.
+            finds <span class="stamp">dead code</span>, <span class="stamp">tangled functions</span>,
+            copy-pasted bodies, dependency cycles and <span class="stamp">Git regressions</span> in Blood projects.
           </p>
           <p class="lede">
-            it never runs the target application or its tests.
-            the Blood toolchain can update its own project store during a scan.
+            combines compiler facts from blood with fast source checks.
+            never runs your app or its tests. no scores, no cloud, no runtime dependencies.
           </p>
-          <p class="note">Urubu 0.2.4. Use Blood 0.0.25. Git is needed for history and diff commands. Use Git 2.45 or newer for historical comparisons.</p>
+          <p class="note">Urubu 0.2.4 · requires Blood 0.0.25 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
             <span class="chip">rules <strong>41</strong></span>
@@ -60,8 +58,8 @@
       </section>
 
       <section class="section" id="scan">
-        <h2>install, build and scan</h2>
-        <p>Install the latest release for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The installer verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>. Urubu still needs Blood 0.0.25 on PATH.</p>
+        <h2>install and scan</h2>
+        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
@@ -69,31 +67,25 @@
           </span>
           <pre id="install-cmd" role="region" aria-label="Install Urubu" tabindex="0"><code>curl -fsSL https://urubu.f-3.xyz/install.sh | sh</code></pre>
         </div>
-        <p>Or build from this repository, with Blood 0.0.25 on PATH. Pass a package or workspace root, not an individual source file.</p>
+        <p>Run from a Blood package or workspace root, or pass a project directory:</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="scan-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="scan-cmd" role="region" aria-label="First scan commands" tabindex="0"><code>urubu check .
+urubu diff main --compare
+urubu hotspots .
+urubu check ../blood-procnet --select D,C001</code></pre>
+        </div>
+        <p>Prefer building from source? Clone the repo with Blood 0.0.25 on PATH:</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="build-cmd" role="region" aria-label="Build and scan commands" tabindex="0"><code>blood check
-blood test
-blood lint
-blood build -o urubu
-./urubu doctor
-./urubu check .
-./urubu complexity . --select C001
-./urubu rules
-./urubu explain D001</code></pre>
-        </div>
-        <p>On this machine, <code>./urubu doctor</code> printed:</p>
-        <div class="finding">blood 0.0.25 (store vintage #e480e909)<br>git version 2.50.1 (Apple Git-155)</div>
-        <p>To analyze another project, pass its directory after the command:</p>
-        <div class="term">
-          <span class="copy">
-            <button type="button" class="copy-button" command="--copy" commandfor="other-cmd" data-copy-fallback>copy</button>
-            <span class="tip" role="status"></span>
-          </span>
-          <pre id="other-cmd" role="region" aria-label="Scan another project" tabindex="0"><code>./urubu check ../blood-procnet --select D,C001</code></pre>
+          <pre id="build-cmd" role="region" aria-label="Build from source" tabindex="0"><code>blood build --release -o urubu
+./urubu doctor</code></pre>
         </div>
       </section>
 
@@ -102,22 +94,22 @@ blood build -o urubu
         <div class="split">
           <div>
             <p>
-              <code>./urubu check ../blood-procnet --select D,C001</code>
-              reported one finding on 27 December 2026.
-              procnet 0.2.1 is a Blood package for process and TCP socket introspection.
+              Run <code>urubu check ../blood-procnet --select D,C001</code> on
+              <code>procnet</code> (a Blood package for process and TCP socket inspection)
+              and one function stands out:
             </p>
             <div class="finding">
               procnet.blood:107: warning <span class="rule">[C001]</span>
               procnet.format_ipv6: Cyclomatic complexity (actual 21, limit 10)
             </div>
             <p>
-              This compares the measured complexity of 21 against the default limit of 10.
-              It does not mean the implementation is wrong.
-              Inspect the decisions and their test coverage before splitting a function.
+              38 of 39 functions in <code>procnet</code> sit at complexity 10 or below.
+              <code>format_ipv6</code> packs IPv4-mapped detection, longest-zero-run search and formatting into one loop.
+              Urubu points at the outlier; you check its tests and decide whether to split it or leave it alone.
             </p>
             <p>
-              The same scan with no family filter reported 13 warnings on that tree:
-              C006, C007, C002, C001 and A002. <code>./urubu dead</code> reported 0 findings.
+              Without a family filter, <code>procnet</code> had 13 warnings across C006, C007, C002, C001 and A002,
+              and 0 dead-code findings from <code>urubu dead</code>.
             </p>
           </div>
           <figure class="code">
@@ -156,16 +148,15 @@ blood build -o urubu
       <section class="section" id="graphs">
         <h2>graphs from real scans</h2>
         <p>
-          These charts use Urubu 0.2.4 output from 27 December 2026, Blood 0.0.25, commit 1b9e874.
-          <code>stats</code> lists collected threshold metrics, including nonviolations.
-          It is not a quality gate or a complete symbol inventory.
-          A metric equal to its limit passes.
+          Real output from two Blood codebases: <code>blood-procnet</code>, a small system library with 39 functions,
+          and <code>urubu</code> itself, a 311-function CLI application across 47 source and test files.
+          Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
         <p>
-          C001 fires when compiler cyclomatic complexity is greater than 10.
-          Switch the tree, then select a bucket.
+          C001 flags functions with compiler cyclomatic complexity above 10 (10 passes).
+          Switch between trees and pick a bucket to see which functions land there.
         </p>
         <div class="tabs" role="tablist" aria-label="Complexity scan source">
           <button type="button" role="tab" data-c001-scan="procnet" aria-selected="true">blood-procnet</button>
@@ -188,9 +179,8 @@ blood build -o urubu
 
         <h3>findings by family</h3>
         <p>
-          Ordinary <code>check</code> on this checkout reported 108 findings:
-          105 warnings and 3 info.
-          The lexical scan includes test files.
+          Scanning Urubu itself turns up 108 findings (105 warnings and 3 info),
+          almost all in complexity. Zero dead code, zero clones and zero dependency cycles.
         </p>
         <div class="tabs" role="tablist" aria-label="Finding scan source">
           <button type="button" role="tab" data-family-scan="urubu" aria-selected="true">urubu itself</button>
@@ -216,7 +206,7 @@ blood build -o urubu
         </div>
 
         <h3>highest C001 values in Urubu</h3>
-        <p>The white tick marks the default limit of 10. Peak measured complexity is 26 in <code>snapshot_manifest</code>.</p>
+        <p>The white tick marks the default limit of 10. Peak complexity is 26 in <code>snapshot_manifest</code>, which validates historical manifests before extraction.</p>
         <div class="chart" id="top-chart"></div>
         <p class="readout" id="top-readout">Select a function.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Top C001 measurements">
@@ -236,8 +226,12 @@ blood build -o urubu
           </table>
         </div>
 
-        <h3>hotspots on this checkout</h3>
-        <p><code>./urubu hotspots .</code> reported 7 findings across 6 recently touched files:</p>
+        <h3>hotspots</h3>
+        <p>
+          Frequently edited files are fine. Complex files that never change are usually fine.
+          Files that are both are where bugs tend to accumulate. On Urubu itself,
+          <code>urubu hotspots .</code> flags 7 findings across 6 active files:
+        </p>
         <div class="finding">
           compiler.blood: warning [H004] compiler.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
           dependency.blood: warning [H005] dependency.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)<br>
@@ -248,55 +242,48 @@ blood build -o urubu
           source_lexer.blood: warning [H005] source_lexer.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)
         </div>
         <p>
-          H004 counts more than 10 touches in the last 100 non-merge commits, without following renames.
-          H005 multiplies those touches by peak current function complexity.
-          Churn uses available history, so shallow clones can undercount it.
+          H004 counts touches across the last 100 non-merge commits; H005 multiplies those touches by the file's peak C001 complexity.
+          Shallow clones only see the commits they have.
         </p>
       </section>
 
       <section class="section" id="evidence">
-        <h2>what a scan reads</h2>
+        <h2>how a scan works</h2>
         <p>
-          Urubu is a local command-line analyzer.
-          It is not a compiler, formatter, refactoring agent or hosted service.
-          It must not execute the analyzed application or send its source to a service.
-          There is no composite quality score.
+          Instead of guessing call graphs with regexes, Urubu asks the Blood compiler for reachability,
+          module edges and cyclomatic complexity, then layers fast lexical and Git checks on top.
         </p>
         <div class="pipeline">
           <div class="step">
             <b>1 root</b>
-            <p>Resolve the package or workspace root and read optional urubu.json.</p>
+            <p>Resolve the package or workspace root and load optional urubu.json.</p>
           </div>
           <div class="step">
             <b>2 compiler</b>
-            <p>For Blood 0.0.25: blood --json lint --dead, and blood --json map --outline. Ranked hotspots are not a complete inventory.</p>
+            <p>Query blood for the full symbol outline, module dependency graph and dead-code reachability.</p>
           </div>
           <div class="step">
             <b>3 source and Git</b>
-            <p>Lexical and Git evidence. Ignore build output, VCS metadata and compiler stores. Never follow directory symlink loops.</p>
+            <p>Scan .blood files for cognitive cost, clones and smells. Optionally read Git churn or snapshot an older tree.</p>
           </div>
           <div class="step">
-            <b>4 findings</b>
-            <p>Normalize to project-relative findings. Apply configuration, suppressions, scope and baseline. A missing fact is not zero.</p>
+            <b>4 gate and report</b>
+            <p>Apply thresholds, inline urubu:ignore directives and baselines, then emit text, JSON, SARIF, Markdown or HTML.</p>
           </div>
         </div>
         <p>
-          Scans require valid compiler data even for a source-only selection.
-          The lexical scan skips hidden paths, symlinks, build, target, vendor and manifests.
-          A failed collector, missing required field or partial analysis is an error, not a clean run.
-        </p>
-        <p>
-          This repository currently holds 47 <code>.blood</code> files besides the package manifest:
-          28 production files and 19 test files, 7,309 lines together.
+          Scans fail closed: missing or malformed compiler data exits 2 instead of reporting a clean run.
+          Urubu skips hidden directories, symlinks, <code>build</code>, <code>target</code> and <code>vendor</code>,
+          leaves source files untouched, and never runs the target program or its tests.
+          The Blood toolchain itself may update its project store while answering compiler queries.
         </p>
       </section>
 
       <section class="section" id="rules">
         <h2>41 implemented checks</h2>
         <p>
-          Numeric limits are defaults, not universal quality standards.
-          A finding is a review prompt, not proof that it is safe to remove or merge code.
-          SPEC.md records further design targets; only rules with executable tests are listed here.
+          Every threshold can be tuned or turned off in <code>urubu.json</code>.
+          Equal to the limit passes, and any rule or family can be selected or ignored from the CLI.
         </p>
         <div class="tabs" role="tablist" aria-label="Rule family">
           <button type="button" role="tab" data-rule-family="*" aria-selected="true">all</button>
@@ -410,55 +397,54 @@ blood build -o urubu
         </div>
 
         <h3>CI and regression checks</h3>
+        <p>
+          Adopt Urubu on an existing repo without fixing old debt first: record a baseline, then fail CI only on new or worse findings.
+          Exit 0 means below the gate, 1 means the gate fired, and 2 means invalid input or a failed scan.
+        </p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="ci-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="ci-cmd" role="region" aria-label="CI commands" tabindex="0"><code>./urubu baseline create .
-./urubu check . --baseline urubu-baseline.json --fail-on warning
-./urubu diff HEAD~1 . --format json
-./urubu report . --format sarif -o findings.sarif --fail-on never</code></pre>
+          <pre id="ci-cmd" role="region" aria-label="CI commands" tabindex="0"><code>urubu baseline create .
+urubu check . --baseline urubu-baseline.json --fail-on warning
+urubu report . --format sarif -o findings.sarif --fail-on never</code></pre>
         </div>
         <p>
-          Exit 0 means below the gate, 1 means findings at or above the gate,
-          and 2 means invalid usage, invalid data or failed analysis.
-          The default gate is error. <code>--fail-on never</code> disables only the findings gate.
-        </p>
-        <p>
-          Ordinary diff reports current findings in changed files.
-          To ask what actually got worse, request historical checks explicitly:
+          To gate pull requests on what actually got worse since a base revision (complexity jumps, new exact clones, or functions that just became unreachable even in untouched files), ask for historical comparison:
         </p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="compare-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="compare-cmd" role="region" aria-label="Historical comparison commands" tabindex="0"><code>./urubu diff HEAD~1 --compare
-./urubu diff HEAD~1 --select H001,H002,H003 --fail-on warning</code></pre>
+          <pre id="compare-cmd" role="region" aria-label="Historical comparison commands" tabindex="0"><code>urubu diff main --compare
+urubu diff main --select H001,H002,H003 --fail-on warning</code></pre>
         </div>
+
+        <h3>AI coding agents</h3>
         <p>
-          On commit <code>1b9e874</code>, <code>./urubu diff HEAD~1 . --fail-on never</code> reported 22 findings in files changed since the previous commit.
-          A changed file is not necessarily a regression.
+          Every checkout and release archive bundles an agent skill at <code>.agents/skills/urubu/SKILL.md</code>.
+          Copy it into your project's skills directory with <code>urubu</code> and <code>blood</code> on PATH,
+          or point an agent directly at it to review branches for regressions, dead code and test gaps using
+          <code>--format json</code> before opening a PR.
         </p>
       </section>
 
       <section class="section" id="limits">
-        <h2>limits worth knowing</h2>
+        <h2>tradeoffs and limits</h2>
         <ul>
-          <li>Blood 0.0.25 can report an entire library as test-only because its consumers are outside the project. Urubu deliberately favors missing an unused export over falsely recommending removal.</li>
-          <li>C002 through C005 and C007 are token-based estimates. They are not a second Blood parser.</li>
-          <li>R004 can miss distant or edited clones. Never cache or remove a repeated call without checking side effects.</li>
-          <li>A005 stays off without a matching architecture boundary.</li>
-          <li>H001, H002 and H003 need an explicit selection or <code>--compare</code>, plus a revision. A refused comparison exits 2, not a clean 0.</li>
-          <li>JSON reports can contain source comments, identifiers and paths. Review before sharing.</li>
-          <li>The installer script (<code>https://urubu.f-3.xyz/install.sh</code>) fetches prebuilt archives from GitHub Releases and verifies <code>SHA256SUMS.txt</code>; you can also build from source or run <code>scripts/package.sh</code> to write a local archive under <code>dist/</code>.</li>
+          <li><strong>Conservative on libraries.</strong> Blood can mark library exports as test-only because callers live outside the repo. Urubu prefers missing an unused export over telling you to delete public APIs or their helpers.</li>
+          <li><strong>Token metrics are fast approximations.</strong> C002 through C005, C007 and clone rules work on tokens, not a second typechecker. Always check side effects before extracting a repeated call (R005).</li>
+          <li><strong>No composite quality score.</strong> Every finding is a concrete measurement you can inspect, tune, baseline or suppress inline with a reason.</li>
+          <li><strong>Read-only historical comparisons.</strong> <code>--compare</code> extracts the old Git tree into a private temporary directory with an isolated compiler store and never touches your working tree. Unsupported or incomplete historical trees exit 2 rather than passing cleanly.</li>
+          <li><strong>Reports include local code metadata.</strong> JSON, SARIF and HTML outputs contain file paths, symbol names and comment text. Review them before sharing externally.</li>
         </ul>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.2.4 · scans captured 27 December 2026</span>
+      <span>Urubu 0.2.4 · scans from commit 1b9e874 · 27 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
