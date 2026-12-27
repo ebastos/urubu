@@ -1,6 +1,7 @@
 namespace urubu
 
 struct SourceClones {
+    similar: SimilarityIndex = SimilarityIndex {}
     floor: u64 = 49
     exact: Map<str, str> = Map.new()
     renamed: Map<str, str> = Map.new()
@@ -41,7 +42,8 @@ priv fn clone_keys(ts: Vec<SourceToken>, start: u64, end: u64) -> (str, str) {
 fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
     mut clones: SourceClones, mut findings: Vec<Finding>) {
     let count = stats.end - h.open - 1
-    if count <= clones.floor { return }
+    repeated_calls(path, h, stats, ts, mut findings)
+    if count <= clones.floor && count < 80 { return }
     let (exact, renamed) = clone_keys(ts, h.open + 1, stats.end)
     let line = ts[h.start].line
     let here = "$path:$line (${h.name})"
@@ -56,6 +58,7 @@ fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceT
             other = first.clone()
         } else {
             clones.renamed.insert(move renamed, move here)
+            similar_body(path, h, stats, ts, mut clones.similar, mut findings)
             return
         }
     }

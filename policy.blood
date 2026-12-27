@@ -101,7 +101,8 @@ priv fn read_rules(value: std.json.Value, mut policy: Policy) -> str {
         if !error.is_empty() { return "rules.$id: $error" }
         if setting.maximum.is_some() {
             match id {
-                "D001" | "D002" | "A001" | "A005" | "M001" | "M007" | "M008" => return "rules.$id: not a threshold rule",
+                "D001" | "D002" | "A001" | "A005" | "A007" | "M001" | "M007" | "M008" | "R004" =>
+                    return "rules.$id: not a threshold rule",
                 _ => (),
             }
         }

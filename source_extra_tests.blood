@@ -1,0 +1,60 @@
+namespace urubu
+
+test "source similarity: minimum, partial edits, index rotation and exact clone priority" {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let body = ""
+    for i in 0..15 { body.push("x = x + $i\n") }
+    assert source_file("short", "fn short() { $body }", mut clones, mut out) == ""
+    assert clones.similar.recent.grams.is_empty()
+    body.push("x = x + 15")
+    assert source_file("a", "fn base() { $body }", mut clones, mut out) == ""
+    assert clones.similar.recent.size == 76
+    clones.similar.recent.size = 262144
+    let edited = body.replace("+ 5", "+ 100")
+    assert source_file("b", "fn edit() { $edited }", mut clones, mut out) == ""
+    assert clones.similar.older.grams.len() == 1
+    assert source_file("c", "fn exact() { $edited }", mut clones, mut out) == ""
+    let renamed = edited.replace("x", "other")
+    assert source_file("d", "fn rename() { $renamed }", mut clones, mut out) == ""
+    let unrelated = body.replace("+", "-")
+    assert source_file("e", "fn different() { $unrelated }", mut clones, mut out) == ""
+    let similar = source_rule(out, "R004")
+    assert similar.len() == 1 && similar[0].symbol == "edit"
+    assert similar[0].actual == 93 && similar[0].message.contains("a:1")
+    assert source_rule(out, "R001").len() == 1
+    assert source_rule(out, "R002").len() == 1
+}
+
+test "source similarity: repeated complex calls stay local and preserve receivers and literals" {
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let call = "obj.lookup(one, two, three, 4)"
+    let alternate = call.replace("obj", "next")
+    let changed = call.replace("4", "5")
+    let body = "$call\n$call\n$alternate\n$changed"
+    assert source_file("a", "fn pair() { $body }\nfn once() { $call }", mut clones, mut out) == ""
+    assert source_file("b", "fn three() {\n  $body\n$call\nsmall() small() small() }", mut clones, mut out) == ""
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: "R005" }) else { assert false; return }
+    let .Ok(kept) = filter_findings(policy, out, "") else { assert false; return }
+    assert kept.len() == 1 && kept[0].actual == 3
+    assert kept[0].line == 2 && kept[0].column == 3 && kept[0].symbol.starts_with("three#")
+}
+
+test "source similarity: baselined calls survive reordering without hiding new expressions" {
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: "R005" }) else { assert false; return }
+    let clones = SourceClones {}
+    let out: Vec<Finding> = []
+    let a = "obj.lookup(one, two, three, 4)"
+    let b = "obj.lookup(one, two, three, 5)"
+    assert source_file("a", "fn f() { $a\n$a\n$a }", mut clones, mut out) == ""
+    let .Ok(previous) = filter_findings(policy, out, "") else { assert false; return }
+    assert previous.len() == 1
+    let baseline = encode_baseline(previous)
+    out.clear()
+    let spaced = a.replace("two", " /* note */ two")
+    assert source_file("a", "fn f() {\n$b\n$b\n$b\n$spaced\n$a\n$a }", mut clones, mut out) == ""
+    let .Ok(kept) = filter_findings(policy, out, baseline) else { assert false; return }
+    assert kept.len() == 1 && kept[0].line == 2
+    assert kept[0].symbol != previous[0].symbol
+}

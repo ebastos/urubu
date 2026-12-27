@@ -27,6 +27,20 @@ test "policy: selectors, ignores and nested path globs" {
     assert !excluded(p, "src/tmp/deep/ok.blood") && excluded(p, "a/b/c.gen.blood")
 }
 
+test "policy: command line selection overrides off, ignore wins, minimum severity applies last" {
+    let config = "{\"rules\":{\"C001\":\"off\",\"C002\":\"info\"}}"
+    let .Ok(defaults) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let .Ok(quiet) = filter_findings(defaults, [policy_fixture(40, 1)], "") else { assert false; return }
+    assert quiet.is_empty()
+    let .Ok(p) = parse_policy(config, PolicyOptions { select: "C", ignore: "C003", severity: "warning" }) else { assert false; return }
+    let low = policy_fixture(20, 1)
+    low.rule = "C002"
+    let ignored = policy_fixture(20, 2)
+    ignored.rule = "C003"
+    let .Ok(result) = filter_findings(p, [low.clone(), ignored.clone(), policy_fixture(40, 3)], "") else { assert false; return }
+    assert result.len() == 1 && result[0].rule == "C001" && result[0].line == 3
+}
+
 test "policy: malformed input never produces an empty successful scan" {
     for config in ["{", "[]", "{\"rules\":{\"Z999\":\"off\"}}", "{\"rules\":{\"C001\":{\"max\":0}}}",
         "{\"rules\":{\"D001\":{\"max\":10}}}", "{\"project\":{\"exclude\":\"vendor\"}}", "{\"rules\":{\"M008\":\"bad\"}}"] {
@@ -37,6 +51,9 @@ test "policy: malformed input never produces an empty successful scan" {
     assert parse_policy("", PolicyOptions { ignore: "unknown" }).is_err()
     assert parse_policy("", PolicyOptions { severity: "fatal" }).is_err()
     assert parse_policy("{\"rules\":{},\"rules\":{}}", PolicyOptions {}).is_err()
+    assert parse_policy("{\"rules\":{\"M007\":{\"max\":2}}}", PolicyOptions {}).is_err()
+    assert parse_policy("{\"rules\":{\"A007\":{\"max\":2}}}", PolicyOptions {}).is_err()
+    assert parse_policy("{\"rules\":{\"R004\":{\"max\":2}}}", PolicyOptions {}).is_err()
     assert parse_policy("{\"architecture\":{\"boundaries\":[{\"from\":\"app\",\"forbid\":[]}]}}", PolicyOptions {}).is_err()
 }
 

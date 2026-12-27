@@ -1,0 +1,93 @@
+namespace urubu
+
+/// Two generations retain recent signatures without an unbounded clone index.
+/// Each entry is a sorted multiset of hashes of five consecutive tokens.
+struct SimilarityPage {
+    anchors: Map<u64, u64> = Map.new()
+    grams: Vec<Vec<u64>> = []
+    origins: Vec<str> = []
+    size: u64 = 0
+}
+
+struct SimilarityIndex {
+    recent: SimilarityPage = SimilarityPage {}
+    older: SimilarityPage = SimilarityPage {}
+}
+
+priv fn token_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
+    let grams: Vec<u64> = []
+    let tokens: Vec<u64> = []
+    for i in start..end {
+        tokens.push(std.hash.fnv1a(ts[i].value))
+    }
+    for i in 4..tokens.len() {
+        let hash = tokens[i - 4]
+        for j in i - 3..=i { hash = std.hash.mix64(hash ^ tokens[j]) }
+        grams.push(hash)
+    }
+    grams.sort()
+    grams
+}
+
+/// Select the lowest hash in each of four partitions. An edit can
+/// disturb one seed without discarding all the other candidate anchors.
+priv fn gram_anchors(grams: Vec<u64>) -> Vec<u64> {
+    let seeds: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    for hash in grams {
+        if seen.insert(hash % 4) { seeds.push(hash) }
+        if seeds.len() == 4 { break }
+    }
+    seeds
+}
+
+priv fn dice_percent(a: Vec<u64>, b: Vec<u64>) -> u64 {
+    let total = a.len() + b.len()
+    if std.num.min(a.len(), b.len()) * 200 < total * 90 { return 0 }
+    let i: u64 = 0
+    let j: u64 = 0
+    let common: u64 = 0
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] { common += 1; i += 1; j += 1 }
+        else if a[i] < b[j] { i += 1 }
+        else { j += 1 }
+    }
+    common * 200 / total
+}
+
+priv fn similar_origin(index: SimilarityIndex, grams: Vec<u64>, seeds: Vec<u64>) -> (u64, str) {
+    let best: u64 = 0
+    let origin = ""
+    for seed in seeds {
+        if index.recent.anchors.lookup(seed) is .Some(i) {
+            let score = dice_percent(grams, index.recent.grams[i])
+            if score > best { best = score; origin = index.recent.origins[i].clone() }
+        } else if index.older.anchors.lookup(seed) is .Some(i) {
+            let score = dice_percent(grams, index.older.grams[i])
+            if score > best { best = score; origin = index.older.origins[i].clone() }
+        }
+    }
+    (best, move origin)
+}
+
+fn similar_body(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
+    mut index: SimilarityIndex, mut findings: Vec<Finding>) {
+    let n = stats.end - h.open - 1
+    if n < 80 || n > 16384 { return }
+    let grams = token_grams(ts, h.open + 1, stats.end)
+    let seeds = gram_anchors(grams)
+    let (score, origin) = similar_origin(index, grams, seeds)
+    let line = ts[h.start].line
+    if score >= 90 {
+        findings.push(Finding { rule: "R004", path: path.clone(), line: line, column: ts[h.start].column,
+            symbol: h.name.clone(), message: "$score% similar five-token sequences to $origin",
+            severity: "info", actual: score, limit: 0 })
+    }
+    if index.recent.size + grams.len() > 262144 {
+        index.older = std.mem.replace(mut index.recent, SimilarityPage {})
+    }
+    for seed in seeds { index.recent.anchors.insert(seed, index.recent.grams.len()) }
+    index.recent.size += grams.len()
+    index.recent.grams.push(move grams)
+    index.recent.origins.push("$path:$line (${h.name})")
+}
