@@ -58,7 +58,7 @@ jobs:
           else
             echo "$SHA256  $file" | shasum -a 256 -c -
           fi
-          if [ "$ARCHIVE" = zip ]; then unzip -q "$file"; else tar -xzf "$file"; fi
+          if [ "$ARCHIVE" = zip ]; then 7z x -y "$file" >/dev/null; else tar -xzf "$file"; fi
           # Archives place the binary either at the root or under bin/.
           if [ -d bin ]; then bindir="$dir/bin"; else bindir="$dir"; fi
           chmod +x "$bindir"/blood* || true
