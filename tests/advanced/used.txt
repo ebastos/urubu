@@ -1,0 +1,5 @@
+namespace demo
+
+pub fn main() {
+    if helper.number() == 42 { return }
+}

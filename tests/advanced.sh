@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Run all areas or pass area names: reachability dependencies source history.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/urubu-advanced.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+blood build -o "$tmp/urubu"
+fixtures=tests/advanced
+
+expect() {
+    local want=$1 status=0
+    shift
+    "$tmp/urubu" "$@" --format json >"$tmp/out" 2>"$tmp/err" || status=$?
+    if [[ $status != "$want" ]] ||
+       [[ $want == 2 && ( -s "$tmp/out" || ! -s "$tmp/err" ) ]]; then
+        printf 'Expected exit %s, got %s: urubu %s\n' "$want" "$status" "$*" >&2
+        cat "$tmp/out" "$tmp/err" >&2
+        exit 1
+    fi
+}
+
+# Assert the exact multiset, including no extra findings for negative cases.
+findings() {
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.deepEqual(doc.findings.map(f => f.rule).sort(), process.argv.slice(1).sort());
+        for (const f of doc.findings) {
+            if (f.rule === "D006") assert.deepEqual([f.path, f.symbol], ["app/package.blood", "helper"]);
+            if (f.rule === "M005") assert.match(f.symbol, /(^|\.)scaled$/);
+            if (f.rule === "M009") assert.equal(f.line, 22);
+            if (f.rule === "H001") {
+                assert.match(f.symbol, /(^|\.)decisions$/);
+                assert.deepEqual([f.actual, f.limit], [4, 3]);
+            }
+            if (f.rule === "H002") {
+                assert.match(f.symbol, /(^|\.)duplicate$/);
+                assert.deepEqual([f.path, f.actual], ["main.blood", 1]);
+            }
+            if (f.rule === "H003") {
+                assert.equal(f.path, "stable.blood");
+                assert.match(f.symbol, /(^|\.)formerly_live$/);
+            }
+        }
+    ' "$@" <"$tmp/out"
+}
+
+reachability() {
+    local app="$tmp/dead chain" rules=D003,D004,D005
+    mkdir -p "$app/archive"
+    cp tests/package.txt "$app/package.blood"
+    cp tests/main.txt "$app/main.blood"
+    cp "$fixtures/archive.txt" "$app/archive/old.blood"
+    expect 1 check "$app" --select "$rules" --fail-on info
+    findings D003 D004 D005
+    # Wiring the public root makes the entire chain live.
+    cp "$fixtures/live.txt" "$app/main.blood"
+    expect 0 check "$app" --select "$rules" --fail-on info
+    findings
+}
+
+dependencies() {
+    local ws="$tmp/local workspace" variant
+    mkdir -p "$ws/app/src" "$ws/lib/src"
+    cp "$fixtures/workspace.txt" "$ws/workspace.blood"
+    cp "$fixtures/app.txt" "$ws/app/package.blood"
+    cp "$fixtures/lib.txt" "$ws/lib/package.blood"
+    cp "$fixtures/helper.txt" "$ws/lib/src/lib.blood"
+    cp "$fixtures/unused.txt" "$ws/app/src/main.blood"
+    expect 1 check "$ws" --select D006 --fail-on info
+    findings D006
+    for variant in used ambiguous; do
+        cp "$fixtures/$variant.txt" "$ws/app/src/main.blood"
+        expect 0 check "$ws" --select D006 --fail-on info
+        findings
+    done
+    cp "$fixtures/unused.txt" "$ws/app/src/main.blood"
+    cp "$fixtures/usage_tests.txt" "$ws/app/src/usage_tests.blood"
+    expect 0 check "$ws" --select D006 --fail-on info
+    findings
+}
+
+source_rules() {
+    local app="$tmp/source rules" rules=R003,M005,M009
+    mkdir "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp "$fixtures/source.txt" "$app/main.blood"
+    expect 1 check "$app" --select "$rules" --fail-on info
+    findings R003 M005 M009
+    # A changed body, two distinct callers and a sibling before the inner if.
+    cp "$fixtures/control.txt" "$app/main.blood"
+    expect 0 check "$app" --select "$rules" --fail-on info
+    findings
+}
+
+snapshot() {
+    git -C "$1" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        commit-tree "$(git -C "$1" write-tree)" -m fixture
+}
+
+history_rules() {
+    local app="$tmp/history comparison" rules=H001,H002,H003 bad linked before after
+    local -x TMPDIR="$tmp/scratch"
+    mkdir "$TMPDIR"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+    git init -q "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp "$fixtures/stable.txt" "$app/stable.blood"
+    cp tests/broken.txt "$app/main.blood"
+    git -C "$app" add package.blood main.blood stable.blood
+    bad=$(snapshot "$app")
+    cp "$fixtures/before.txt" "$app/main.blood"
+    git -C "$app" add main.blood
+    ln -s stable.blood "$app/link.blood"
+    git -C "$app" add link.blood
+    linked=$(snapshot "$app")
+    git -C "$app" rm -qf link.blood
+    before=$(snapshot "$app")
+    cp "$fixtures/after.txt" "$app/main.blood"
+    git -C "$app" add main.blood
+    after=$(snapshot "$app")
+
+    # New copy sorts before the original; the newly dead function did not move.
+    expect 1 diff "$before" "$app" --select "$rules" --fail-on info
+    findings H001 H002 H003
+    expect 0 baseline create "$app" --changed-since "$before" --select "$rules" -o "$tmp/debt.json"
+    expect 0 diff "$before" "$app" --select "$rules" --baseline "$tmp/debt.json" --fail-on info
+    findings
+    expect 0 diff "$after" "$app" --select "$rules" --fail-on info
+    findings
+    expect 2 diff "$bad" "$app" --select "$rules" --fail-on never
+    expect 2 diff "$linked" "$app" --select "$rules" --fail-on never
+    expect 2 diff missing-ref "$app" --select "$rules" --fail-on never
+    expect 2 check "$app" --select "$rules" --fail-on never
+    test -z "$(find "$TMPDIR" -name '.urubu.blood-tmp-*' -print -quit)"
+    cmp "$fixtures/after.txt" "$app/main.blood"
+    cmp "$fixtures/stable.txt" "$app/stable.blood"
+    test "$(git -C "$app" write-tree)" = "$(git -C "$app" rev-parse "$after^{tree}")"
+}
+
+if (( $# == 0 )); then set -- reachability dependencies source history; fi
+for area in "$@"; do
+    case "$area" in
+        reachability) reachability ;;
+        dependencies) dependencies ;;
+        source) source_rules ;;
+        history) history_rules ;;
+        *) echo "unknown test area: $area" >&2; exit 2 ;;
+    esac
+    echo "Advanced checks passed: $area"
+done

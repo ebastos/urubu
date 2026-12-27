@@ -1,0 +1,5 @@
+namespace fixture
+
+pub fn main() {
+    if fixture.archive.abandoned() == 7 { return }
+}

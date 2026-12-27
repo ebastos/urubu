@@ -1,0 +1,7 @@
+namespace fixture
+
+fn decisions(x: i64) -> i64 { x }
+
+pub fn main() {
+    if decisions(original(formerly_live())) > 0 { return }
+}

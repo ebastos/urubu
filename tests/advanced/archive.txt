@@ -1,0 +1,4 @@
+namespace fixture.archive
+
+pub fn abandoned() -> i64 { helper() }
+priv fn helper() -> i64 { 7 }

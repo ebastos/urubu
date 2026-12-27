@@ -1,0 +1,6 @@
+namespace demo
+
+pub fn main() {
+    let helper: i64 = 1
+    if helper > 0 { return }
+}

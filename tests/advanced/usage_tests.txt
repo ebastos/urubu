@@ -1,0 +1,5 @@
+namespace demo
+
+test "uses the dependency" {
+    assert helper.number() == 42
+}

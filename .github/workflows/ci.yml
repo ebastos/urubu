@@ -26,3 +26,4 @@ jobs:
       - run: blood test
       - run: blood lint
       - run: bash tests/integration.sh
+      - run: bash tests/advanced.sh
