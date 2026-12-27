@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+
+git diff --cached --check
+if git diff --cached --quiet --no-renames -- '*.blood' urubu.json; then
+    exit 0
+else
+    status=$?
+    [ "$status" = 1 ] || exit "$status"
+fi
+
+# Use the commit's index, including Git's temporary index for pathspec commits.
+repo=$(git rev-parse --absolute-git-dir)
+index=$(git rev-parse --path-format=absolute --git-path index)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/urubu-hook.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir "$tmp/source"
+cp "$index" "$tmp/index"
+GIT_INDEX_FILE="$tmp/index" git checkout-index --all --ignore-skip-worktree-bits --prefix="$tmp/source/"
+
+# Keep Git variables out of tests that create their own repositories.
+unset $(git rev-parse --local-env-vars)
+cd "$tmp/source"
+blood check
+blood lint
+blood test
+blood build -o "$tmp/urubu"
+
+export GIT_DIR="$repo" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$tmp/index"
+if git rev-parse --verify --quiet HEAD >/dev/null; then
+    "$tmp/urubu" diff HEAD . --select H001,H002,H003 --fail-on warning
+else
+    "$tmp/urubu" check .
+fi

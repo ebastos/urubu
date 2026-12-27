@@ -183,6 +183,24 @@ comments, identifiers and paths; review before sharing.
 
 ## Development
 
+Enable the repository's pre-commit hook once per clone:
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+Every commit runs `git diff --cached --check` for whitespace errors and
+conflict markers. For staged Blood or `urubu.json` changes, the hook copies
+the index to a temporary directory, runs Blood check, lint and unit tests,
+then builds Urubu from that snapshot. Unstaged edits stay out of the checks.
+Blood may update its compiler store.
+
+The staged build runs `urubu diff HEAD . --select H001,H002,H003 --fail-on warning`.
+New complexity, exact duplication or dead-code regressions block the commit,
+as do failed checks or incomplete analysis. Existing warnings alone do not.
+The first commit has no comparison base, so it uses `urubu check .` instead.
+To restore Git's default hook lookup, run `git config --local --unset core.hooksPath`.
+
 Run `bash tests/integration.sh` and `bash tests/advanced.sh` with Bash, Git,
 Node and Blood on PATH. They check disposable projects, including invalid code,
 output safety, threshold equality, Git comparisons and machine-readable reports.
