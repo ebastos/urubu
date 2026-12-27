@@ -1,0 +1,74 @@
+namespace urubu
+
+priv fn report_fixture() -> Finding {
+    Finding {
+        rule: "D002", path: "a #?.blood", line: 12, column: 4,
+        symbol: "a|b<script>", message: "a \"quote\"\n[x](url) & \\",
+        severity: "info", actual: 9007199254740993, limit: 3,
+    }
+}
+
+test "report: empty results" {
+    let empty: Vec<Finding> = []
+    assert render(empty, "human") == "Urubu: 0 findings\n"
+    assert render(empty, "json") == "{\"schema_version\":1,\"count\":0,\"findings\":[]}\n"
+    assert render(empty, "sarif").contains("\"results\":[]")
+    assert render(empty, "html").contains("</table>")
+    assert render(empty, "markdown").starts_with("# Urubu: 0 findings")
+}
+
+test "report: nonmetric findings with no known region" {
+    let f = report_fixture()
+    f.line = 0
+    f.column = 0
+    f.actual = 0
+    f.limit = 0
+    f.symbol = ""
+    f.message = "Not reachable"
+    let items: Vec<Finding> = [f]
+    assert render(items, "human") == "a #?.blood: info [D002] Not reachable\nUrubu: 1 finding\n"
+    let sarif = render(items, "sarif")
+    assert !sarif.contains("\"region\"")
+    assert sarif.contains("\"artifactLocation\"")
+    assert !render(items, "markdown").contains(":0:0")
+    assert !render(items, "html").contains(":0:0")
+}
+
+test "report: JSON v1 preserves escaped values and integer precision" {
+    let items: Vec<Finding> = [report_fixture()]
+    let report = render(items, "json")
+    let root = std.json.Cursor.new(report)
+    assert root.field("schema_version")?.as_u64()? == 1
+    assert root.field("count")?.as_u64()? == 1
+    let f = root.field("findings")?.index(0)?
+    assert f.field("actual")?.as_u64()? == 9007199254740993
+    assert f.field("message")?.as_str()? == items[0].message
+}
+
+test "report: SARIF maps levels and percent encodes path bytes" {
+    let items: Vec<Finding> = [report_fixture(), report_fixture()]
+    let report = render(items, "sarif")
+    let root = std.json.Cursor.new(report)
+    assert root.field("version")?.as_str()? == "2.1.0"
+    let run = root.field("runs")?.index(0)?
+    assert run.field("properties")?.field("count")?.as_u64()? == 2
+    let result = run.field("results")?.index(1)?
+    assert result.field("level")?.as_str()? == "note"
+    let loc = result.field("locations")?.index(0)?.field("physicalLocation")?
+    assert loc.field("artifactLocation")?.field("uri")?.as_str()? == "a%20%23%3F.blood"
+    assert loc.field("region")?.field("startLine")?.as_u64()? == 12
+    assert loc.field("region")?.field("startColumn")?.as_u64()? == 4
+}
+
+test "report: display formats keep untrusted names and messages in one row" {
+    let items: Vec<Finding> = [report_fixture()]
+    let human = render(items, "human")
+    assert human.starts_with("a #?.blood:12:4: info [D002]")
+    assert human.contains("\\n[x]")
+    let html = render(items, "html")
+    assert !html.contains("<script>")
+    assert html.contains("a|b&lt;script&gt;")
+    let md = render(items, "markdown")
+    assert md.contains("a&#124;b&lt;script&gt;")
+    assert !md.contains("[x](url)")
+}
