@@ -1,0 +1,8 @@
+Package {
+    name: "urubu"
+    version: "0.1.0"
+    src: "."
+    entry: "urubu.main"
+    caps: [.Fs, .Process, .Stdio, .Env]
+    test_caps: [.Fs, .Process, .Stdio, .Env]
+}

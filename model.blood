@@ -1,0 +1,14 @@
+namespace urubu
+
+@derive(std.Json)
+pub struct Finding {
+    pub rule: str,
+    pub path: str,
+    pub line: u64,
+    pub column: u64,
+    pub symbol: str,
+    pub message: str,
+    pub severity: str,
+    pub actual: u64,
+    pub limit: u64,
+}
