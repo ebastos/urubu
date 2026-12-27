@@ -149,28 +149,63 @@ fn dep_symbols(owner: LocalPackage, target: LocalPackage, graph: Outline) -> Vec
     names
 }
 
-fn dep_mentions(text: str, names: Vec<str>, library: bool) -> bool {
+// A sibling's qualified function can share a short name with our candidate.
+// Only trust exact local definitions, then confirm each relied-on member
+// with pkg info before reporting. Unknown receivers remain ambiguous.
+struct DepEvidence {
+    names: Vec<str>,
+    alternatives: Set<str> = Set.new<str>(),
+    relied: Set<str> = Set.new<str>(),
+}
+
+fn dep_alternatives(owner: LocalPackage, packages: Vec<LocalPackage>, graph: Outline) -> Set<str> {
+    let result = Set.new<str>()
+    for pkg in packages {
+        if pkg.name.contains(".") || dep_declaration(owner, pkg).is_none() { continue }
+        for d in graph.outline {
+            if d.kind == "fn" && d.name.starts_with("${pkg.name}.") && dep_under(pkg.src, d.file) && dep_under(pkg.src, d.module) {
+                let _ = result.insert(d.name.clone())
+            }
+        }
+    }
+    result
+}
+
+fn dep_mentions(text: str, mut evidence: DepEvidence, library: bool) -> bool {
     let implicit: Vec<str> = ["@", "impl", "derive", "extern", "export", "trait", "service"]
-    for t in source_scan(text).tokens {
+    let ts = source_scan(text).tokens
+    let unqualified = Set.new<str>()
+    for i in 0..ts.len() {
+        if ts[i].word && (i + 1 == ts.len() || ts[i + 1].value != ".") {
+            let _ = unqualified.insert(ts[i].value.clone())
+        }
+    }
+    for i in 0..ts.len() {
+        let t = ts[i].value
         if library {
-            if implicit.contains(t.value) { return true }
+            if implicit.contains(t) { return true }
         } else {
-            if names.contains(t.value) || t.value.starts_with("r#") || t.value.contains("$$") { return true }
+            if t.starts_with("r#") || t.contains("$$") || t == evidence.names[0] { return true }
+            if !evidence.names.contains(t) { continue }
+            if i < 2 || ts[i - 1].value != "." || (i >= 3 && ts[i - 3].value == ".") { return true }
+            let qualifier = ts[i - 2].value
+            if unqualified.contains(qualifier) || !evidence.alternatives.contains("$qualifier.$t") { return true }
+            let _ = evidence.relied.insert(qualifier.clone())
         }
     }
     false
 }
 
 // Walk source roots independently: test-only files need not occur in outline.
-priv fn dep_observed(root: str, dir: str, names: Vec<str>, library: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn dep_observed(root: str, dir: str, mut evidence: DepEvidence, library: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for item in std.sys.Fs.list("$root/$dir")? {
         let path = "$dir/${item.name}"
         if item.kind is .Symlink { return true }
         if item.name.starts_with(".") { continue }
         if item.kind is .Dir {
-            if dep_observed(root, path, names, library)? { return true }
+            if dep_observed(root, path, mut evidence, library)? { return true }
         } else if item.name.ends_with(".blood") && item.name != "package.blood" {
-            if !(item.kind is .File) || dep_mentions(std.sys.Fs.read_text("$root/$path")?, names, library) { return true }
+            if !(item.kind is .File) || dep_mentions(std.sys.Fs.read_text("$root/$path")?, mut evidence, library) { return true }
         }
     }
     false
@@ -197,9 +232,12 @@ fn dep_directories(root: str, text: str) -> Vec<str> needs { std.sys.Fs } fails 
     dirs
 }
 
-priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mut cache: Map<str, Vec<str>>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mode: CompilerMode, mut cache: Map<str, Vec<str>>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     if !cache.contains(pkg.name) {
-        let out = run_blood(root, ["--frozen", "pkg", "info", pkg.name.clone()])?
+        let args: Vec<str> = []
+        if !mode.compare && !mode.previous { args.push("--frozen") }
+        for arg in ["pkg", "info", pkg.name.clone()] { args.push(arg.clone()) }
+        let out = compiler_query(root, args, mode)?
         if !(out.status is .Code { code: 0 }) { return "blood pkg info failed for ${pkg.name}" }
         match dep_metadata(out.stdout, pkg) {
             .Err(error) => return error,
@@ -211,7 +249,7 @@ priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mut cache: Map<
     ""
 }
 
-fn dependency_findings(root: str, graph: Outline, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+fn dependency_findings(root: str, graph: Outline, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     try {
         if !std.sys.Fs.exists("$root/workspace.blood")? { return "" }
         let dirs = dep_directories(root, std.sys.Fs.read_text("$root/workspace.blood")?)?
@@ -227,15 +265,20 @@ fn dependency_findings(root: str, graph: Outline, mut findings: Vec<Finding>) ->
         let cache = Map.new<str, Vec<str>>()
         for owner in packages {
             if owner.entry == "" { continue }
+            let alternatives = dep_alternatives(owner, packages, graph)
             for target in packages {
                 let line = dep_declaration(owner, target) ?? continue
                 let symbols = dep_symbols(owner, target, graph)
                 if symbols.is_empty() { continue }
-                if dep_observed(root, owner.src, symbols, false)? || dep_observed(root, target.src, symbols, true)? { continue }
-                let app_error = dep_confirm(root, owner, target.name, mut cache)?
-                if app_error != "" { return app_error }
-                let lib_error = dep_confirm(root, target, "", mut cache)?
-                if lib_error != "" { return lib_error }
+                let evidence = DepEvidence { names: symbols, alternatives: alternatives.clone() }
+                if dep_observed(root, owner.src, mut evidence, false)? || dep_observed(root, target.src, mut evidence, true)? { continue }
+                for pkg in packages {
+                    if pkg.name != target.name && !evidence.relied.contains(pkg.name) { continue }
+                    let app_error = dep_confirm(root, owner, pkg.name, mode, mut cache)?
+                    if app_error != "" { return app_error }
+                    let lib_error = dep_confirm(root, pkg, "", mode, mut cache)?
+                    if lib_error != "" { return lib_error }
+                }
                 findings.push(Finding { rule: "D006", severity: "info", path: owner.manifest.clone(), line, column: 0,
                     symbol: target.name.clone(), actual: 0, limit: 0,
                     message: "No observed use of direct workspace dependency ${target.name} in ${owner.name} or its tests" })

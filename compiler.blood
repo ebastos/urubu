@@ -47,17 +47,20 @@ priv struct LintReport {
 }
 
 fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    compiler_query(root, args, CompilerMode {})?
+    let cmd = std.sys.command("blood")
+    std.sys.in_dir(mut cmd, root)
+    std.sys.arg(mut cmd, "--json")
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.Process.run_status(cmd)?
 }
 
 fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    if !mode.previous && !mode.compare { return run_blood(root, args)? }
     let cmd = std.sys.command(mode.executable)
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
-    if mode.previous || mode.compare {
-        cmd.env = .Some(["PATH=${mode.search_path}", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"])
-        std.sys.arg(mut cmd, "--frozen")
-    }
+    cmd.env = .Some(["PATH=${mode.search_path}", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"])
+    std.sys.arg(mut cmd, "--frozen")
     if mode.previous {
         // The snapshot owns its parent directory. Never share the live store
         // or permit historical manifests to install or dispatch a toolchain.
@@ -154,7 +157,7 @@ fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut find
         if app {
             let _ = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
         }
-        if mode.dependencies { return dependency_findings(root, outline, mut findings) }
+        if mode.dependencies { return dependency_findings(root, outline, mode, mut findings) }
         ""
     } catch {
         std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",

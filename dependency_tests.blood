@@ -58,13 +58,25 @@ test "D006: per-owner edges, namespace disagreement and missing evidence" {
 }
 
 test "D006: source covers tests, shadowing, implicit uses and interpolation" {
-    let names: Vec<str> = ["helper", "number"]
-    assert !dep_mentions("fn main() {} // helper.number()", names, false)
-    assert dep_mentions("test \"example\" { assert helper.number() == 42 }", names, false)
-    assert dep_mentions("let helper = 1", names, false)
-    assert dep_mentions("let x = number()", names, false)
-    assert dep_mentions("let x = \"$$helper\"", names, false)
-    assert dep_mentions("impl std.Show for Item {}", names, true)
-    assert dep_mentions("@export pub fn number() {}", names, true)
-    assert !dep_mentions("pub fn number() -> i64 { 42 }", names, true)
+    let e = DepEvidence { names: ["helper", "number"] }
+    assert !dep_mentions("fn main() {} // helper.number()", mut e, false)
+    assert dep_mentions("test \"example\" { assert helper.number() == 42 }", mut e, false)
+    assert dep_mentions("let helper = 1", mut e, false)
+    assert dep_mentions("let x = number()", mut e, false)
+    assert dep_mentions("let x = \"$$helper\"", mut e, false)
+    assert dep_mentions("impl std.Show for Item {}", mut e, true)
+    assert dep_mentions("@export pub fn number() {}", mut e, true)
+    assert !dep_mentions("pub fn number() -> i64 { 42 }", mut e, true)
+}
+
+test "D006: qualified siblings do not hide an unused homonym; receivers remain ambiguous" {
+    let e = DepEvidence { names: ["unused", "get"] }
+    assert e.alternatives.insert("live.get")
+    assert e.alternatives.insert("checked.get")
+    assert !dep_mentions("let a = live.get()", mut e, false)
+    assert !dep_mentions("test \"client\" { assert checked.get() == 2 }", mut e, false)
+    assert e.relied.contains("live") && e.relied.contains("checked")
+    for text in ["unused.get()", "get()", "obj.get()", "obj.live.get()", "let live = obj; live.get()", "fn f(live: T) { live.get() }"] {
+        assert dep_mentions(text, mut e, false)
+    }
 }
