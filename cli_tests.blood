@@ -121,3 +121,13 @@ test "CLI comparison scopes indirect regressions without leaking ordinary dead c
     f.path = "caller.blood"
     assert cli_in_scope(f, changed)
 }
+
+test "family_select_problem limits family commands to their own rules" {
+    assert family_select_problem("complexity", "C001, c2,*") == ""
+    assert family_select_problem("complexity", "") == ""
+    assert family_select_problem("check", "D001,C") == ""
+    assert family_select_problem("stats", "R") == ""
+    assert family_select_problem("dead", "D,c001") == "C001 is outside the dead family"
+    assert family_select_problem("hotspots", "H001, r002") == "R002 is outside the hotspots family"
+    assert family_select_problem("smells", ",M001") == " is outside the smells family"
+}

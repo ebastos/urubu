@@ -140,18 +140,25 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     ""
 }
 
+// A family command (dead, complexity, ...) only accepts selectors inside
+// its own rule family. Other commands accept any selection.
+priv fn family_select_problem(command: str, select: str) -> str {
+    let family = cli_family(command)
+    if family == "" || select == "" { return "" }
+    for prefix in select.split(",") {
+        let id = std.text.ascii_upper_str(prefix.trim())
+        if id != "*" && !id.starts_with(family) { return "$id is outside the $command family" }
+    }
+    ""
+}
+
 priv fn validate_command(opts: Cli) -> str {
     if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
         return "expected one Git revision, not an option or range"
     }
     if opts.root == "" { return "empty path or rule" }
-    let family = cli_family(opts.command)
-    if family != "" && opts.select != "" {
-        for prefix in opts.select.split(",") {
-            let id = std.text.ascii_upper_str(prefix.trim())
-            if id != "*" && !id.starts_with(family) { return "$id is outside the ${opts.command} family" }
-        }
-    }
+    let outside = family_select_problem(opts.command, opts.select)
+    if outside != "" { return outside }
     if opts.command == "stats" && opts.baseline != "" { return "--baseline applies to findings, not stats" }
     let problem = validate_comparison(opts)
     if problem != "" { return problem }
