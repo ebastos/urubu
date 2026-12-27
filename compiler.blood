@@ -270,13 +270,29 @@ priv fn declaration_lines(text: str) -> Map<str, u64> {
     result
 }
 
-priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) needs { std.sys.Fs } {
-    for group in graph.cycles {
+/// One A001 finding per cycle of two or more modules, in compiler order.
+priv fn cycle_findings(cycles: Vec<Vec<str>>, mut findings: Vec<Finding>) {
+    for group in cycles {
         if group.len() < 2 { continue }
         let names = std.text.join(group, ", ")
         findings.push(Finding { rule: "A001", path: group[0].clone(), line: 0, column: 0,
             symbol: names.clone(), message: "Mutually dependent modules: $names", severity: "warning", actual: 0, limit: 0 })
     }
+}
+
+/// Per-function measurements in fixed rule order, then a thin-wrapper hint.
+priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>) {
+    findings.push(measure(d, line, "C001", "warning", "Cyclomatic complexity", d.cc, 10))
+    findings.push(measure(d, line, "C006", "warning", "Expression count", d.exprs, 100))
+    findings.push(measure(d, line, "A002", "warning", "Fan-out (callees)", d.callees, 15))
+    findings.push(measure(d, line, "A003", "info", "Fan-in (callers)", d.callers, 25))
+    if d.wrapper && d.callees == 1 {
+        findings.push(measure(d, line, "M001", "info", "Possible thin wrapper", 0, 0))
+    }
+}
+
+priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    cycle_findings(graph.cycles, mut findings)
     let file: str = ""
     let lines = Map.new<str, u64>()
     for d in graph.outline {
@@ -287,12 +303,6 @@ priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) n
         }
         let names = d.name.split(".")
         let line = lines.lookup(names[names.len() - 1]) ?? 0u64
-        findings.push(measure(d, line, "C001", "warning", "Cyclomatic complexity", d.cc, 10))
-        findings.push(measure(d, line, "C006", "warning", "Expression count", d.exprs, 100))
-        findings.push(measure(d, line, "A002", "warning", "Fan-out (callees)", d.callees, 15))
-        findings.push(measure(d, line, "A003", "info", "Fan-in (callers)", d.callers, 25))
-        if d.wrapper && d.callees == 1 {
-            findings.push(measure(d, line, "M001", "info", "Possible thin wrapper", 0, 0))
-        }
+        definition_findings(d, line, mut findings)
     }
 }

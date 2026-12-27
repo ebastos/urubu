@@ -60,3 +60,36 @@ test "compiler: library exports and their private helpers are not dead" {
         assert out.len() == 5 && out[4].rule == "D002"
     }
 }
+
+priv fn compiler_definition(cc: u64, callees: u64, wrapper: bool) -> Definition {
+    Definition { name: "m.f", file: "m.blood", module: ".", sig: "fn f()", kind: "fn",
+        cc: cc, exprs: 7, callers: 3, callees: callees, wrapper: wrapper }
+}
+
+test "compiler: cycle findings skip singletons and keep compiler order" {
+    let out: Vec<Finding> = []
+    cycle_findings([["solo"], ["a", "b", "c"], ["x", "y"]], mut out)
+    assert out.len() == 2
+    assert out[0].rule == "A001" && out[0].path == "a" && out[0].symbol == "a, b, c"
+    assert out[0].message == "Mutually dependent modules: a, b, c" && out[0].severity == "warning"
+    assert out[1].symbol == "x, y"
+    let none: Vec<Finding> = []
+    cycle_findings([], mut none)
+    cycle_findings([[]], mut none)
+    assert none.is_empty()
+}
+
+test "compiler: definition findings order and wrapper boundary" {
+    let out: Vec<Finding> = []
+    definition_findings(compiler_definition(4, 1, true), 9, mut out)
+    assert out.len() == 5
+    assert out[0].rule == "C001" && out[0].actual == 4 && out[0].limit == 10 && out[0].line == 9
+    assert out[1].rule == "C006" && out[1].actual == 7 && out[1].limit == 100
+    assert out[2].rule == "A002" && out[2].actual == 1 && out[2].limit == 15
+    assert out[3].rule == "A003" && out[3].actual == 3 && out[3].severity == "info"
+    assert out[4].rule == "M001" && out[4].actual == 0 && out[4].limit == 0
+    let plain: Vec<Finding> = []
+    definition_findings(compiler_definition(4, 2, true), 0, mut plain)
+    definition_findings(compiler_definition(4, 1, false), 0, mut plain)
+    assert plain.len() == 8 && plain.filter { f => f.rule == "M001" }.is_empty()
+}
