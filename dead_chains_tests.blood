@@ -111,3 +111,20 @@ test "D003: direct_report requires the requested target, direct call edges and a
     let short = CallerReport { target: "demo.a", mode: "direct", edges: "calls", count: 1, callers: [] }
     assert !direct_report(short, "demo.a")
 }
+
+test "D003: dead_component walks one connected component and picks the smallest anchor" {
+    let nodes = [dead_node("c", "b.blood"), dead_node("b", "a.blood"), dead_node("a", "b.blood"), dead_node("z", "a.blood")]
+    let g = dead_graph(nodes)
+    g.neighbors[0].push(1)
+    g.neighbors[1].push(0)
+    g.neighbors[1].push(2)
+    g.neighbors[2].push(1)
+    let seen = Vec.filled(nodes.len(), false)
+    let c = dead_component(nodes, g, 0, mut seen)
+    assert c.members.len() == 3 && c.anchor == 1
+    assert seen[0] && seen[1] && seen[2] && !seen[3]
+    let alone = dead_component(nodes, g, 3, mut seen)
+    assert alone.members.len() == 1 && alone.members[0] == "a.blood:demo.z" && alone.anchor == 3
+    let again = dead_component(nodes, g, 2, mut seen)
+    assert again.members.len() == 1 && again.anchor == 2
+}

@@ -78,26 +78,39 @@ fn caller_edges(text: str, nodes: [Unused], requested: [u64], mut g: DeadGraph) 
     ""
 }
 
+priv struct DeadComponent {
+    members: Vec<str> = [],
+    anchor: u64 = 0,
+}
+
+// Collect the connected component containing start, marking it seen. The
+// anchor is the member with the smallest file, then name.
+priv fn dead_component(nodes: [Unused], g: DeadGraph, start: u64, mut seen: Vec<bool>) -> DeadComponent {
+    let c = DeadComponent { anchor: start }
+    let stack: Vec<u64> = [start]
+    seen[start] = true
+    while stack.len() > 0 {
+        let i = stack.pop() ?? break
+        let row = nodes[i]
+        c.members.push("${row.file}:${row.name}")
+        let first = nodes[c.anchor]
+        if row.file < first.file || (row.file == first.file && row.name < first.name) { c.anchor = i }
+        for next in g.neighbors[i] {
+            if seen[next] { continue }
+            seen[next] = true
+            stack.push(next)
+        }
+    }
+    c
+}
+
 fn chain_groups(nodes: [Unused], g: DeadGraph, mut out: Vec<Finding>) {
     let seen = Vec.filled(nodes.len(), false)
     for start in 0..nodes.len() {
         if seen[start] || g.neighbors[start].is_empty() { continue }
-        let stack: Vec<u64> = [start]
-        let members: Vec<str> = []
-        let anchor = start
-        seen[start] = true
-        while stack.len() > 0 {
-            let i = stack.pop() ?? break
-            let row = nodes[i]
-            members.push("${row.file}:${row.name}")
-            let first = nodes[anchor]
-            if row.file < first.file || (row.file == first.file && row.name < first.name) { anchor = i }
-            for next in g.neighbors[i] {
-                if seen[next] { continue }
-                seen[next] = true
-                stack.push(next)
-            }
-        }
+        let c = dead_component(nodes, g, start, mut seen)
+        let members = c.members
+        let anchor = c.anchor
         if members.len() < 2 { continue }
         members.sort()
         out.push(Finding {
