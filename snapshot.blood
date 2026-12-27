@@ -84,6 +84,40 @@ fn snapshot_dependency(value: str, manifest: str, packages: Set<str>) -> bool {
     snapshot_path(target) && packages.contains("$target/package.blood")
 }
 
+// Validate a manifest string literal whose body starts at start. Returns the
+// offset just past the closing quote, or .None for unsafe or unterminated text.
+priv fn snapshot_string(s: str, start: u64, dependency: bool, manifest: str, packages: Set<str>) -> Option<u64> {
+    let i = start
+    while i < s.len() && s.byte(i) != '"' {
+        let b = s.byte(i)
+        if b < 32 || b == '\\' || b == '$' || b == ':' { return .None }
+        i += 1
+    }
+    if i == s.len() { return .None }
+    if !snapshot_value(s[start..i], dependency, manifest, packages) { return .None }
+    .Some(i + 1)
+}
+
+// Absolute and home paths are refused; parent steps only in local deps.
+priv fn snapshot_value(value: str, dependency: bool, manifest: str, packages: Set<str>) -> bool {
+    if value.starts_with("/") || value.starts_with("~") { return false }
+    if dependency { return snapshot_dependency(value, manifest, packages) }
+    !value.contains("..")
+}
+
+// Manifest keywords that select remote sources, compiler pins or native
+// build settings are refused.
+priv fn snapshot_word_allowed(word: str) -> bool {
+    match word {
+        "Blood" | "Git" | "url" | "toolchain" | "windows" => false,
+        // Ffi.symbols declares imports. Native build/link settings are
+        // deliberately unsupported, including platform-specific ones.
+        "Link" | "common" | "macos" | "linux" | "c_sources" | "include_dirs" |
+            "c_flags" | "libs" | "lib_dirs" | "frameworks" | "ld_flags" => false,
+        _ => true,
+    }
+}
+
 fn snapshot_manifest(s: str, manifest: str, packages: Set<str>) -> bool {
     if s.is_empty() || s.len() > 262144 { return false }
     let i: u64 = 0
@@ -100,32 +134,13 @@ fn snapshot_manifest(s: str, manifest: str, packages: Set<str>) -> bool {
         path_value = path_key && c == ':'
         path_key = false
         if c == '"' {
-            i += 1
-            let start = i
-            while i < s.len() && s.byte(i) != '"' {
-                let b = s.byte(i)
-                if b < 32 || b == '\\' || b == '$' || b == ':' { return false }
-                i += 1
-            }
-            if i == s.len() { return false }
-            let value = s[start..i]
-            if value.starts_with("/") || value.starts_with("~") { return false }
-            if dependency {
-                if !snapshot_dependency(value, manifest, packages) { return false }
-            } else if value.contains("..") { return false }
-            i += 1
+            i = snapshot_string(s, i + 1, dependency, manifest, packages) ?? return false
         } else if std.text.is_ascii_alpha(c) || c == '_' {
             let start = i
             while i < s.len() && (std.text.is_ascii_alpha(s.byte(i)) || s.byte(i) == '_') { i += 1 }
-            match s[start..i] {
-                "path" => path_key = true,
-                "Blood" | "Git" | "url" | "toolchain" | "windows" => return false,
-                // Ffi.symbols declares imports. Native build/link settings are
-                // deliberately unsupported, including platform-specific ones.
-                "Link" | "common" | "macos" | "linux" | "c_sources" | "include_dirs" |
-                    "c_flags" | "libs" | "lib_dirs" | "frameworks" | "ld_flags" => return false,
-                _ => (),
-            }
+            let word = s[start..i]
+            path_key = word == "path"
+            if !snapshot_word_allowed(word) { return false }
         } else {
             match c {
                 '[' | ']' | '{' | '}' | ',' | ':' | '.' => i += 1,

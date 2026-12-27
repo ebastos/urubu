@@ -75,6 +75,41 @@ test "snapshot_input keeps Blood inputs, skips others and refuses case variants"
     }
 }
 
+test "snapshot_word_allowed refuses remote, pin and native build keywords only" {
+    for word in ["Package", "name", "path", "src", "deps", "Ffi", "symbols", "members", "blood", "git", "URL", "Linker"] {
+        assert snapshot_word_allowed(word)
+    }
+    for word in ["Blood", "Git", "url", "toolchain", "windows", "Link", "common", "macos", "linux",
+        "c_sources", "include_dirs", "c_flags", "libs", "lib_dirs", "frameworks", "ld_flags"] {
+        assert !snapshot_word_allowed(word)
+    }
+}
+
+test "snapshot_value refuses absolute, home and non-dependency parent paths" {
+    let packages = Set.new<str>()
+    let m = "app/package.blood"
+    assert snapshot_value("", false, m, packages) && snapshot_value("src/x", false, m, packages)
+    for bad in ["/tmp", "~/x", "..", "a/..b"] { assert !snapshot_value(bad, false, m, packages) }
+    assert !snapshot_value("../lib", true, m, packages) && !snapshot_value("/lib", true, m, packages)
+    assert packages.insert("lib/package.blood") && packages.insert("workspace.blood")
+    assert snapshot_value("../lib", true, m, packages) && !snapshot_value("../lib", false, m, packages)
+}
+
+test "snapshot_string returns the offset after a safe literal" {
+    let packages = Set.new<str>()
+    let m = "app/package.blood"
+    assert snapshot_string("\"app\" x", 1, false, m, packages) == .Some(5)
+    assert snapshot_string("\"\"", 1, false, m, packages) == .Some(2)
+    for bad in ["\"open", "\"/abs\"", "\"~/h\"", "\"a/../b\"", "\"a\\\\b\"", "\"$$x\"", "\"c:x\"", "\"a\nb\""] {
+        assert snapshot_string(bad, 1, false, m, packages).is_none()
+    }
+    assert snapshot_string("\"../lib\"", 1, true, m, packages).is_none()
+    assert packages.insert("lib/package.blood")
+    assert packages.insert("workspace.blood")
+    assert snapshot_string("\"../lib\"", 1, true, m, packages) == .Some(8)
+    assert snapshot_string("\"../lib\"", 1, false, m, packages).is_none()
+}
+
 test "snapshot refuses remote sources, compiler pins and escaping inputs" {
     let packages = Set.new<str>()
     let member = "app/package.blood"
