@@ -47,9 +47,22 @@ priv struct LintReport {
 }
 
 fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.command("blood")
+    compiler_query(root, args, CompilerMode {})?
+}
+
+fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(mode.executable)
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
+    if mode.previous || mode.compare {
+        cmd.env = .Some(["PATH=${mode.search_path}", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"])
+        std.sys.arg(mut cmd, "--frozen")
+    }
+    if mode.previous {
+        // The snapshot owns its parent directory. Never share the live store
+        // or permit historical manifests to install or dispatch a toolchain.
+        for arg in ["--db", "../urubu-store"] { std.sys.arg(mut cmd, arg) }
+    }
     for arg in args { std.sys.arg(mut cmd, arg) }
     std.sys.Process.run_status(cmd)?
 }
@@ -59,26 +72,54 @@ priv fn compiler_error(verb: str, out: std.sys.Output) -> str {
     "blood $verb failed: $reason"
 }
 
-/// Return an actionable diagnostic rather than treating missing data as a clean scan.
-pub fn collect(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+struct CompilerMode {
+    executable: str = "blood",
+    search_path: str = "",
+    previous: bool = false,
+    compare: bool = false,
+    chains: bool = false,
+    dependencies: bool = false,
+}
+
+/// For an exclusively created snapshot root only, never a live checkout.
+pub fn collect_previous(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compiler_collect(root, CompilerMode { previous: true }, mut findings)
+}
+
+pub fn collect_selected(root: str, policy: Policy, family: str, compare: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dead_rules = family == "" || family == "D"
+    compiler_collect(root, CompilerMode {
+        compare: compare,
+        chains: dead_rules && matches_rule(policy, "D003"),
+        dependencies: dead_rules && matches_rule(policy, "D006"),
+    }, mut findings)
+}
+
+priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let mode = options.clone()
+    if mode.compare || mode.previous {
+        mode.executable = std.sys.which("blood", .BinaryOnly) ?? return "cannot locate blood on PATH"
+        if !mode.executable.starts_with("/") { return "comparison requires an absolute blood executable path" }
+        mode.search_path = std.sys.Env.var("PATH") ?? ""
+    }
     try {
         // Unlike --hotspots, --outline is not a top-N ranking.
-        let graph = run_blood(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"])?
+        let graph = compiler_query(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"], mode)?
         if !(graph.status is .Code { code: 0 }) { return compiler_error("map", graph) }
-        let lint = run_blood(root, ["lint", "--dead"])?
+        let lint = compiler_query(root, ["lint", "--dead"], mode)?
         if !(lint.status is .Code { code: 0 }) && !(lint.status is .Code { code: 1 }) {
             return compiler_error("lint", lint)
         }
         if lint.status is .Code { code: 1 } && !lint.stdout.contains("\"schema_version\"") {
             return compiler_error("lint", lint)
         }
-        decode_reports(root, graph.stdout, lint.stdout, mut findings)
+        decode_reports(root, graph.stdout, lint.stdout, mode, mut findings)
     } catch {
         std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",
     }
 }
 
-fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     try {
         let outline = std.json.decode<Outline>(graph)?
         if outline.skipped > 0 { return "blood map skipped ${outline.skipped} definitions" }
@@ -91,6 +132,14 @@ fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) 
         }
         analyze_outline(root, outline, mut findings)
         analyze_reachability(root, dead, mut findings)
+        if mode.previous {
+            let cache = Map.new<str, bool>()
+            for d in outline.outline {
+                let app = executable_file(root, d.file, mut cache)
+                findings.push(measure(d, 0, "previous-definition", "info", d.kind, if app { 1 } else { 0 }, 0))
+            }
+            return ""
+        }
         let sizes = Map.new<str, u64>()
         for d in outline.outline {
             let count = sizes.lookup(d.module) ?? 0u64
@@ -102,6 +151,7 @@ fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) 
         module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
         explicit_api(outline.outline, mut findings)
         abstraction_candidates(root, outline, dead, mut findings)
+        if mode.dependencies { return dependency_findings(root, outline, mut findings) }
         ""
     } catch {
         std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",
@@ -140,7 +190,7 @@ priv fn unused_finding(d: Unused, rule: str, severity: str, message: str) -> Fin
         line: d.line, column: 0, message: message.clone(), actual: 0, limit: 0 }
 }
 
-priv fn executable_file(root: str, file: str, mut cache: Map<str, bool>) -> bool needs { std.sys.Fs } {
+fn executable_file(root: str, file: str, mut cache: Map<str, bool>) -> bool needs { std.sys.Fs } {
     let dir = std.path.parent(file) ?? ""
     if cache.lookup(dir) is .Some(value) { return value }
     let current = dir.clone()

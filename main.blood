@@ -96,8 +96,8 @@ priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
     opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
-    let compiler = collect(opts.root, mut raw)
+priv fn cli_analyze(opts: Cli, policy: Policy, mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let compiler = collect_selected(opts.root, policy, cli_family(opts.command), false, mut raw)
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
@@ -133,7 +133,7 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
     parsed
 }
 
-priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process } {
+priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let paths = match cli_changed(opts) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
     let problem = cli_analyze(opts, policy, mut raw)
@@ -167,7 +167,7 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
     if cli_fails(findings, opts.gate) { 1 } else { 0 }
 }
 
-priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
     let policy = match cli_policy(opts, config_path)? {
         .Err(e) => return cli_error(e),
@@ -184,7 +184,7 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
     }
 }
 
-priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
     let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
     let content = match opts.command {
