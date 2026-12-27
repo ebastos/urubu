@@ -28,6 +28,7 @@ priv fn dep_field(ts: [SourceToken], key: str, fallback: str) -> str {
         if ts[i].value == "{" { depth += 1 }
         if ts[i].value == "}" && depth > 0 { depth -= 1 }
         if depth == 1 && ts[i].value == key && i + 2 < ts.len() && ts[i + 1].value == ":" {
+            if key == "src" && ts[i + 2].value == "\"\"" { return "." }
             return dep_literal(ts[i + 2].value)
         }
     }
@@ -58,7 +59,8 @@ fn dep_members(text: str) -> Vec<str> {
 fn dep_package(dir: str, text: str) -> Option<LocalPackage> {
     let ts = source_scan(text).tokens
     let name = dep_field(ts, "name", "")
-    let src = dep_field(ts, "src", "src")
+    // Without an explicit src, Blood discovers both flat and nested files.
+    let src = dep_field(ts, "src", ".")
     if name == "" || name.starts_with("-") || !dep_relative(src) { return .None }
     .Some(LocalPackage { name, dir: dir.clone(), src: std.path.normalize("$dir/$src"),
         entry: dep_field(ts, "entry", ""), manifest: std.path.normalize("$dir/package.blood"), tokens: ts })

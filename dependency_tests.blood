@@ -26,6 +26,20 @@ test "D006: workspace inventory rejects escapes and keeps wildcard patterns" {
     assert dep_members("Workspace { members: [\"app\", \"/lib\"] }").is_empty()
 }
 
+test "D006: default source includes flat and nested files; explicit src narrows ownership" {
+    let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
+    let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
+    let .Some(narrow) = dep_package("lib", "Package { name: \"helper\", src: \"src\" }") else { assert false; return }
+    let .Some(empty) = dep_package("lib", "Package { name: \"helper\", src: \"\" }") else { assert false; return }
+    assert empty.src == lib.src
+    let flat = dep_definition("lib", "helper.number")
+    flat.file = "lib/api.blood"
+    flat.module = "lib"
+    let graph = Outline { outline: [dep_definition("app", "demo.main"), flat], skipped: 0, cycles: [], deps: [] }
+    assert dep_symbols(app, lib, graph).len() == 2
+    assert dep_symbols(app, narrow, graph).is_empty()
+}
+
 test "D006: malformed or mismatched package metadata cannot confirm membership" {
     let json = r#"{"ok":true,"command":"info","name":"demo","source":{"kind":"workspace","path":"app"},"deps":["helper"],"test_only":false,"entry":"demo.main"}"#
     let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
