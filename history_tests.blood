@@ -203,3 +203,24 @@ test "history: raw changes skip deletions and non-sources before validating" {
     let .Ok(.Some(change)) = history_raw_change([":100644", "100644", "x", "y", "M"], "a.blood") else { assert false; return }
     assert change.status == "M" && change.blob == "x"
 }
+
+test "history: recent churn counts tracked sources in a disposable repository" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-git-recent")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let findings: Vec<Finding> = []
+        assert !history_recent(root, false, mut findings).is_empty()
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        assert !history_recent(root, false, mut findings).is_empty()
+        std.sys.write_text(dir.join("a.blood")?, "namespace sample\n")?
+        std.sys.write_text(dir.join("b.blood")?, "namespace sample\n")?
+        let _ = snapshot_test_git(root, ["add", "a.blood", "b.blood"])?
+        let _ = snapshot_test_git(root, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "one"])?
+        let _ = snapshot_test_git(root, ["rm", "-q", "--cached", "b.blood"])?
+        assert findings.is_empty()
+        assert history_recent(root, false, mut findings) == ""
+        assert findings.len() == 1 && findings[0].rule == "H004" && findings[0].path == "a.blood"
+        assert findings[0].actual == 1
+    }
+}

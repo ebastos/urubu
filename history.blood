@@ -241,17 +241,20 @@ pub fn history_tree(root: str, revision: str, comparing: bool) -> Result<str, st
     .Ok(move tree)
 }
 
-pub fn history(root: str, tree: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
-    if tree.is_empty() {
-        let log = history_git(root, ["log", "--no-merges", "-100", "--relative", "--format=",
-            "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--", "."], comparing)
-        let names = history_git(root, ["ls-files", "-z", "--", "."], comparing)
-        let paths = match names { .Ok(s) => s.clone(), .Err(reason) => return reason.clone() }
-        return match log {
-            .Ok(s) => history_touches(s, paths, mut findings),
-            .Err(reason) => reason.clone(),
-        }
+// Churn over the last 100 non-merge commits, restricted to tracked paths.
+fn history_recent(root: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Process } {
+    let log = history_git(root, ["log", "--no-merges", "-100", "--relative", "--format=",
+        "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--", "."], comparing)
+    let names = history_git(root, ["ls-files", "-z", "--", "."], comparing)
+    let paths = match names { .Ok(s) => s.clone(), .Err(reason) => return reason.clone() }
+    match log {
+        .Ok(s) => history_touches(s, paths, mut findings),
+        .Err(reason) => reason.clone(),
     }
+}
+
+pub fn history(root: str, tree: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    if tree.is_empty() { return history_recent(root, comparing, mut findings) }
     if !snapshot_oid(tree) { return "expected a resolved Git tree" }
     let diff = history_git(root, ["diff", "--relative", "--raw", "--no-abbrev", "--find-renames",
         "--no-ext-diff", "--no-textconv", "-z", tree.clone(), "--", "."], comparing)
