@@ -20,7 +20,7 @@
 
   <div class="wrap">
     <header class="site-header">
-      <a href="#main">urubu 0.2.0</a>
+      <a href="#main">urubu 0.2.4</a>
       <nav aria-label="Page">
         <a href="#scan">scan</a>
         <a href="#finding">finding</a>
@@ -46,7 +46,7 @@
             it never runs the target application or its tests.
             the Blood toolchain can update its own project store during a scan.
           </p>
-          <p class="note">Urubu 0.2.0. Use Blood 0.0.25. Git is needed for history and diff commands. Use Git 2.45 or newer for historical comparisons.</p>
+          <p class="note">Urubu 0.2.4. Use Blood 0.0.25. Git is needed for history and diff commands. Use Git 2.45 or newer for historical comparisons.</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
             <span class="chip">rules <strong>41</strong></span>
@@ -60,8 +60,16 @@
       </section>
 
       <section class="section" id="scan">
-        <h2>build and scan</h2>
-        <p>From this repository, with Blood 0.0.25 on PATH. Pass a package or workspace root, not an individual source file.</p>
+        <h2>install, build and scan</h2>
+        <p>Install the latest release for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The installer verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>. Urubu still needs Blood 0.0.25 on PATH.</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="install-cmd" role="region" aria-label="Install Urubu" tabindex="0"><code>curl -fsSL https://urubu.f-3.xyz/install.sh | sh</code></pre>
+        </div>
+        <p>Or build from this repository, with Blood 0.0.25 on PATH. Pass a package or workspace root, not an individual source file.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
@@ -148,7 +156,7 @@ blood build -o urubu
       <section class="section" id="graphs">
         <h2>graphs from real scans</h2>
         <p>
-          These charts use Urubu 0.2.0 output from 27 December 2026, Blood 0.0.25, commit b77feba.
+          These charts use Urubu 0.2.4 output from 27 December 2026, Blood 0.0.25, commit 1b9e874.
           <code>stats</code> lists collected threshold metrics, including nonviolations.
           It is not a quality gate or a complete symbol inventory.
           A metric equal to its limit passes.
@@ -172,7 +180,7 @@ blood build -o urubu
               <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
               <tbody>
                 <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-                <tr><td>urubu, 208 functions</td><td class="num">88</td><td class="num">74</td><td class="num">26</td><td class="num">14</td><td class="num">5</td><td class="num">1</td></tr>
+                <tr><td>urubu, 311 functions</td><td class="num">162</td><td class="num">128</td><td class="num">13</td><td class="num">6</td><td class="num">2</td><td class="num">0</td></tr>
               </tbody>
             </table>
           </div>
@@ -180,8 +188,8 @@ blood build -o urubu
 
         <h3>findings by family</h3>
         <p>
-          Ordinary <code>check</code> on this checkout reported 198 findings:
-          195 warnings and 3 info.
+          Ordinary <code>check</code> on this checkout reported 108 findings:
+          105 warnings and 3 info.
           The lexical scan includes test files.
         </p>
         <div class="tabs" role="tablist" aria-label="Finding scan source">
@@ -189,29 +197,26 @@ blood build -o urubu
           <button type="button" role="tab" data-family-scan="procnet" aria-selected="false">blood-procnet</button>
         </div>
         <div class="chart" id="family-chart"></div>
-        <p class="readout" id="family-readout">198 findings from urubu check. Select a family.</p>
+        <p class="readout" id="family-readout">108 findings from urubu check. Select a family.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
           <table>
             <caption>urubu check . on 27 December 2026</caption>
             <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
             <tbody>
-              <tr><td>C006 expression count</td><td class="num">60</td></tr>
-              <tr><td>C001 cyclomatic complexity</td><td class="num">46</td></tr>
-              <tr><td>C002 cognitive complexity</td><td class="num">42</td></tr>
-              <tr><td>C007 branch count</td><td class="num">38</td></tr>
-              <tr><td>A002 fan-out</td><td class="num">4</td></tr>
-              <tr><td>M001 thin wrapper</td><td class="num">2</td></tr>
+              <tr><td>C006 expression count</td><td class="num">41</td></tr>
+              <tr><td>C007 branch count</td><td class="num">23</td></tr>
+              <tr><td>C001 cyclomatic complexity</td><td class="num">21</td></tr>
+              <tr><td>C002 cognitive complexity</td><td class="num">16</td></tr>
+              <tr><td>M001 thin wrapper</td><td class="num">3</td></tr>
               <tr><td>C005 parameter count</td><td class="num">2</td></tr>
-              <tr><td>C003 nesting depth</td><td class="num">1</td></tr>
+              <tr><td>A002 fan-out</td><td class="num">1</td></tr>
               <tr><td>M003 module definitions</td><td class="num">1</td></tr>
-              <tr><td>R002 identifier-normalized clones</td><td class="num">1</td></tr>
-              <tr><td>R005 repeated call</td><td class="num">1</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>highest C001 values in Urubu</h3>
-        <p>The white tick marks the default limit of 10. Peak measured complexity is 41 in <code>snapshot_manifest</code>.</p>
+        <p>The white tick marks the default limit of 10. Peak measured complexity is 26 in <code>snapshot_manifest</code>.</p>
         <div class="chart" id="top-chart"></div>
         <p class="readout" id="top-readout">Select a function.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Top C001 measurements">
@@ -219,23 +224,28 @@ blood build -o urubu
             <caption>Top C001 measurements from urubu stats . --select C001</caption>
             <thead><tr><th>function</th><th>location</th><th class="num">actual</th><th class="num">limit</th></tr></thead>
             <tbody>
-              <tr><td>snapshot_manifest</td><td>snapshot.blood:87</td><td class="num">41</td><td class="num">10</td></tr>
-              <tr><td>snapshot_index</td><td>snapshot.blood:152</td><td class="num">28</td><td class="num">10</td></tr>
-              <tr><td>source_header</td><td>source.blood:118</td><td class="num">25</td><td class="num">10</td></tr>
-              <tr><td>commented_code</td><td>maintain.blood:59</td><td class="num">24</td><td class="num">10</td></tr>
-              <tr><td>source_body</td><td>source.blood:162</td><td class="num">22</td><td class="num">10</td></tr>
-              <tr><td>dep_symbols</td><td>dependency.blood:132</td><td class="num">21</td><td class="num">10</td></tr>
-              <tr><td>simple_helper</td><td>abstraction.blood:78</td><td class="num">20</td><td class="num">10</td></tr>
-              <tr><td>simple_expression</td><td>abstraction.blood:95</td><td class="num">20</td><td class="num">10</td></tr>
+              <tr><td>snapshot_manifest</td><td>snapshot.blood:126</td><td class="num">26</td><td class="num">10</td></tr>
+              <tr><td>source_body</td><td>source.blood:189</td><td class="num">22</td><td class="num">10</td></tr>
+              <tr><td>commented_code</td><td>maintain.blood:92</td><td class="num">18</td><td class="num">10</td></tr>
+              <tr><td>dependency_findings</td><td>dependency.blood:315</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>path_matches</td><td>policy.blood:279</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>repeated_call_end</td><td>source_calls.blood:5</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>source_quote_end</td><td>source_lexer.blood:58</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>source_params</td><td>source.blood:111</td><td class="num">16</td><td class="num">10</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>hotspots on this checkout</h3>
-        <p><code>./urubu hotspots .</code> reported two findings, both on <code>compiler.blood</code>:</p>
+        <p><code>./urubu hotspots .</code> reported 7 findings across 6 recently touched files:</p>
         <div class="finding">
-          compiler.blood: warning [H004] compiler.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
-          compiler.blood: warning [H005] compiler.blood: 11 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 110, limit 100)
+          compiler.blood: warning [H004] compiler.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
+          dependency.blood: warning [H005] dependency.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)<br>
+          main.blood: warning [H004] main.blood: Touched in 13 recent non-merge commits; review frequently changing responsibilities. (actual 13, limit 10)<br>
+          main.blood: warning [H005] main.blood: 13 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 130, limit 100)<br>
+          snapshot.blood: warning [H005] snapshot.blood: 6 touches × peak cyclomatic complexity 26; simplify the most complex function. (actual 156, limit 100)<br>
+          source.blood: warning [H005] source.blood: 6 touches × peak cyclomatic complexity 22; simplify the most complex function. (actual 132, limit 100)<br>
+          source_lexer.blood: warning [H005] source_lexer.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)
         </div>
         <p>
           H004 counts more than 10 touches in the last 100 non-merge commits, without following renames.
@@ -277,7 +287,7 @@ blood build -o urubu
         </p>
         <p>
           This repository currently holds 47 <code>.blood</code> files besides the package manifest:
-          28 production files and 19 test files, 5,274 lines together.
+          28 production files and 19 test files, 7,309 lines together.
         </p>
       </section>
 
@@ -428,7 +438,7 @@ blood build -o urubu
 ./urubu diff HEAD~1 --select H001,H002,H003 --fail-on warning</code></pre>
         </div>
         <p>
-          On this checkout, <code>./urubu diff HEAD~1 . --fail-on never</code> reported 6 findings in files changed since the previous commit.
+          On commit <code>1b9e874</code>, <code>./urubu diff HEAD~1 . --fail-on never</code> reported 22 findings in files changed since the previous commit.
           A changed file is not necessarily a regression.
         </p>
       </section>
@@ -442,13 +452,13 @@ blood build -o urubu
           <li>A005 stays off without a matching architecture boundary.</li>
           <li>H001, H002 and H003 need an explicit selection or <code>--compare</code>, plus a revision. A refused comparison exits 2, not a clean 0.</li>
           <li>JSON reports can contain source comments, identifiers and paths. Review before sharing.</li>
-          <li>There is no published installer in this repository. Build from source, or use <code>scripts/package.sh</code> to write a local archive under dist/.</li>
+          <li>The installer script (<code>https://urubu.f-3.xyz/install.sh</code>) fetches prebuilt archives from GitHub Releases and verifies <code>SHA256SUMS.txt</code>; you can also build from source or run <code>scripts/package.sh</code> to write a local archive under <code>dist/</code>.</li>
         </ul>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.2.0 · scans captured 27 December 2026</span>
+      <span>Urubu 0.2.4 · scans captured 27 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
