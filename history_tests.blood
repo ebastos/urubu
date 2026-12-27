@@ -54,6 +54,23 @@ test "history: reject incomplete diff records and revision options" {
     }
 }
 
+test "history: raw parse errors precede source reads and add no findings" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let out: Vec<Finding> = []
+        let raw = ":000000 100644 0 abc A\0missing.blood\0:100644 100644 a b T\0x.blood\0"
+        assert history_changes("/", raw, false, mut out) == "unsupported git change T for x.blood"
+        assert out.is_empty()
+        assert history_changes("/", ":000000 100644 0 abc A\0missing.blood\0", false, mut out) ==
+            "cannot read changed source: missing.blood"
+        assert out.is_empty()
+        let text = "namespace sample\n"
+        for _ in 0..100 { text.push("\n") }
+        std.sys.write_text("/a.blood", text)?
+        assert history_changes("/", ":000000 100644 0 abc A\0a.blood\0", false, mut out) == ""
+        assert out.len() == 1 && out[0].rule == "H006" && out[0].path == "a.blood" && out[0].actual == 101
+    }
+}
+
 test "history: filter overrides use argument boundaries and reject malformed keys" {
     let cmd = std.sys.command("git")
     assert history_filter_args("filter.A B.clean\0filter.A B.required\0filter.A B.process\0", mut cmd) == ""
@@ -129,4 +146,60 @@ test "history: counts skip non-source paths and empty fields" {
     let counts = history_counts("a.blood\0x.txt\0a.blood\0.hidden/b.blood\0\0c.blood\0")
     assert counts.lookup("a.blood") == .Some(2u64) && counts.lookup("c.blood") == .Some(1u64)
     assert counts.lookup("x.txt") == .None && counts.lookup(".hidden/b.blood") == .None
+}
+
+test "history: raw diff parser keeps analyzable changes and rename destinations" {
+    let raw = ":100644 100644 aaa bbb M\0a.blood\0:000000 100644 000 ccc A\0b.blood\0"
+    raw.push(":100644 100644 ddd eee R090\0old.blood\0new.blood\0:100644 000000 fff 000 D\0gone.blood\0")
+    raw.push(":100644 100644 ggg hhh M\0notes.txt\0")
+    let .Ok(changes) = history_raw(raw) else { assert false; return }
+    assert changes.len() == 3
+    assert changes[0].status == "M" && changes[0].path == "a.blood" && changes[0].blob == "aaa"
+    assert changes[1].status == "A" && changes[1].path == "b.blood"
+    assert changes[2].status == "R090" && changes[2].path == "new.blood" && changes[2].blob == "ddd"
+    let .Ok(none) = history_raw("") else { assert false; return }
+    assert none.is_empty()
+}
+
+test "history: raw diff parser rejects truncated, unsupported and non-regular records" {
+    let bad = "malformed or incomplete git diff --raw"
+    assert history_raw(":100644 100644 a b M\0a.blood") == .Err(bad.clone())
+    assert history_raw(":100644 100644 a b R100\0a.blood\0") == .Err(bad.clone())
+    assert history_raw("100644 100644 a b M\0a.blood\0") == .Err(bad.clone())
+    assert history_raw(":100644 100644 a M\0a.blood\0") == .Err(bad.clone())
+    assert history_raw(":100644 100644 a b M\0\0") == .Err(bad.clone())
+    assert history_raw(":100644 100644 a b T\0a.blood\0") == .Err("unsupported git change T for a.blood")
+    assert history_raw(":120000 120000 a b M\0a.blood\0") == .Err("not a regular Blood source: a.blood")
+    let .Ok(skipped) = history_raw(":120000 120000 a b T\0a.txt\0") else { assert false; return }
+    assert skipped.is_empty()
+}
+
+test "history: raw issues accept text changes and reject others" {
+    assert history_raw_issue("A", "100644", "a.blood") == ""
+    assert history_raw_issue("R100", "100755", "a.blood") == ""
+    assert history_raw_issue("C075", "100644", "a.blood") == "unsupported git change C075 for a.blood"
+    assert history_raw_issue("M", "160000", "a.blood") == "not a regular Blood source: a.blood"
+}
+
+test "history: raw records advance past rename sources and skipped paths" {
+    let fields = ":1 100644 a b R100\0old.blood\0new.blood\0:1 100644 c d D\0x.blood\0".split("\0")
+    let i: u64 = 0
+    let first = history_raw_record(fields, mut i)
+    assert i == 3
+    let .Ok(.Some(change)) = first else { assert false; return }
+    assert change.path == "new.blood" && change.blob == "a"
+    assert history_raw_record(fields, mut i) == .Ok(.None) && i == 5
+    let short = ":1 100644 c d M\0".split("\0")
+    let k: u64 = 0
+    assert history_raw_record(short, mut k).is_err()
+}
+
+test "history: raw changes skip deletions and non-sources before validating" {
+    let header = [":100644", "000000", "a", "b", "D"]
+    assert history_raw_change(header, "a.blood") == .Ok(.None)
+    let typed = [":120000", "120000", "a", "b", "T"]
+    assert history_raw_change(typed, "a.txt") == .Ok(.None)
+    assert history_raw_change(typed, "a.blood").is_err()
+    let .Ok(.Some(change)) = history_raw_change([":100644", "100644", "x", "y", "M"], "a.blood") else { assert false; return }
+    assert change.status == "M" && change.blob == "x"
 }

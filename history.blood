@@ -150,35 +150,79 @@ fn history_growth(path: str, before: str, after: str, mut findings: Vec<Finding>
     }
 }
 
+// One analyzable added, modified or renamed Blood source from git diff --raw.
+@derive(std.Eq)
+struct RawChange {
+    status: str,
+    path: str,
+    blob: str,
+}
+
+// Reject statuses and modes that growth comparison cannot read as text.
+priv fn history_raw_issue(status: str, mode: str, path: str) -> str {
+    if status != "A" && status != "M" && !status.starts_with("R") {
+        return "unsupported git change $status for $path"
+    }
+    if !mode.starts_with("100") { return "not a regular Blood source: $path" }
+    ""
+}
+
+// Keep an analyzable change from a well-formed header; skipped paths yield None.
+priv fn history_raw_change(header: [str], path: str) -> Result<Option<RawChange>, str> {
+    let status = header[4]
+    if !history_file(path) || status == "D" { return .Ok(.None) }
+    let issue = history_raw_issue(status, header[1], path)
+    if !issue.is_empty() { return .Err(move issue) }
+    .Ok(.Some(RawChange { status: status.clone(), path: path.clone(), blob: header[2].clone() }))
+}
+
+// Parse the record at fields[i] and advance i past it. Skipped paths yield None.
+priv fn history_raw_record(fields: [str], mut i: u64) -> Result<Option<RawChange>, str> {
+    let bad = "malformed or incomplete git diff --raw"
+    let header = fields[i].split(" ")
+    if header.len() != 5 || !header[0].starts_with(":") { return .Err(bad.clone()) }
+    let status = header[4]
+    i += if status.starts_with("R") { 2 } else { 1 }
+    if i + 1 >= fields.len() || fields[i].is_empty() { return .Err(bad.clone()) }
+    i += 1
+    history_raw_change(header, fields[i - 1])
+}
+
 // Git --raw -z emits a header, a path, and for renames a destination path.
 // The old blob ID avoids rev:path parsing and works from nested package roots.
-fn history_changes(root: str, raw: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
-    if raw.is_empty() { return "" }
-    let bad = "malformed or incomplete git diff --raw"
-    if !raw.ends_with("\0") { return bad.clone() }
+fn history_raw(raw: str) -> Result<Vec<RawChange>, str> {
+    let changes: Vec<RawChange> = []
+    if raw.is_empty() { return .Ok(move changes) }
+    if !raw.ends_with("\0") { return .Err("malformed or incomplete git diff --raw") }
     let fields = raw.split("\0")
     let i: u64 = 0
     while i + 1 < fields.len() {
-        let header = fields[i].split(" ")
-        if header.len() != 5 || !header[0].starts_with(":") { return bad.clone() }
-        let status = header[4]
-        i += if status.starts_with("R") { 2 } else { 1 }
-        if i + 1 >= fields.len() || fields[i].is_empty() { return bad.clone() }
-        let path = fields[i]
-        i += 1
-        if !history_file(path) || status == "D" { continue }
-        if status != "A" && status != "M" && !status.starts_with("R") {
-            return "unsupported git change $status for $path"
+        match history_raw_record(fields, mut i) {
+            .Ok(.Some(change)) => changes.push(change.clone()),
+            .Ok(.None) => (),
+            .Err(reason) => return .Err(reason.clone()),
         }
-        if !header[1].starts_with("100") { return "not a regular Blood source: $path" }
-        let before = ""
-        if status != "A" {
-            let blob = history_git(root, ["cat-file", "blob", header[2].clone()], comparing)
-            before = match blob {
-                .Ok(text) => text.clone(),
-                .Err(reason) => return reason.clone(),
-            }
+    }
+    .Ok(move changes)
+}
+
+// The old text of a change, empty for additions.
+priv fn history_before(root: str, change: RawChange, comparing: bool) -> Result<str, str> needs { std.sys.Process } {
+    if change.status == "A" { return .Ok("") }
+    history_git(root, ["cat-file", "blob", change.blob.clone()], comparing)
+}
+
+fn history_changes(root: str, raw: str, comparing: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let changes = match history_raw(raw) {
+        .Ok(list) => list,
+        .Err(reason) => return reason.clone(),
+    }
+    for change in changes {
+        let before = match history_before(root, change, comparing) {
+            .Ok(text) => text,
+            .Err(reason) => return reason.clone(),
         }
+        let path = change.path
         let after = std.sys.Fs.read_text(std.path.join(root, path)) ?? return "cannot read changed source: $path"
         history_growth(path, before, after, mut findings)
     }
