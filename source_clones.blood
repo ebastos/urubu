@@ -21,30 +21,36 @@ priv fn clone_keyword(v: str) -> bool {
 /// Length prefixes keep token boundaries unambiguous even inside literals.
 /// Pass the open-brace index plus one and the closing-brace index.
 fn exact_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
-    let exact = ""
+    let exact = std.bytes.Bytes.with_capacity((end - start) * 8)
     for i in start..end {
         let v = ts[i].value
-        exact.push("${v.len()}:$v")
+        exact.push_u64(v.len())
+        exact.push_byte(':')
+        exact.push_str(v)
     }
-    exact
+    (try exact.into_str()).ok() ?? ""
 }
 
 /// Number identifiers by first occurrence so repeated uses must agree.
 priv fn renamed_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
     let names: Map<str, u64> = Map.new()
-    let renamed = ""
+    let renamed = std.bytes.Bytes.with_capacity((end - start) * 8)
     for i in start..end {
         let v = ts[i].value
         let c = v.byte(0)
         if ts[i].word && !(c >= '0' && c <= '9') && !clone_keyword(v) {
             let id = names.lookup(v) ?? names.len()
             if id == names.len() { names.insert(v.clone(), id) }
-            renamed.push("#$id;")
+            renamed.push_byte('#')
+            renamed.push_u64(id)
+            renamed.push_byte(';')
         } else {
-            renamed.push("${v.len()}:$v")
+            renamed.push_u64(v.len())
+            renamed.push_byte(':')
+            renamed.push_str(v)
         }
     }
-    renamed
+    (try renamed.into_str()).ok() ?? ""
 }
 
 /// Demand actual work, not just a long literal, argument list, constructor,

@@ -25,12 +25,19 @@ fn repeated_calls(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<Source
     if stats.end - h.open <= 24 { return }
     let counts: Map<str, u64> = Map.new()
     let first: Map<str, u64> = Map.new()
+    let key_buf = std.bytes.Bytes.with_capacity(256)
     let i = h.open + 1
     while i < stats.end {
         let end = repeated_call_end(ts, i, stats.end)
         if end - i < 12 { i += 1; continue }
-        let key = ""
-        for j in i..end { key.push("${ts[j].value.len()}:${ts[j].value}") }
+        key_buf.clear()
+        for j in i..end {
+            let v = ts[j].value
+            key_buf.push_u64(v.len())
+            key_buf.push_byte(':')
+            key_buf.push_str(v)
+        }
+        let key = (try key_buf.to_str()).ok() ?? ""
         let count = counts.lookup(key) ?? 0
         if count == 0 { first.insert(key.clone(), i) }
         counts.insert(move key, count + 1)

@@ -58,3 +58,22 @@ test "source similarity: baselined calls survive reordering without hiding new e
     assert kept.len() == 1 && kept[0].line == 2
     assert kept[0].symbol != previous[0].symbol
 }
+
+test "source clones: exact and renamed body keys preserve framing, keywords and identifier numbering" {
+    let ts = source_scan("let a = b + a + 42").tokens
+    assert exact_body_key(ts, 0, 0) == ""
+    assert exact_body_key(ts, 0, ts.len()) == "3:let1:a1:=1:b1:+1:a1:+2:42"
+    assert renamed_body_key(ts, 0, ts.len()) == "3:let#0;1:=#1;1:+#0;1:+2:42"
+}
+
+test "source similarity: token_grams and gram_anchors handle short ranges and all four modulo buckets" {
+    let ts = source_scan("a + b + c + d").tokens
+    assert token_grams(ts, 0, 4).is_empty()
+    let one = token_grams(ts, 0, 5)
+    assert one.len() == 1
+    let many = token_grams(ts, 0, ts.len())
+    assert many.len() == 3 && many[0] <= many[1] && many[1] <= many[2]
+    assert gram_anchors([]).is_empty()
+    assert gram_anchors([4u64, 8u64, 5u64]) == [4u64, 5u64]
+    assert gram_anchors([4u64, 8u64, 5u64, 6u64, 7u64, 11u64]) == [4u64, 5u64, 6u64, 7u64]
+}

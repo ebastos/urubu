@@ -15,15 +15,23 @@ struct SimilarityIndex {
 }
 
 priv fn token_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
-    let grams: Vec<u64> = []
-    let tokens: Vec<u64> = []
-    for i in start..end {
-        tokens.push(std.hash.fnv1a(ts[i].value))
-    }
-    for i in 4..tokens.len() {
-        let hash = tokens[i - 4]
-        for j in i - 3..=i { hash = std.hash.mix64(hash ^ tokens[j]) }
+    if end <= start + 4 { return [] }
+    let grams: Vec<u64> = Vec.with_capacity(end - start - 4)
+    let t0 = std.hash.fnv1a(ts[start].value)
+    let t1 = std.hash.fnv1a(ts[start + 1].value)
+    let t2 = std.hash.fnv1a(ts[start + 2].value)
+    let t3 = std.hash.fnv1a(ts[start + 3].value)
+    for i in start + 4..end {
+        let t4 = std.hash.fnv1a(ts[i].value)
+        let hash = std.hash.mix64(t0 ^ t1)
+        hash = std.hash.mix64(hash ^ t2)
+        hash = std.hash.mix64(hash ^ t3)
+        hash = std.hash.mix64(hash ^ t4)
         grams.push(hash)
+        t0 = t1
+        t1 = t2
+        t2 = t3
+        t3 = t4
     }
     grams.sort()
     grams
@@ -32,11 +40,15 @@ priv fn token_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
 /// Select the lowest hash in each of four partitions. An edit can
 /// disturb one seed without discarding all the other candidate anchors.
 priv fn gram_anchors(grams: Vec<u64>) -> Vec<u64> {
-    let seeds: Vec<u64> = []
-    let seen: Set<u64> = Set.new()
+    let seeds: Vec<u64> = Vec.with_capacity(4)
+    let seen: u8 = 0
     for hash in grams {
-        if seen.insert(hash % 4) { seeds.push(hash) }
-        if seeds.len() == 4 { break }
+        let bit = (1u64 << (hash & 3)).to_u8()
+        if (seen & bit) == 0 {
+            seen = seen | bit
+            seeds.push(hash)
+            if seen == 15 { break }
+        }
     }
     seeds
 }
