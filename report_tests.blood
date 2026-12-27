@@ -82,3 +82,60 @@ test "report: display formats keep untrusted names and messages in one row" {
     assert md.contains("a&#124;b&lt;script&gt;")
     assert !md.contains("[x](url)")
 }
+
+test "report: finding location keeps only known line and column" {
+    let f = report_fixture()
+    assert finding_location(f) == "a #?.blood:12:4"
+    f.column = 0
+    assert finding_location(f) == "a #?.blood:12"
+    f.line = 0
+    f.column = 4
+    assert finding_location(f) == "a #?.blood"
+}
+
+test "report: HTML and Markdown cell escaping" {
+    assert html_escape("a<b>&c") == "a&lt;b&gt;&amp;c"
+    assert html_escape("&amp;") == "&amp;amp;"
+    assert html_escape("") == "" && markdown_cell("") == ""
+    assert html_escape("plain | `x`") == "plain | `x`"
+    assert markdown_cell("a|b\\c") == "a&#124;b&#92;c"
+    assert markdown_cell("one\ntwo\rthree") == "one two three"
+    assert markdown_cell("`*_[x]") == "&#96;&#42;&#95;&#91;x&#93;"
+    assert markdown_cell("<i>") == "&lt;i&gt;"
+}
+
+test "report: table and text rows for measured and unmeasured findings" {
+    let f = report_fixture()
+    let html = ""
+    append_table_row(mut html, f, true)
+    assert html.starts_with("<tr><td>a #?.blood:12:4</td>") && html.ends_with("</tr>\n")
+    let md = ""
+    append_table_row(mut md, f, false)
+    assert md.starts_with("| a #?.blood:12:4 | ") && md.ends_with("|\n")
+    f.actual = 0
+    f.limit = 0
+    let bare = ""
+    append_table_row(mut bare, f, false)
+    assert bare.ends_with("|  |  |\n")
+    let text = ""
+    append_text_row(mut text, f)
+    assert !text.contains("(actual") && text.ends_with("\n")
+    f.actual = 3
+    let measured = ""
+    append_text_row(mut measured, f)
+    assert measured.contains(" (actual 3, limit 0)")
+}
+
+test "report: measurement presence and table field order" {
+    let f = report_fixture()
+    assert measured(f)
+    let fields = table_fields(f)
+    assert fields.len() == 7 && fields[0] == "a #?.blood:12:4" && fields[1] == "info" && fields[2] == "D002"
+    assert fields[5] == "9007199254740993" && fields[6] == "3"
+    f.actual = 0
+    assert measured(f)
+    f.limit = 0
+    assert !measured(f)
+    let bare = table_fields(f)
+    assert bare[5] == "" && bare[6] == ""
+}

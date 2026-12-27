@@ -29,35 +29,58 @@ pub fn render(findings: Vec<Finding>, format: str) -> str {
     out
 }
 
-priv fn append_finding(mut out: str, f: Finding, format: str) {
-    let location = if f.line > 0 && f.column > 0 {
+/// Path with line and column when known; zero means unknown.
+priv fn finding_location(f: Finding) -> str {
+    if f.line > 0 && f.column > 0 {
         "${f.path}:${f.line}:${f.column}"
     } else if f.line > 0 { "${f.path}:${f.line}" } else { f.path.clone() }
-    let measured = f.actual != 0 || f.limit != 0
+}
+
+priv fn html_escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// Keep untrusted text inside one Markdown table cell and free of inline markup.
+priv fn markdown_cell(text: str) -> str {
+    let cell = html_escape(text).replace("\\", "&#92;").replace("|", "&#124;").replace("\n", " ").replace("\r", " ")
+    cell.replace("`", "&#96;").replace("*", "&#42;").replace("_", "&#95;").replace("[", "&#91;").replace("]", "&#93;")
+}
+
+/// A zero actual and limit means the finding carries no measurement.
+priv fn measured(f: Finding) -> bool {
+    f.actual != 0 || f.limit != 0
+}
+
+/// Table cells in column order; unmeasured findings leave the metrics blank.
+priv fn table_fields(f: Finding) -> Vec<str> {
+    let actual = if measured(f) { "${f.actual}" } else { "" }
+    let limit = if measured(f) { "${f.limit}" } else { "" }
+    [finding_location(f), f.severity.clone(), f.rule.clone(), f.symbol.clone(), f.message.clone(), actual, limit]
+}
+
+priv fn append_table_row(mut out: str, f: Finding, html: bool) {
+    let fields = table_fields(f)
+    if html { out.push("<tr>") }
+    for field in fields {
+        if html { out.push("<td>${html_escape(field)}</td>") } else { out.push("| ${markdown_cell(field)} ") }
+    }
+    out.push(if html { "</tr>\n" } else { "|\n" })
+}
+
+priv fn append_text_row(mut out: str, f: Finding) {
+    let symbol = if f.symbol.is_empty() { "" } else { "${f.symbol}: " }
+    let metric = if measured(f) { " (actual ${f.actual}, limit ${f.limit})" } else { "" }
+    let row = "${finding_location(f)}: ${f.severity} [${f.rule}] $symbol${f.message}$metric"
+    let safe = std.json.encode(row)
+    out.push(safe[1..safe.len() - 1])
+    out.push("\n")
+}
+
+priv fn append_finding(mut out: str, f: Finding, format: str) {
     if format == "html" || format == "markdown" {
-        let html = format == "html"
-        let actual = if measured { "${f.actual}" } else { "" }
-        let limit = if measured { "${f.limit}" } else { "" }
-        let fields = [location, f.severity.clone(), f.rule.clone(), f.symbol.clone(), f.message.clone(), actual, limit]
-        if html { out.push("<tr>") }
-        for field in fields {
-            let escaped = field.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            if html {
-                out.push("<td>$escaped</td>")
-            } else {
-                let cell = escaped.replace("\\", "&#92;").replace("|", "&#124;").replace("\n", " ").replace("\r", " ")
-                let plain = cell.replace("`", "&#96;").replace("*", "&#42;").replace("_", "&#95;").replace("[", "&#91;").replace("]", "&#93;")
-                out.push("| $plain ")
-            }
-        }
-        out.push(if html { "</tr>\n" } else { "|\n" })
+        append_table_row(mut out, f, format == "html")
     } else {
-        let symbol = if f.symbol.is_empty() { "" } else { "${f.symbol}: " }
-        let metric = if measured { " (actual ${f.actual}, limit ${f.limit})" } else { "" }
-        let row = "$location: ${f.severity} [${f.rule}] $symbol${f.message}$metric"
-        let safe = std.json.encode(row)
-        out.push(safe[1..safe.len() - 1])
-        out.push("\n")
+        append_text_row(mut out, f)
     }
 }
 
