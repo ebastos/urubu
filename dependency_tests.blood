@@ -185,3 +185,35 @@ test "D006: dep_ambiguous trusts only exact unshadowed sibling qualifiers" {
     assert dep_ambiguous(source_scan("other.get()").tokens, 2, Set.new<str>(), mut f)
     assert f.relied.is_empty()
 }
+
+test "D006: workspace scan reports one unused member dependency and skips duplicate names" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-deps")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.create_dir(dir.join("app")?)?
+        std.sys.Fs.create_dir(dir.join("app/src")?)?
+        std.sys.Fs.create_dir(dir.join("lib")?)?
+        std.sys.Fs.create_dir(dir.join("lib/src")?)?
+        std.sys.write_text(dir.join("workspace.blood")?, "Workspace { members: [\"app\", \"lib\"] }")?
+        std.sys.write_text(dir.join("app/package.blood")?, DEP_APP)?
+        std.sys.write_text(dir.join("lib/package.blood")?, DEP_LIB)?
+        std.sys.write_text(dir.join("app/src/main.blood")?, "namespace demo\n\npub fn main() {}\n")?
+        std.sys.write_text(dir.join("lib/src/lib.blood")?, "namespace helper\n\npub fn number() -> i64 { 42 }\n")?
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: "D006" }) else { assert false; return }
+        let out: Vec<Finding> = []
+        assert collect_selected(dir.path(), policy, "D", false, mut out) == ""
+        let unused = [f.clone() for f in out if f.rule == "D006"]
+        assert unused.len() == 1 && unused[0].symbol == "helper"
+        assert unused[0].path == "app/package.blood" && unused[0].line == 2
+        let graph = Outline { outline: [dep_definition("app", "demo.main"), dep_definition("lib", "helper.number")],
+            skipped: 0, cycles: [], deps: [] }
+        let direct: Vec<Finding> = []
+        assert dependency_findings(dir.path(), graph, CompilerMode { dependencies: true }, mut direct) == ""
+        assert direct.len() == 1 && direct[0].symbol == "helper"
+        // Blood map refuses duplicate member names; the collector stays silent.
+        std.sys.write_text(dir.join("lib/package.blood")?, "Package { name: \"demo\" }")?
+        let dup: Vec<Finding> = []
+        assert dependency_findings(dir.path(), graph, CompilerMode { dependencies: true }, mut dup) == ""
+        assert dup.is_empty()
+    }
+}
