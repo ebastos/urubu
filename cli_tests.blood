@@ -148,3 +148,19 @@ test "report_destination prefers output and uses baseline only for baseline crea
     assert report_destination(Cli { command: "baseline", output: "-", baseline: "b.json" }) == "-"
     assert report_destination(Cli { command: "baseline" }) == ""
 }
+
+test "cli_write_baseline creates the chosen or default file exclusively" {
+    // Host supplies Stdio; the inner MemFs keeps all file effects in memory.
+    provide { std.sys.Host } { provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proj")?
+        let empty: Vec<Finding> = []
+        cli_write_baseline(Cli { command: "baseline", root: "/proj" }, empty)?
+        assert std.sys.Fs.read_text("/proj/urubu-baseline.json")? == encode_baseline([])
+        assert (try cli_write_baseline(Cli { command: "baseline", root: "/proj" }, [])).is_err()
+        cli_write_baseline(Cli { command: "baseline", root: "/proj", baseline: "/b.json" }, [])?
+        assert std.sys.Fs.exists("/b.json")?
+        std.sys.write_text("/o.json", "old")?
+        assert (try cli_write_baseline(Cli { command: "baseline", output: "/o.json", baseline: "/x" }, [])).is_err()
+        assert std.sys.Fs.read_text("/o.json")? == "old" && !std.sys.Fs.exists("/x")?
+    } }
+}

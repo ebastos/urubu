@@ -166,6 +166,15 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
     .Ok(suppress_findings(opts.root, raw))
 }
 
+// Write a new baseline to stdout ("-"), the chosen file or the default
+// urubu-baseline.json beside the scan root. Never overwrites a file.
+priv fn cli_write_baseline(opts: Cli, findings: Vec<Finding>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let chosen = report_destination(opts)
+    let path = if chosen != "" { chosen } else { std.path.join(opts.root, "urubu-baseline.json") }
+    if path == "-" { std.sys.Stdio.write_out(encode_baseline(findings))? }
+    else { create_new_file(path, encode_baseline(findings))? }
+}
+
 priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if opts.command == "stats" {
@@ -177,10 +186,7 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
         .Ok(v) => v,
     }
     if opts.command == "baseline" {
-        let chosen = report_destination(opts)
-        let path = if chosen != "" { chosen } else { std.path.join(opts.root, "urubu-baseline.json") }
-        if path == "-" { std.sys.Stdio.write_out(encode_baseline(findings))? }
-        else { create_new_file(path, encode_baseline(findings))? }
+        cli_write_baseline(opts, findings)?
         return 0
     }
     if !opts.quiet || opts.output != "" { cli_emit(opts, render(findings, opts.format))? }
