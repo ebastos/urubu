@@ -74,10 +74,16 @@ priv fn unwired(d: Unused, why: str, mut out: Vec<Finding>) {
     })
 }
 
-priv fn orphan_modules(sizes: Map<str, u64>, functions: Set<str>, veto: Set<str>, mut out: Vec<Finding>) {
-    for name in sizes.keys_view() {
-        if veto.contains(name) || !functions.contains(name) { continue }
-        let count = sizes.lookup(name) ?? continue
+priv struct ModuleTally {
+    sizes: Map<str, u64> = Map.new(),
+    functions: Set<str> = Set.new(),
+    veto: Set<str> = Set.new(),
+}
+
+priv fn orphan_modules(tally: ModuleTally, mut out: Vec<Finding>) {
+    for name in tally.sizes.keys_view() {
+        if tally.veto.contains(name) || !tally.functions.contains(name) { continue }
+        let count = tally.sizes.lookup(name) ?? continue
         out.push(Finding {
             rule: "D004", severity: "info", path: name.clone(), line: 0, column: 0,
             symbol: name.clone(), message: "All $count production definitions are unreachable; review module wiring",
@@ -86,43 +92,58 @@ priv fn orphan_modules(sizes: Map<str, u64>, functions: Set<str>, veto: Set<str>
     }
 }
 
+priv struct ExportCache {
+    file: str = "",
+    names: Set<str> = Set.new(),
+}
+
+// Read each file's @export names once per run of consecutive outline rows.
+// Only dead or test-only functions are candidates for the veto.
+priv fn dead_exported(root: str, d: Definition, key: str, idx: DeadIndex, mut cache: ExportCache) -> bool needs { std.sys.Fs } {
+    if d.kind != "fn" || (idx.dead.lookup(key).is_none() && idx.tested.lookup(key).is_none()) { return false }
+    if cache.file != d.file {
+        cache.file = d.file.clone()
+        cache.names = foreign_exports(std.sys.Fs.read_text("$root/${d.file}") ?? "")
+    }
+    let parts = d.name.split(".")
+    cache.names.contains(parts[parts.len() - 1])
+}
+
+// Count and classify one non-vetoed production row. A live row vetoes its module. A dead
+// function becomes a caller query target; public dead or test-only functions
+// are also reported as D005.
+priv fn dead_fn_row(d: Definition, key: str, idx: DeadIndex, rows: Reachability, mut tally: ModuleTally, mut out: Vec<Finding>) -> Option<Unused> {
+    let n = tally.sizes.lookup(d.module) ?? 0u64
+    tally.sizes.insert(d.module.clone(), n + 1)
+    let hit = idx.dead.lookup(key)
+    if hit.is_none() { tally.veto.insert(d.module.clone()) }
+    if d.kind != "fn" { return .None }
+    let exposed = d.sig.starts_with("pub fn ")
+    if hit is .Some(at) {
+        tally.functions.insert(d.module.clone())
+        if exposed { unwired(rows.dead[at], "unreachable", mut out) }
+        return .Some(rows.dead[at].clone())
+    }
+    if exposed && idx.tested.lookup(key) is .Some(at) { unwired(rows.test_only[at], "used only by tests", mut out) }
+    .None
+}
+
 // Return only uniquely matched dead functions for the caller-query stage.
 fn dead_candidates(root: str, entry: str, graph: Outline, rows: Reachability, mut out: Vec<Finding>) -> Vec<Unused> needs { std.sys.Fs } {
     let targets: Vec<Unused> = []
     if entry == "" { return targets }
     let idx = dead_index(graph, rows)
-    let sizes = Map.new<str, u64>()
-    let functions = Set.new<str>()
-    let veto = Set.new<str>()
-    let file = ""
-    let exports = Set.new<str>()
+    let tally = ModuleTally {}
+    let cache = ExportCache {}
     for d in graph.outline {
         if d.kind == "test" || !dead_production(d.file) { continue }
         let key = dead_key(d.file, d.name)
-        let hit = idx.dead.lookup(key)
-        if d.name == entry || idx.veto.contains(key) {
-            veto.insert(d.module.clone())
+        if d.name == entry || idx.veto.contains(key) || dead_exported(root, d, key, idx, mut cache) {
+            tally.veto.insert(d.module.clone())
             continue
         }
-        if hit.is_none() { veto.insert(d.module.clone()) }
-        if d.kind == "fn" && (hit.is_some() || idx.tested.lookup(key).is_some()) {
-            if file != d.file {
-                file = d.file.clone()
-                exports = foreign_exports(std.sys.Fs.read_text("$root/$file") ?? "")
-            }
-            let parts = d.name.split(".")
-            if exports.contains(parts[parts.len() - 1]) { veto.insert(d.module.clone()); continue }
-            if hit is .Some(at) {
-                targets.push(rows.dead[at].clone())
-                functions.insert(d.module.clone())
-                if d.sig.starts_with("pub fn ") { unwired(rows.dead[at], "unreachable", mut out) }
-            } else if d.sig.starts_with("pub fn ") && idx.tested.lookup(key) is .Some(at) {
-                unwired(rows.test_only[at], "used only by tests", mut out)
-            }
-        }
-        let n = sizes.lookup(d.module) ?? 0u64
-        sizes.insert(d.module.clone(), n + 1)
+        if dead_fn_row(d, key, idx, rows, mut tally, mut out) is .Some(target) { targets.push(move target) }
     }
-    orphan_modules(sizes, functions, veto, mut out)
+    orphan_modules(tally, mut out)
     targets
 }

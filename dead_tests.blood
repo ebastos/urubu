@@ -55,3 +55,61 @@ test "dead: refuse library and workspace ownership, including commented-out entr
         assert dead_entry(".") == ""
     }
 }
+
+priv fn dead_row(name: str, file: str, sig: str, kind: str) -> Definition {
+    Definition { name: "demo.$name", file: file.clone(), module: "m", sig: sig.clone(), kind: kind.clone(),
+        cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false }
+}
+
+priv fn dead_unused(name: str, file: str) -> Unused {
+    Unused { name: "demo.$name", binding: "demo.$name", file: file.clone(), line: 3, sharers: 1 }
+}
+
+test "dead: dead_fn_row targets dead functions and reports public dead or test-only rows" {
+    let rows = Reachability { dead: [dead_unused("gone", "a.blood"), dead_unused("hidden", "a.blood")],
+        test_only: [dead_unused("tested", "a.blood")], dead_count: 2, test_only_count: 1 }
+    let graph = Outline { outline: [], skipped: 0, cycles: [], deps: [] }
+    let idx = dead_index(graph, rows)
+    let tally = ModuleTally {}
+    let out: Vec<Finding> = []
+    let gone = dead_row("gone", "a.blood", "pub fn gone()", "fn")
+    let .Some(target) = dead_fn_row(gone, dead_key("a.blood", "demo.gone"), idx, rows, mut tally, mut out) else { assert false; return }
+    assert target.name == "demo.gone" && tally.functions.contains("m") && tally.veto.is_empty()
+    assert out.len() == 1 && out[0].rule == "D005" && out[0].message.contains("unreachable")
+    let hidden = dead_row("hidden", "a.blood", "fn hidden()", "fn")
+    assert dead_fn_row(hidden, dead_key("a.blood", "demo.hidden"), idx, rows, mut tally, mut out).is_some()
+    assert out.len() == 1
+    let tested = dead_row("tested", "a.blood", "pub fn tested()", "fn")
+    assert dead_fn_row(tested, dead_key("a.blood", "demo.tested"), idx, rows, mut tally, mut out).is_none()
+    assert out.len() == 2 && out[1].message.contains("only by tests") && tally.veto.contains("m")
+    let private_test = dead_row("tested", "a.blood", "priv fn tested()", "fn")
+    assert dead_fn_row(private_test, dead_key("a.blood", "demo.tested"), idx, rows, mut tally, mut out).is_none()
+    let other = ModuleTally {}
+    let not_fn = dead_row("gone", "a.blood", "pub fn gone()", "const")
+    assert dead_fn_row(not_fn, dead_key("a.blood", "demo.gone"), idx, rows, mut other, mut out).is_none()
+    let live = dead_row("live", "a.blood", "pub fn live()", "fn")
+    assert dead_fn_row(live, dead_key("a.blood", "demo.live"), idx, rows, mut other, mut out).is_none()
+    assert out.len() == 2 && other.functions.is_empty() && other.veto.contains("m")
+    assert tally.sizes.lookup("m") == .Some(4) && other.sizes.lookup("m") == .Some(2)
+}
+
+test "dead: export veto reads each file once and only for dead or test-only functions" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("./a.blood", "namespace demo\n@export(\"gone\") pub fn gone() -> u8 { 0 }\n")?
+        let rows = Reachability { dead: [dead_unused("gone", "a.blood"), dead_unused("other", "a.blood")],
+            test_only: [], dead_count: 2, test_only_count: 0 }
+        let idx = dead_index(Outline { outline: [], skipped: 0, cycles: [], deps: [] }, rows)
+        let cache = ExportCache {}
+        let live = dead_row("live", "a.blood", "pub fn live()", "fn")
+        assert !dead_exported(".", live, dead_key("a.blood", "demo.live"), idx, mut cache)
+        assert cache.file == ""
+        let gone = dead_row("gone", "a.blood", "pub fn gone()", "fn")
+        assert dead_exported(".", gone, dead_key("a.blood", "demo.gone"), idx, mut cache)
+        std.sys.write_text("./a.blood", "namespace demo\n")?
+        assert dead_exported(".", gone, dead_key("a.blood", "demo.gone"), idx, mut cache)
+        let other = dead_row("other", "a.blood", "fn other()", "fn")
+        assert !dead_exported(".", other, dead_key("a.blood", "demo.other"), idx, mut cache)
+        let missing = dead_row("gone", "b.blood", "pub fn gone()", "fn")
+        assert !dead_exported(".", missing, dead_key("b.blood", "demo.gone"), idx, mut cache)
+    }
+}
