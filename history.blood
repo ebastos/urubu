@@ -34,7 +34,8 @@ priv fn history_filters(root: str, mut cmd: std.sys.Command) -> str needs { std.
     history_filter_args(result.stdout, mut cmd)
 }
 
-fn history_git(root: str, args: [str], comparing: bool) -> Result<str, str> needs { std.sys.Process } {
+priv fn history_command(root: str, args: [str], comparing: bool) -> Result<std.sys.Command, str> needs { std.sys.Process } {
+    if args.len() == 0 { return .Err("missing Git command") }
     let cmd = std.sys.command("git")
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--no-optional-locks")
@@ -42,13 +43,22 @@ fn history_git(root: str, args: [str], comparing: bool) -> Result<str, str> need
     std.sys.arg(mut cmd, "--no-replace-objects")
     std.sys.arg(mut cmd, "-c")
     std.sys.arg(mut cmd, "core.fsmonitor=false")
-    if comparing && args[0] == "diff" {
+    let guarded_diff = comparing && args[0] == "diff"
+    if guarded_diff {
         let issue = history_filters(root, mut cmd)
         if !issue.is_empty() { return .Err(move issue) }
     }
     std.sys.arg(mut cmd, args[0])
-    if comparing && args[0] == "diff" { std.sys.arg(mut cmd, "--ignore-submodules=all") }
+    if guarded_diff { std.sys.arg(mut cmd, "--ignore-submodules=all") }
     for i in 1..args.len() { std.sys.arg(mut cmd, args[i]) }
+    .Ok(move cmd)
+}
+
+fn history_git(root: str, args: [str], comparing: bool) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = match history_command(root, args, comparing) {
+        .Ok(command) => command,
+        .Err(issue) => return .Err(move issue),
+    }
     let out = std.sys.Process.run_status(cmd) ?? return .Err("cannot run git in $root")
     if !(out.status is .Code { code: 0 }) {
         return .Err("git ${args[0]} failed: ${out.stderr.trim()}")

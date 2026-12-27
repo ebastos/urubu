@@ -97,11 +97,13 @@ priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
     opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, comparing: bool, mut raw: Vec<Finding>) -> str
+priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, mut raw: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let compiler = collect_selected(opts.root, policy, cli_family(opts.command), comparing, mut raw)
+    let compiler = collect_selected(opts.root, policy, cli_family(opts.command), !comparisons.is_empty(), mut raw)
     if compiler != "" { return compiler }
-    analyze_sources(opts.root, policy, mut raw)
+    let sources = analyze_sources(opts.root, policy, mut raw)
+    if sources != "" { return sources }
+    cli_history(opts, policy, tree, comparisons, mut raw)
 }
 
 priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, mut raw: Vec<Finding>) -> str
@@ -154,10 +156,8 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
     }
     let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
-    let problem = cli_analyze(opts, policy, !comparisons.is_empty(), mut raw)
+    let problem = cli_analyze(opts, policy, tree, comparisons, mut raw)
     if problem != "" { return .Err(problem) }
-    let git_problem = cli_history(opts, policy, tree, comparisons, mut raw)
-    if git_problem != "" { return .Err(git_problem) }
     let family = cli_family(opts.command)
     if family != "" || opts.revision != "" {
         raw.retain { f => f.rule.starts_with(family) && (opts.revision == "" || cli_in_scope(f, paths)) }
