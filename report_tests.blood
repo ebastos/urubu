@@ -34,6 +34,16 @@ test "report: nonmetric findings with no known region" {
     assert !render(items, "html").contains(":0:0")
 }
 
+test "report: retain a known line without inventing a column" {
+    let f = report_fixture()
+    f.column = 0
+    let items: Vec<Finding> = [f]
+    assert render(items, "human").starts_with("a #?.blood:12: info")
+    let sarif = render(items, "sarif")
+    assert sarif.contains("\"region\":{\"startLine\":12}")
+    assert !sarif.contains("startColumn")
+}
+
 test "report: JSON v1 preserves escaped values and integer precision" {
     let items: Vec<Finding> = [report_fixture()]
     let report = render(items, "json")

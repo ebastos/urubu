@@ -32,7 +32,7 @@ pub fn render(findings: Vec<Finding>, format: str) -> str {
 priv fn append_finding(mut out: str, f: Finding, format: str) {
     let location = if f.line > 0 && f.column > 0 {
         "${f.path}:${f.line}:${f.column}"
-    } else { f.path.clone() }
+    } else if f.line > 0 { "${f.path}:${f.line}" } else { f.path.clone() }
     let measured = f.actual != 0 || f.limit != 0
     if format == "html" || format == "markdown" {
         let html = format == "html"
@@ -78,8 +78,10 @@ priv fn append_result(mut out: str, f: Finding) {
     out.push("{\"ruleId\":${std.json.encode(f.rule)},\"level\":${std.json.encode(level)},")
     out.push("\"message\":{\"text\":${std.json.encode(f.message)}},\"locations\":[{\"physicalLocation\":{")
     out.push("\"artifactLocation\":{\"uri\":${std.json.encode(uri)}}")
-    if f.line > 0 && f.column > 0 {
-        out.push(",\"region\":{\"startLine\":${f.line},\"startColumn\":${f.column}}")
+    if f.line > 0 {
+        out.push(",\"region\":{\"startLine\":${f.line}")
+        if f.column > 0 { out.push(",\"startColumn\":${f.column}") }
+        out.push("}")
     }
     out.push("}}],")
     out.push("\"properties\":{\"symbol\":${std.json.encode(f.symbol)},\"actual\":${f.actual},\"limit\":${f.limit}}}")
