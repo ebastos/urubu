@@ -8,6 +8,15 @@ app="$tmp/project with spaces"
 mkdir "$app"
 blood build -o "$tmp/urubu"
 
+# Apply the default gate to Urubu itself without pinning its warning count.
+"$tmp/urubu" check . --format json | node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.schema_version, 1);
+    assert(Array.isArray(doc.findings));
+    assert.deepEqual(doc.findings.filter(f => f.severity === "error"), []);
+'
+
 expect() {
     local want=$1 status=0
     shift
