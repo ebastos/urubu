@@ -257,21 +257,6 @@ priv fn measure(d: Definition, line: u64, rule: str, severity: str, label: str, 
         line: line, column: 0, message: label.clone(), actual: actual, limit: limit }
 }
 
-// Outline has signatures but no spans. Index declaration lines once per file.
-priv fn declaration_lines(text: str) -> Map<str, u64> {
-    let result = Map.new<str, u64>()
-    let scan = source_scan(text)
-    for i in 1u64..scan.tokens.len() {
-        if scan.tokens[i - 1].value != "fn" || !scan.tokens[i].word { continue }
-        let at = i
-        while at + 2 < scan.tokens.len() && scan.tokens[at + 1].value == "." && scan.tokens[at + 2].word { at += 2 }
-        let name = scan.tokens[at].value
-        let line = if result.lookup(name).is_some() { 0u64 } else { scan.tokens[i].line }
-        result.insert(name.clone(), line)
-    }
-    result
-}
-
 /// One A001 finding per cycle of two or more modules, in compiler order.
 priv fn cycle_findings(cycles: Vec<Vec<str>>, mut findings: Vec<Finding>) {
     for group in cycles {
@@ -293,6 +278,7 @@ priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>
     }
 }
 
+// Outline has signatures but no spans. Index declaration lines once per file.
 priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) needs { std.sys.Fs } {
     cycle_findings(graph.cycles, mut findings)
     let file: str = ""
@@ -301,7 +287,7 @@ priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) n
         if d.kind != "fn" { continue }
         if d.file != file {
             file = d.file.clone()
-            lines = declaration_lines(std.sys.Fs.read_text("$root/$file") ?? "")
+            lines = scan_fn_lines(std.sys.Fs.read_text("$root/$file") ?? "")
         }
         let names = d.name.split(".")
         let line = lines.lookup(names[names.len() - 1]) ?? 0u64

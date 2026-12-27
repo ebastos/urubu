@@ -83,3 +83,33 @@ test "source lexer: whitespace runs, UTF-8 columns, raw EOF and comment EOF" {
     let raw_eof = source_scan("let s = r##\"unclosed \"# still raw")
     assert raw_eof.tokens.len() == 4 && raw_eof.tokens[3].value == "r##\"unclosed \"# still raw"
 }
+
+test "source lexer: streaming fn declaration lines match dotted, duplicate, comment and EOF cases" {
+    let text = r##"// fn fake_line() {}
+/* multi-line
+   fn fake_block() {} */
+let s = """
+fn fake_str() {}
+"""
+fn first() {}
+pub fn Box.run() {}
+fn dup() {}
+fn dup() {}
+fn fn chained() {}
+fn a.fn after_dot() {}
+fn broken.() {}
+fn trailing."##
+    let lines = scan_fn_lines(text)
+    assert lines.lookup("fake_line") is .None
+    assert lines.lookup("fake_block") is .None
+    assert lines.lookup("fake_str") is .None
+    assert lines.lookup("first") == .Some(7)
+    assert lines.lookup("run") == .Some(8)
+    assert lines.lookup("dup") == .Some(0)
+    assert lines.lookup("fn") == .Some(0)
+    assert lines.lookup("chained") == .Some(11)
+    assert lines.lookup("after_dot") == .Some(12)
+    assert lines.lookup("broken") == .Some(13)
+    assert lines.lookup("trailing") == .Some(14)
+    assert scan_fn_lines("fn (x) {}\nfn").is_empty()
+}

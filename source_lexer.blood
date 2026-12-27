@@ -185,6 +185,110 @@ fn source_scan(s: str) -> SourceScan {
     scan
 }
 
+priv fn count_newlines(b: [u8], start: u64, end: u64) -> u64 {
+    let lines: u64 = 0
+    let p = start
+    while p < end {
+        let hit = std.bytes.find_byte(b, p, end, '\n')
+        if hit == end { break }
+        lines += 1
+        p = hit + 1
+    }
+    lines
+}
+
+priv fn record_decl_line(mut result: Map<str, u64>, s: str, start: u64, end: u64, decl_line: u64) {
+    let name = s[start..end].clone()
+    let line = if result.lookup(name).is_some() { 0u64 } else { decl_line }
+    result.insert(move name, line)
+}
+
+@derive(Copy)
+priv struct DeclState {
+    // 0: idle, 1: saw `fn`, 2: saw `fn name(.name)*`, 3: saw `fn name(.name)*.`
+    phase: u8 = 0
+    decl_line: u64 = 0
+    name_start: u64 = 0
+    name_end: u64 = 0
+}
+
+@derive(Copy)
+priv struct DeclToken {
+    start: u64
+    end: u64
+    word: bool
+    line: u64
+}
+
+priv fn is_fn_bytes(b: [u8], start: u64, end: u64) -> bool {
+    end - start == 2 && b[start] == 'f' && b[start + 1] == 'n'
+}
+
+priv fn decl_after_name(mut st: DeclState, mut result: Map<str, u64>, s: str, tok: DeclToken, is_fn: bool) {
+    let b: [u8] = s
+    if !tok.word && tok.end - tok.start == 1 && b[tok.start] == '.' {
+        st.phase = 3
+        return
+    }
+    let prev_fn = is_fn_bytes(b, st.name_start, st.name_end)
+    record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
+    if prev_fn && tok.word {
+        st = DeclState { phase: 2, decl_line: tok.line, name_start: tok.start, name_end: tok.end }
+    } else {
+        st.phase = if is_fn { 1 } else { 0 }
+    }
+}
+
+priv fn decl_step(mut st: DeclState, mut result: Map<str, u64>, s: str, tok: DeclToken) {
+    let b: [u8] = s
+    let is_fn = tok.word && is_fn_bytes(b, tok.start, tok.end)
+    if st.phase == 2 { decl_after_name(mut st, mut result, s, tok, is_fn); return }
+    if st.phase == 3 {
+        if tok.word { st.name_start = tok.start; st.name_end = tok.end; st.phase = 2; return }
+        record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
+        st.phase = if is_fn { 1 } else { 0 }
+        return
+    }
+    if st.phase == 1 && tok.word {
+        st = DeclState { phase: 2, decl_line: tok.line, name_start: tok.start, name_end: tok.end }
+    } else {
+        st.phase = if is_fn { 1 } else { 0 }
+    }
+}
+
+priv fn span_newlines(b: [u8], start: u64, end: u64, kind: SourceKind) -> u64 {
+    if kind is .Word || end - start <= 2 { return 0 }
+    if kind is .Comment && b[start + 1] != '*' { return 0 }
+    count_newlines(b, start, end)
+}
+
+/// Stream `fn` declaration lines without allocating token or comment vectors.
+fn scan_fn_lines(s: str) -> Map<str, u64> {
+    let result = Map.new<str, u64>()
+    let b: [u8] = s
+    let i: u64 = 0
+    let line: u64 = 1
+    let st = DeclState {}
+    while i < b.len {
+        let c = b[i]
+        if c <= ' ' {
+            if c == '\n' { line += 1 }
+            i += 1
+            continue
+        }
+        let (end, kind) = source_span(b, i, 0)
+        if !(kind is .Comment) {
+            decl_step(mut st, mut result, s, DeclToken { start: i, end, word: kind is .Word, line })
+        }
+        line += span_newlines(b, i, end, kind)
+        i = end
+    }
+    if st.phase == 2 || st.phase == 3 {
+        record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
+    }
+    result
+}
+
 /// Parse a `// urubu:ignore RULES - reason` comment into its rule list.
 /// A directive without a reason or without rules is not an ignore.
 priv fn ignore_rules(comment: str) -> Option<str> {
