@@ -1,0 +1,183 @@
+namespace urubu
+
+// Only the wire fields consumed below are required. Blood may add fields.
+@derive(std.Json)
+priv struct Definition {
+    name: str,
+    file: str,
+    kind: str,
+    cc: u64,
+    exprs: u64,
+    callers: u64,
+    callees: u64,
+    wrapper: bool,
+}
+
+@derive(std.Json)
+priv struct Outline {
+    outline: Vec<Definition>,
+    cycles: Vec<Vec<str>>,
+    skipped: u64,
+}
+
+@derive(std.Json)
+priv struct Unused {
+    name: str,
+    binding: str,
+    sharers: u64,
+    file: str,
+    line: u64,
+}
+
+@derive(std.Json)
+priv struct Reachability {
+    dead: Vec<Unused>,
+    test_only: Vec<Unused>,
+    dead_count: u64,
+    test_only_count: u64,
+}
+
+@derive(std.Json)
+priv struct LintReport {
+    schema_version: u64,
+    dead: Reachability,
+}
+
+priv fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    std.sys.in_dir(mut cmd, root)
+    std.sys.arg(mut cmd, "--json")
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn compiler_error(verb: str, out: std.sys.Output) -> str {
+    let reason = if out.stderr.trim().len > 0 { out.stderr.trim() } else { out.stdout.trim() }
+    "blood $verb failed: $reason"
+}
+
+/// Return an actionable diagnostic rather than treating missing data as a clean scan.
+pub fn collect(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    try {
+        // Unlike --hotspots, --outline is not a top-N ranking.
+        let graph = run_blood(root, ["map", "--outline", "--deps", "--limit", "1000000"])?
+        if !(graph.status is .Code { code: 0 }) { return compiler_error("map", graph) }
+        let lint = run_blood(root, ["lint", "--dead"])?
+        if !(lint.status is .Code { code: 0 }) && !(lint.status is .Code { code: 1 }) {
+            return compiler_error("lint", lint)
+        }
+        if lint.status is .Code { code: 1 } && !lint.stdout.contains("\"schema_version\"") {
+            return compiler_error("lint", lint)
+        }
+        decode_reports(root, graph.stdout, lint.stdout, mut findings)
+    } catch {
+        std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",
+    }
+}
+
+fn decode_reports(root: str, graph: str, lint: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+    try {
+        let outline = std.json.decode<Outline>(graph)?
+        if outline.skipped > 0 { return "blood map skipped ${outline.skipped} definitions" }
+        let report = std.json.decode<LintReport>(lint)?
+        if report.schema_version != 1 { return "unsupported blood lint schema" }
+        let dead = report.dead
+        if dead.dead_count != dead.dead.len() || dead.test_only_count != dead.test_only.len() {
+            return "incomplete blood lint --dead report"
+        }
+        analyze_outline(root, outline, mut findings)
+        analyze_reachability(root, dead, mut findings)
+        ""
+    } catch {
+        std.json.Bad { .. } => "unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports",
+    }
+}
+
+priv fn entry_present(manifest: str) -> bool {
+    let scan = source_scan(manifest)
+    for i in 1u64..scan.tokens.len() {
+        if scan.tokens[i - 1].value == "entry" && scan.tokens[i].value == ":" { return true }
+    }
+    false
+}
+
+priv fn unused_finding(d: Unused, rule: str, severity: str, message: str) -> Finding {
+    Finding { rule: rule.clone(), severity: severity.clone(), path: d.file.clone(), symbol: d.name.clone(),
+        line: d.line, column: 0, message: message.clone(), actual: 0, limit: 0 }
+}
+
+priv fn executable_file(root: str, file: str, mut cache: Map<str, bool>) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(file) ?? ""
+    if cache.lookup(dir) is .Some(value) { return value }
+    let current = dir.clone()
+    let binary = false
+    loop {
+        let manifest = std.sys.Fs.read_text("$root/$current/package.blood") ?? ""
+        if manifest.len > 0 { binary = entry_present(manifest); break }
+        if current == "" || current == "." || current == "/" { break }
+        current = std.path.parent(current) ?? ""
+    }
+    cache.insert(dir, binary)
+    binary
+}
+
+priv fn analyze_reachability(root: str, dead: Reachability, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    let cache = Map.new<str, bool>()
+    for d in dead.dead {
+        // A library has no production root. Exported APIs and helpers used
+        // by those APIs are not proven dead, even when the compiler lists them.
+        if !executable_file(root, d.file, mut cache) && (!d.binding.starts_with("~priv:") || d.sharers != 0) { continue }
+        findings.push(unused_finding(d, "D001", "error", "Definition is unreachable from production and test roots"))
+    }
+    for d in dead.test_only {
+        if !executable_file(root, d.file, mut cache) { continue }
+        findings.push(unused_finding(d, "D002", "info", "Definition is reachable only from tests"))
+    }
+}
+
+priv fn measure(d: Definition, line: u64, rule: str, severity: str, label: str, actual: u64, limit: u64) -> Finding {
+    Finding { rule: rule.clone(), severity: severity.clone(), path: d.file.clone(), symbol: d.name.clone(),
+        line: line, column: 0, message: label.clone(), actual: actual, limit: limit }
+}
+
+// Outline has signatures but no spans. Index declaration lines once per file.
+priv fn declaration_lines(text: str) -> Map<str, u64> {
+    let result = Map.new<str, u64>()
+    let scan = source_scan(text)
+    for i in 1u64..scan.tokens.len() {
+        if scan.tokens[i - 1].value != "fn" || !scan.tokens[i].word { continue }
+        let at = i
+        while at + 2 < scan.tokens.len() && scan.tokens[at + 1].value == "." && scan.tokens[at + 2].word { at += 2 }
+        let name = scan.tokens[at].value
+        let line = if result.lookup(name).is_some() { 0u64 } else { scan.tokens[i].line }
+        result.insert(name.clone(), line)
+    }
+    result
+}
+
+priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+    for group in graph.cycles {
+        if group.len() < 2 { continue }
+        let names = std.text.join(group, ", ")
+        findings.push(Finding { rule: "A001", path: group[0].clone(), line: 0, column: 0,
+            symbol: names.clone(), message: "Mutually dependent modules: $names", severity: "warning", actual: 0, limit: 0 })
+    }
+    let file: str = ""
+    let lines = Map.new<str, u64>()
+    for d in graph.outline {
+        if d.kind != "fn" { continue }
+        if d.file != file {
+            file = d.file.clone()
+            lines = declaration_lines(std.sys.Fs.read_text("$root/$file") ?? "")
+        }
+        let names = d.name.split(".")
+        let line = lines.lookup(names[names.len() - 1]) ?? 0u64
+        findings.push(measure(d, line, "C001", "warning", "Cyclomatic complexity", d.cc, 10))
+        findings.push(measure(d, line, "C006", "warning", "Expression count", d.exprs, 100))
+        findings.push(measure(d, line, "A002", "warning", "Fan-out (callees)", d.callees, 15))
+        findings.push(measure(d, line, "A003", "info", "Fan-in (callers)", d.callers, 25))
+        if d.wrapper && d.callees == 1 {
+            findings.push(measure(d, line, "M001", "info", "Possible thin wrapper", 0, 0))
+        }
+    }
+}

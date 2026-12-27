@@ -1,0 +1,44 @@
+namespace urubu
+
+const EMPTY_MAP_REPORT: str = "{\"outline\":[],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+const EMPTY_LINT_REPORT: str = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
+
+test "compiler: malformed, partial and skipped reports never pass cleanly" {
+    provide { std.sys.MemFs } {
+        let out: Vec<Finding> = []
+        assert decode_reports(".", EMPTY_MAP_REPORT, EMPTY_LINT_REPORT, mut out) == ""
+        assert decode_reports(".", "{}", EMPTY_LINT_REPORT, mut out) != ""
+        assert decode_reports(".", EMPTY_MAP_REPORT, "not json", mut out) != ""
+        assert decode_reports(".", "{\"outline\":[],\"cycles\":[],\"skipped\":1,\"deps\":[]}", EMPTY_LINT_REPORT, mut out) != ""
+        assert decode_reports(".", EMPTY_MAP_REPORT, "{\"schema_version\":1,\"dead\":{\"dead_count\":1,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}", mut out) != ""
+        assert out.len() == 0
+    }
+}
+
+test "compiler: cycles, measured definitions and single-callee wrappers" {
+    provide { std.sys.MemFs } {
+        let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"
+        let out: Vec<Finding> = []
+        assert decode_reports(".", graph, EMPTY_LINT_REPORT, mut out) == ""
+        assert out[0].rule == "A001" && out[0].symbol == "src/a, src/b"
+        assert out[1].rule == "C001" && out[1].actual == 11 && out[1].limit == 10
+        assert out[1].line == 0
+        assert out[2].rule == "C006" && out[2].actual == 101
+        assert out[3].rule == "A002" && out[3].actual == 16
+        assert out[4].rule == "A003" && out[4].actual == 26
+        assert out[5].actual == out[5].limit
+        assert out[9].rule == "M001"
+    }
+}
+
+test "compiler: library exports and their private helpers are not dead" {
+    provide { std.sys.MemFs } {
+        let lint = "{\"schema_version\":1,\"dead\":{\"dead_count\":3,\"dead\":[{\"name\":\"api\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"api\",\"sharers\":0},{\"name\":\"helper\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:helper\",\"sharers\":1},{\"name\":\"unused\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:unused\",\"sharers\":0}],\"test_only_count\":1,\"test_only\":[{\"name\":\"test_helper\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:test_helper\",\"sharers\":0}]}}"
+        let out: Vec<Finding> = []
+        assert decode_reports(".", EMPTY_MAP_REPORT, lint, mut out) == ""
+        assert out.len() == 1 && out[0].rule == "D001" && out[0].symbol == "unused"
+        std.sys.Fs.write(".//package.blood", std.bytes.of_str("Package { entry: \"sample.main\" }"))?
+        assert decode_reports(".", EMPTY_MAP_REPORT, lint, mut out) == ""
+        assert out.len() == 5 && out[4].rule == "D002"
+    }
+}
