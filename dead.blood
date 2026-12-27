@@ -1,0 +1,128 @@
+namespace urubu
+
+fn dead_key(file: str, name: str) -> str { "${file.len()}:$file$name" }
+
+// A standalone package has one unambiguous production entry. Do not infer it
+// from a name ending in .main or project one workspace member onto another.
+fn dead_entry(root: str) -> str needs { std.sys.Fs } {
+    if std.sys.Fs.exists("$root/workspace.blood") ?? true { return "" }
+    let manifest = std.sys.Fs.read_text("$root/package.blood") ?? return ""
+    let scan = source_scan(manifest)
+    for i in 2u64..scan.tokens.len() {
+        if scan.tokens[i - 2].value == "entry" && scan.tokens[i - 1].value == ":" {
+            return std.json.decode<str>(scan.tokens[i].value) ?? ""
+        }
+    }
+    ""
+}
+
+priv fn dead_production(file: str) -> bool {
+    !file.starts_with("/") && !file.contains("../") && !file.starts_with("tests/") &&
+        !file.contains("/tests/") && !file.ends_with("_tests.blood") && !file.ends_with("_test.blood") &&
+        !file.ends_with("_spec.blood") && !file.ends_with("/tests.blood") && file != "tests.blood"
+}
+
+// Public @export functions already seed compiler roots. Also veto annotated
+// names explicitly if an inconsistent report places one among the dead rows.
+priv fn foreign_exports(text: str) -> Set<str> {
+    let result = Set.new<str>()
+    if !text.contains("export") { return result }
+    let scan = source_scan(text)
+    let pending = false
+    for i in 1u64..scan.tokens.len() {
+        let prev = scan.tokens[i - 1].value
+        let tok = scan.tokens[i].value
+        if prev == "@" && tok == "export" { pending = true }
+        if pending && prev == "fn" { result.insert(tok.clone()); pending = false }
+    }
+    result
+}
+
+priv struct DeadIndex {
+    dead: Map<str, u64> = Map.new(),
+    tested: Map<str, u64> = Map.new(),
+    veto: Set<str> = Set.new(),
+}
+
+priv fn dead_index(graph: Outline, rows: Reachability) -> DeadIndex {
+    let idx = DeadIndex {}
+    let known = Set.new<str>()
+    for d in graph.outline {
+        let key = dead_key(d.file, d.name)
+        if !known.insert(key.clone()) { idx.veto.insert(move key) }
+    }
+    for i in 0..rows.dead.len() {
+        let d = rows.dead[i]
+        let key = dead_key(d.file, d.name)
+        if idx.dead.lookup(key).is_some() { idx.veto.insert(key.clone()) }
+        idx.dead.insert(move key, i)
+    }
+    for i in 0..rows.test_only.len() {
+        let d = rows.test_only[i]
+        let key = dead_key(d.file, d.name)
+        if idx.dead.lookup(key).is_some() || idx.tested.lookup(key).is_some() { idx.veto.insert(key.clone()) }
+        idx.tested.insert(move key, i)
+    }
+    idx
+}
+
+priv fn unwired(d: Unused, why: str, mut out: Vec<Finding>) {
+    out.push(Finding {
+        rule: "D005", severity: "info", path: d.file.clone(), line: d.line, column: 0,
+        symbol: d.name.clone(), message: "Public executable function is $why; verify intended callers",
+        actual: 0, limit: 0,
+    })
+}
+
+priv fn orphan_modules(sizes: Map<str, u64>, functions: Set<str>, veto: Set<str>, mut out: Vec<Finding>) {
+    for name in sizes.keys_view() {
+        if veto.contains(name) || !functions.contains(name) { continue }
+        let count = sizes.lookup(name) ?? continue
+        out.push(Finding {
+            rule: "D004", severity: "info", path: name.clone(), line: 0, column: 0,
+            symbol: name.clone(), message: "All $count production definitions are unreachable; review module wiring",
+            actual: count, limit: 0,
+        })
+    }
+}
+
+// Return only uniquely matched dead functions for the caller-query stage.
+fn dead_candidates(root: str, entry: str, graph: Outline, rows: Reachability, mut out: Vec<Finding>) -> Vec<Unused> needs { std.sys.Fs } {
+    let targets: Vec<Unused> = []
+    if entry == "" { return targets }
+    let idx = dead_index(graph, rows)
+    let sizes = Map.new<str, u64>()
+    let functions = Set.new<str>()
+    let veto = Set.new<str>()
+    let file = ""
+    let exports = Set.new<str>()
+    for d in graph.outline {
+        if d.kind == "test" || !dead_production(d.file) { continue }
+        let key = dead_key(d.file, d.name)
+        let hit = idx.dead.lookup(key)
+        if d.name == entry || idx.veto.contains(key) {
+            veto.insert(d.module.clone())
+            continue
+        }
+        if hit.is_none() { veto.insert(d.module.clone()) }
+        if d.kind == "fn" && (hit.is_some() || idx.tested.lookup(key).is_some()) {
+            if file != d.file {
+                file = d.file.clone()
+                exports = foreign_exports(std.sys.Fs.read_text("$root/$file") ?? "")
+            }
+            let parts = d.name.split(".")
+            if exports.contains(parts[parts.len() - 1]) { veto.insert(d.module.clone()); continue }
+            if hit is .Some(at) {
+                targets.push(rows.dead[at].clone())
+                functions.insert(d.module.clone())
+                if d.sig.starts_with("pub fn ") { unwired(rows.dead[at], "unreachable", mut out) }
+            } else if d.sig.starts_with("pub fn ") && idx.tested.lookup(key) is .Some(at) {
+                unwired(rows.test_only[at], "used only by tests", mut out)
+            }
+        }
+        let n = sizes.lookup(d.module) ?? 0u64
+        sizes.insert(d.module.clone(), n + 1)
+    }
+    orphan_modules(sizes, functions, veto, mut out)
+    targets
+}

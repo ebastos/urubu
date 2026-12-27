@@ -1,0 +1,57 @@
+namespace urubu
+
+test "dead: D004 requires all rows dead; D005 distinguishes test-only and excludes foreign exports" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-dead")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.write_text(dir.join("package.blood")?, r#"Package { name: "demo", entry: "demo.main" }"#)?
+        std.sys.Fs.create_dir(dir.join("old")?)?
+        std.sys.Fs.create_dir(dir.join("mixed")?)?
+        std.sys.write_text(dir.join("main.blood")?, r#"namespace demo
+pub fn main() -> u8 { live() }
+priv fn unused_root() -> u8 { 0 }
+"#)?
+        std.sys.write_text(dir.join("old/archive.blood")?, r#"namespace demo
+pub fn abandoned() -> u8 { helper() }
+priv fn helper() -> u8 { live() }
+fn implicit() -> u8 { 1 }
+"#)?
+        std.sys.write_text(dir.join("mixed/api.blood")?, r#"namespace demo
+pub fn live() -> u8 { 1 }
+pub fn tested() -> u8 { 1 }
+pub fn unused() -> u8 { 2 }
+@export("foreign_api") pub fn foreign_api() -> u8 { 3 }
+test "test root" { assert tested() == 1 }
+"#)?
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: "D004,D005" }) else { assert false; return }
+        let out: Vec<Finding> = []
+        assert collect_selected(root, policy, "D", false, mut out) == ""
+        let orphan: u64 = 0
+        let exports = Set.new<str>()
+        for f in out {
+            if f.rule == "D004" {
+                assert f.symbol == "old" && f.actual == 3
+                orphan += 1
+            }
+            if f.rule == "D005" {
+                exports.insert(f.symbol.clone())
+                if f.symbol == "demo.tested" { assert f.message.contains("only by tests") }
+                else { assert f.message.contains("unreachable") }
+            }
+        }
+        assert orphan == 1 && exports.len() == 3
+        assert exports.contains("demo.abandoned") && exports.contains("demo.tested") && exports.contains("demo.unused")
+    }
+}
+
+test "dead: refuse library and workspace ownership, including commented-out entries" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("./package.blood", "Package { name: \"demo\" } // entry: \"demo.main\"")?
+        assert dead_entry(".") == ""
+        std.sys.write_text("./package.blood", "Package { name: \"demo\", entry: \"demo.main\" }")?
+        assert dead_entry(".") == "demo.main"
+        std.sys.write_text("./workspace.blood", "Workspace {}")?
+        assert dead_entry(".") == ""
+    }
+}

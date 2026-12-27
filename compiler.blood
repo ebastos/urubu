@@ -151,6 +151,9 @@ fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut find
         module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
         explicit_api(outline.outline, mut findings)
         abstraction_candidates(root, outline, dead, mut findings)
+        if app {
+            let _ = dead_candidates(root, dead_entry(root), outline, dead, mut findings)
+        }
         if mode.dependencies { return dependency_findings(root, outline, mut findings) }
         ""
     } catch {
