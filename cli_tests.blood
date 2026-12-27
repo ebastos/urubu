@@ -1,5 +1,14 @@
 namespace urubu
 
+test "CLI short-circuit flags discard earlier output options and stop parsing" {
+    let .Ok(h) = parse_cli(["-o", "unused", "--help", "--bad"]) else { assert false; return }
+    assert h.command == "help" && h.output.is_empty()
+    let .Ok(v) = parse_cli(["-q", "--version", "extra"]) else { assert false; return }
+    assert v.command == "version" && !v.quiet
+    let .Ok(p) = parse_cli(["check", "--", "--help"]) else { assert false; return }
+    assert p.command == "check" && p.root == "--help"
+}
+
 test "CLI defaults and output aliases" {
     let .Ok(a) = parse_cli([]) else { assert false; return }
     assert a.command == "check" && a.root == "." && a.gate == "error"

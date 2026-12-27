@@ -53,8 +53,21 @@ priv fn check_destination(opts: Cli) -> str {
     ""
 }
 
-fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
-    let opts = Cli {}
+priv fn read_value(mut opts: Cli, args: Vec<str>, mut i: u64) -> str {
+    let arg = args[i - 1].clone()
+    if (try arg.split_once("=")) is .Ok(pair) {
+        return cli_option(mut opts, pair.before, pair.after)
+    }
+    if i >= args.len() || (args[i].starts_with("-") && args[i] != "-") {
+        return "unknown option or missing value: $arg"
+    }
+    i += 1
+    cli_option(mut opts, arg, args[i - 1])
+}
+
+// Options may precede or follow the command. Help and version short-circuit
+// parsing, so later arguments cannot accidentally redirect their output.
+priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
     let words: Vec<str> = []
     let positional = false
     let i = 0u64
@@ -63,75 +76,97 @@ fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
         i = i + 1
         if positional || !arg.starts_with("-") {
             words.push(arg)
-        } else if arg == "--" {
-            positional = true
-        } else if arg == "--help" || arg == "-h" {
-            return .Ok(Cli { command: "help" })
-        } else if arg == "--version" || arg == "-V" {
-            return .Ok(Cli { command: "version" })
-        } else if arg == "--quiet" || arg == "-q" {
-            opts.quiet = true
-        } else if arg != "--no-color" {
-            let problem = if (try arg.split_once("=")) is .Ok(pair) {
-                cli_option(mut opts, pair.before, pair.after)
-            } else {
-                if i >= args.len() || args[i].starts_with("-") && args[i] != "-" {
-                    return .Err("unknown option or missing value: $arg")
-                }
-                i = i + 1
-                cli_option(mut opts, arg, args[i - 1])
-            }
-            if !problem.is_empty() { return .Err(problem) }
+            continue
         }
+        match arg {
+            "--" => positional = true,
+            "--help" | "-h" => {
+                opts = Cli {}
+                return .Ok(["help"])
+            },
+            "--version" | "-V" => {
+                opts = Cli {}
+                return .Ok(["version"])
+            },
+            "--quiet" | "-q" => opts.quiet = true,
+            "--no-color" => {},
+            _ => {
+                let problem = read_value(mut opts, args, mut i)
+                if !problem.is_empty() { return .Err(problem) }
+            },
+        }
+    }
+    if words.is_empty() { words.push("check") }
+    .Ok(move words)
+}
+
+// A bare path is unambiguous only when it has a path separator or is . or ..
+priv fn cli_path_operand(word: str) -> bool {
+    word.contains("/") || word == "." || word == ".."
+}
+
+priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
+    opts.command = words[0].clone()
+    let start = 1u64
+    match opts.command {
+        "baseline" => {
+            if (words.get(1) ?? "") != "create" { return "expected baseline create [PATH]" }
+            start = 2
+        },
+        "diff" => {
+            if opts.revision.is_empty() {
+                if words.len() < 2 { return "expected diff REV [PATH]" }
+                opts.revision = words[1].clone()
+                start = 2
+            }
+        },
+        "explain" => if words.len() != 2 { return "expected explain RULE" },
+        "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
+        "hotspots" | "stats" | "report" | "init" => {},
+        "doctor" | "rules" | "help" | "version" => {
+            if words.len() > 1 { return "unexpected argument: ${words[1]}" }
+        },
+        _ => {
+            if !cli_path_operand(opts.command) { return "unknown command: ${opts.command}" }
+            opts.command = "check"
+            start = 0
+        },
+    }
+    if words.len() <= start { return "" }
+    if words.len() > start + 1 { return "unexpected argument: ${words[start + 1]}" }
+    opts.root = words[start].clone()
+    ""
+}
+
+priv fn validate_command(opts: Cli) -> str {
+    if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
+        return "expected one Git revision, not an option or range"
+    }
+    if opts.root == "" { return "empty path or rule" }
+    let family = cli_family(opts.command)
+    if family != "" && opts.select != "" {
+        for prefix in opts.select.split(",") {
+            let id = std.text.ascii_upper_str(prefix.trim())
+            if id != "*" && !id.starts_with(family) { return "$id is outside the ${opts.command} family" }
+        }
+    }
+    if opts.command == "stats" && opts.baseline != "" { return "--baseline applies to findings, not stats" }
+    check_destination(opts)
+}
+
+fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
+    let opts = Cli {}
+    let words = match cli_tokens(args, mut opts) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
     }
     let formats: Vec<str> = ["human", "markdown", "json", "sarif", "html"]
     if !formats.contains(opts.format) { return .Err("invalid format: ${opts.format}") }
     let gates: Vec<str> = ["none", "never", "info", "warning", "error"]
     if !gates.contains(opts.gate) { return .Err("invalid --fail-on: ${opts.gate}") }
-    if words.is_empty() { words.push("check") }
-    opts.command = words[0].clone()
-    let start = 1u64
-    match opts.command {
-        "baseline" => {
-            if words.len() < 2 || words[1] != "create" { return .Err("expected baseline create [PATH]") }
-            start = 2
-        },
-        "diff" => {
-            if opts.revision.is_empty() {
-                if words.len() < 2 { return .Err("expected diff REV [PATH]") }
-                opts.revision = words[1].clone()
-                start = 2
-            }
-        },
-        "explain" => if words.len() != 2 { return .Err("expected explain RULE") },
-        "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
-        "hotspots" | "stats" | "report" | "init" => {},
-        "doctor" | "rules" | "help" | "version" => {
-            if words.len() > 1 { return .Err("unexpected argument: ${words[1]}") }
-        },
-        _ => {
-            if !opts.command.contains("/") && opts.command != "." && opts.command != ".." {
-                return .Err("unknown command: ${opts.command}")
-            }
-            opts.command = "check"
-            start = 0
-        },
-    }
-    if words.len() > start + 1 { return .Err("unexpected argument: ${words[start + 1]}") }
-    if words.len() > start { opts.root = words[start].clone() }
-    if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
-        return .Err("expected one Git revision, not an option or range")
-    }
-    if opts.root == "" { return .Err("empty path or rule") }
-    let family = cli_family(opts.command)
-    if family != "" && opts.select != "" {
-        for prefix in opts.select.split(",") {
-            let id = std.text.ascii_upper_str(prefix.trim())
-            if id != "*" && !id.starts_with(family) { return .Err("$id is outside the ${opts.command} family") }
-        }
-    }
-    if opts.command == "stats" && opts.baseline != "" { return .Err("--baseline applies to findings, not stats") }
-    let error = check_destination(opts)
+    let problem = cli_command(mut opts, words)
+    if problem != "" { return .Err(problem) }
+    let error = validate_command(opts)
     if error != "" { return .Err(error) }
     .Ok(opts)
 }
