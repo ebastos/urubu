@@ -54,3 +54,60 @@ priv fn isolated() -> u8 { 2 }
         assert !groups[0].symbol.contains("isolated")
     }
 }
+
+priv const CALLER_ONE: str = r#"{"target":"demo.a","mode":"direct","edges":"calls","count":0,"callers":[]}"#
+
+test "D003: caller_reports decodes singletons and complete batches only" {
+    let items: Vec<CallerReport> = []
+    assert caller_reports(CALLER_ONE, 1, mut items) == ""
+    assert items.len() == 1 && items[0].target == "demo.a"
+    let batch = "{\"ok\":true,\"count\":2,\"items\":[$CALLER_ONE,${CALLER_ONE.replace("demo.a", "demo.b")}]}"
+    let many: Vec<CallerReport> = []
+    assert caller_reports(batch, 2, mut many) == ""
+    assert many.len() == 2 && many[1].target == "demo.b"
+    let bad: Vec<CallerReport> = []
+    assert caller_reports("{}", 1, mut bad) == "unexpected blood show --callers JSON"
+    assert caller_reports(CALLER_ONE, 2, mut bad) == "unexpected blood show --callers JSON"
+    assert caller_reports(batch, 3, mut bad) == "incomplete blood show --callers batch"
+    assert caller_reports(batch.replace("true", "false"), 2, mut bad) == "incomplete blood show --callers batch"
+    assert caller_reports(batch.replace("\"count\":2", "\"count\":3"), 3, mut bad) == "incomplete blood show --callers batch"
+    let missing = batch.replace("]}", "],\"missing\":[\"demo.c\"]}")
+    assert caller_reports(missing, 2, mut bad) == "incomplete blood show --callers batch"
+    assert bad.is_empty()
+}
+
+test "D003: link_callers adds dead-to-dead edges and rejects inconsistent reports" {
+    let nodes = [dead_node("a", "a.blood"), dead_node("b", "a.blood")]
+    let g = dead_graph(nodes)
+    let fn_caller = DirectCaller { name: "demo.b", file: "a.blood", kind: "fn", depth: 1 }
+    let report = CallerReport { target: "demo.a", mode: "direct", edges: "calls", count: 4, callers: [fn_caller,
+        DirectCaller { name: "demo.a", file: "a.blood", kind: "fn", depth: 1 },
+        DirectCaller { name: "demo.b", file: "a.blood", kind: "const", depth: 1 },
+        DirectCaller { name: "demo.live", file: "a.blood", kind: "fn", depth: 1 }] }
+    assert link_callers(report, 0, nodes, mut g) == ""
+    assert g.neighbors[0].len() == 1 && g.neighbors[0][0] == 1 && g.neighbors[1].len() == 1
+    let empty = CallerReport { target: "demo.b", mode: "direct", edges: "calls", count: 0, callers: [] }
+    assert link_callers(empty, 1, nodes, mut g) == ""
+    assert link_callers(empty, 0, nodes, mut g) == "inconsistent blood show --callers result"
+    let counted = CallerReport { target: "demo.b", mode: "direct", edges: "calls", count: 1, callers: [] }
+    assert link_callers(counted, 1, nodes, mut g) == "inconsistent blood show --callers result"
+    let deep = CallerReport { target: "demo.b", mode: "direct", edges: "calls", count: 1,
+        callers: [DirectCaller { name: "demo.a", file: "a.blood", kind: "fn", depth: 2 }] }
+    assert link_callers(deep, 1, nodes, mut g) == "invalid direct caller record"
+    let anonymous = CallerReport { target: "demo.b", mode: "direct", edges: "calls", count: 1,
+        callers: [DirectCaller { name: "demo.a", file: "", kind: "fn", depth: 1 }] }
+    assert link_callers(anonymous, 1, nodes, mut g) == "invalid direct caller record"
+    assert g.neighbors[0].len() == 1
+}
+
+test "D003: direct_report requires the requested target, direct call edges and a matching count" {
+    let report = CallerReport { target: "demo.a", mode: "direct", edges: "calls", count: 0, callers: [] }
+    assert direct_report(report, "demo.a")
+    assert !direct_report(report, "demo.b")
+    let transitive = CallerReport { target: "demo.a", mode: "transitive", edges: "calls", count: 0, callers: [] }
+    assert !direct_report(transitive, "demo.a")
+    let refs = CallerReport { target: "demo.a", mode: "direct", edges: "refs", count: 0, callers: [] }
+    assert !direct_report(refs, "demo.a")
+    let short = CallerReport { target: "demo.a", mode: "direct", edges: "calls", count: 1, callers: [] }
+    assert !direct_report(short, "demo.a")
+}

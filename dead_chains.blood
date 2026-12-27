@@ -32,35 +32,50 @@ fn dead_graph(nodes: [Unused]) -> DeadGraph {
 
 // Blood returns one bare report for a singleton, an envelope otherwise.
 // In v0.0.25 items follow request order; reply bindings omit private paths.
-fn caller_edges(text: str, nodes: [Unused], requested: [u64], mut g: DeadGraph) -> str {
+priv fn caller_reports(text: str, n: u64, mut items: Vec<CallerReport>) -> str {
     try {
-        let items: Vec<CallerReport> = []
-        if requested.len() == 1 {
+        if n == 1 {
             items.push(std.json.decode<CallerReport>(text)?)
-        } else {
-            let batch = std.json.decode<CallerBatch>(text)?
-            if !batch.ok || batch.count != requested.len() || batch.items.len() != batch.count ||
-                !batch.missing.is_empty() { return "incomplete blood show --callers batch" }
-            items = move batch.items
+            return ""
         }
-        for i in 0..items.len() {
-            let report = items[i]
-            let dst = requested[i]
-            if report.target != nodes[dst].name || report.mode != "direct" || report.edges != "calls" ||
-                report.count != report.callers.len() { return "inconsistent blood show --callers result" }
-            for caller in report.callers {
-                if caller.depth != 1 || caller.file == "" || caller.name == "" { return "invalid direct caller record" }
-                if caller.kind != "fn" { continue }
-                let src = g.ids.lookup(dead_key(caller.file, caller.name)) ?? continue
-                if src == dst { continue }
-                g.neighbors[src].push(dst)
-                g.neighbors[dst].push(src)
-            }
-        }
+        let batch = std.json.decode<CallerBatch>(text)?
+        if !batch.ok || batch.count != n || batch.items.len() != batch.count ||
+            !batch.missing.is_empty() { return "incomplete blood show --callers batch" }
+        items = move batch.items
         ""
     } catch {
         std.json.Bad { .. } => "unexpected blood show --callers JSON",
     }
+}
+
+priv fn direct_report(report: CallerReport, target: str) -> bool {
+    report.target == target && report.mode == "direct" && report.edges == "calls" &&
+        report.count == report.callers.len()
+}
+
+// Add undirected edges between dead functions from one direct caller report.
+priv fn link_callers(report: CallerReport, dst: u64, nodes: [Unused], mut g: DeadGraph) -> str {
+    if !direct_report(report, nodes[dst].name) { return "inconsistent blood show --callers result" }
+    for caller in report.callers {
+        if caller.depth != 1 || caller.file == "" || caller.name == "" { return "invalid direct caller record" }
+        if caller.kind != "fn" { continue }
+        let src = g.ids.lookup(dead_key(caller.file, caller.name)) ?? continue
+        if src == dst { continue }
+        g.neighbors[src].push(dst)
+        g.neighbors[dst].push(src)
+    }
+    ""
+}
+
+fn caller_edges(text: str, nodes: [Unused], requested: [u64], mut g: DeadGraph) -> str {
+    let items: Vec<CallerReport> = []
+    let problem = caller_reports(text, requested.len(), mut items)
+    if problem != "" { return problem }
+    for i in 0..items.len() {
+        let error = link_callers(items[i], requested[i], nodes, mut g)
+        if error != "" { return error }
+    }
+    ""
 }
 
 fn chain_groups(nodes: [Unused], g: DeadGraph, mut out: Vec<Finding>) {
