@@ -5,3 +5,10 @@
 *.o
 *.obj
 .DS_Store
+node_modules/
+.cloudflare/
+cloudflare.config.ts
+package-lock.json
+package.json
+site/urubu.webp
+
