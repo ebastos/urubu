@@ -101,3 +101,38 @@ test "snapshot isolates a package subtree and removes source and store" {
         assert !std.sys.Fs.exists(owned)?
     }
 }
+
+test "snapshot_copy validates one blob and creates it exclusively" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("snapshot-copy")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let _ = snapshot_test_git(path, ["init", "-q"])?
+        std.sys.write_text("$path/blob", "namespace app\n")?
+        let oid = snapshot_test_git(path, ["hash-object", "-w", "blob"])?
+        std.sys.write_text("$path/bad", "Package { src: \"/tmp\" }")?
+        let bad = snapshot_test_git(path, ["hash-object", "-w", "bad"])?
+        let packages = Set.new<str>()
+        let dest = "$path/out"
+        let file = SnapshotFile { path: "a/main.blood", oid: oid.clone(), size: 14 }
+        assert snapshot_copy(path, dest, file, packages).is_empty()
+        assert std.sys.Fs.read_text("$dest/a/main.blood")? == "namespace app\n"
+        assert snapshot_copy(path, dest, file, packages) == "cannot create historical file: a/main.blood"
+        let short = SnapshotFile { path: "b.blood", oid: oid.clone(), size: 13 }
+        assert snapshot_copy(path, dest, short, packages) == "invalid historical blob: b.blood"
+        let manifest = SnapshotFile { path: "package.blood", oid: bad.clone(), size: 23 }
+        assert snapshot_copy(path, dest, manifest, packages) == "unsafe or unsupported historical manifest: package.blood"
+        assert !std.sys.Fs.exists("$dest/b.blood")? && !std.sys.Fs.exists("$dest/package.blood")?
+    }
+}
+
+test "snapshot_store creates parents and never overwrites a file" {
+    provide { std.sys.MemFs } {
+        assert snapshot_store("/dest", "a/b/main.blood", "fn f() {}").is_empty()
+        assert std.sys.Fs.read_text("/dest/a/b/main.blood")? == "fn f() {}"
+        assert snapshot_store("/dest", "a/b/main.blood", "x") == "cannot create historical file: a/b/main.blood"
+        assert std.sys.Fs.read_text("/dest/a/b/main.blood")? == "fn f() {}"
+        assert snapshot_store("/dest", "top.blood", "").is_empty()
+        assert std.sys.Fs.read_text("/dest/top.blood")? == ""
+    }
+}

@@ -195,18 +195,31 @@ priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs
         }
     }
     for file in files {
-        let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
-            ?? return "cannot read historical blob: ${file.path}"
-        if text.len() != file.size || text.contains("\0") { return "invalid historical blob: ${file.path}" }
-        let name = std.path.file_name(file.path) ?? return "invalid historical Git path"
-        if (name == "package.blood" || name == "workspace.blood" || name == "package.lock") &&
-            !snapshot_manifest(text, file.path, packages) {
-            return "unsafe or unsupported historical manifest: ${file.path}"
-        }
-        let path = std.path.join(dest, file.path)
-        let parent = std.path.parent(path) ?? return "invalid historical destination"
-        std.sys.Fs.make_dir_all(parent) ?? return "cannot create historical directory"
-        create_new_file(path, text) ?? return "cannot create historical file: ${file.path}"
+        let problem = snapshot_copy(root, dest, file, packages)
+        if !problem.is_empty() { return problem }
     }
+    ""
+}
+
+// Read one indexed blob, validate it and create it under dest without
+// overwriting an existing file.
+priv fn snapshot_copy(root: str, dest: str, file: SnapshotFile, packages: Set<str>) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
+        ?? return "cannot read historical blob: ${file.path}"
+    if text.len() != file.size || text.contains("\0") { return "invalid historical blob: ${file.path}" }
+    let name = std.path.file_name(file.path) ?? return "invalid historical Git path"
+    if (name == "package.blood" || name == "workspace.blood" || name == "package.lock") &&
+        !snapshot_manifest(text, file.path, packages) {
+        return "unsafe or unsupported historical manifest: ${file.path}"
+    }
+    snapshot_store(dest, file.path, text)
+}
+
+priv fn snapshot_store(dest: str, rel: str, text: str) -> str needs { std.sys.Fs } {
+    let path = std.path.join(dest, rel)
+    let parent = std.path.parent(path) ?? return "invalid historical destination"
+    std.sys.Fs.make_dir_all(parent) ?? return "cannot create historical directory"
+    create_new_file(path, text) ?? return "cannot create historical file: $rel"
     ""
 }
