@@ -7,6 +7,21 @@ reachability and dependency data with token-based source checks and optional
 Git analysis. It never runs the target application or its tests. The Blood
 toolchain can update its own project store during a scan.
 
+## Install
+
+Install the latest release for your platform:
+
+```sh
+curl -fsSL https://urubu.f-3.xyz/install.sh | sh
+```
+
+The installer supports Linux (x86_64, arm64), macOS (arm64) and Windows
+(x86_64, under Git Bash, MSYS2 or Cygwin). It verifies the archive against
+the release `SHA256SUMS.txt` and installs to `~/.local/bin`. Set
+`URUBU_VERSION` to pin a version or `URUBU_INSTALL_DIR` to choose another
+directory. Urubu still needs Blood on PATH. Release archives are also on
+[GitHub](https://github.com/ebastos/urubu/releases).
+
 ## Build and run
 
 Use Blood **0.0.25** on PATH. Git is needed for history and diff commands.
