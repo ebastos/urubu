@@ -298,19 +298,26 @@ priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mode: CompilerM
     ""
 }
 
+// Read every member manifest. .None means an unsupported or ambiguous
+// workspace: a manifest without a usable name or src, or a repeated name.
+priv fn dep_packages(root: str, dirs: [str]) -> Option<Vec<LocalPackage>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let packages: Vec<LocalPackage> = []
+    let names = Set.new<str>()
+    for dir in dirs {
+        let text = std.sys.Fs.read_text("$root/$dir/package.blood")?
+        let pkg = dep_package(dir, text) ?? return .None
+        if !names.insert(pkg.name.clone()) { return .None }
+        packages.push(move pkg)
+    }
+    .Some(packages)
+}
+
 fn dependency_findings(root: str, graph: Outline, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     try {
         if !std.sys.Fs.exists("$root/workspace.blood")? { return "" }
         let dirs = dep_directories(root, std.sys.Fs.read_text("$root/workspace.blood")?)?
         if dirs.len() < 2 { return "" }
-        let packages: Vec<LocalPackage> = []
-        let names = Set.new<str>()
-        for dir in dirs {
-            let text = std.sys.Fs.read_text("$root/$dir/package.blood")?
-            let pkg = dep_package(dir, text) ?? return ""
-            if !names.insert(pkg.name.clone()) { return "" }
-            packages.push(move pkg)
-        }
+        let packages = dep_packages(root, dirs)? ?? return ""
         let cache = Map.new<str, Vec<str>>()
         for owner in packages {
             if owner.entry == "" { continue }

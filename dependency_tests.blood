@@ -217,3 +217,21 @@ test "D006: workspace scan reports one unused member dependency and skips duplic
         assert dup.is_empty()
     }
 }
+
+test "D006: dep_packages reads members and refuses unnamed or repeated packages" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.create_dir("./app")?
+        std.sys.Fs.create_dir("./lib")?
+        std.sys.write_text("./app/package.blood", DEP_APP)?
+        std.sys.write_text("./lib/package.blood", DEP_LIB)?
+        let .Some(both) = dep_packages(".", ["app", "lib"])? else { assert false; return }
+        assert both.len() == 2 && both[0].name == "demo" && both[1].name == "helper" && both[1].dir == "lib"
+        let .Some(none) = dep_packages(".", [])? else { assert false; return }
+        assert none.is_empty()
+        assert dep_packages(".", ["app", "app"])?.is_none()
+        std.sys.write_text("./lib/package.blood", "Package { src: \"src\" }")?
+        assert dep_packages(".", ["app", "lib"])?.is_none()
+        let unreadable: Option<Option<Vec<LocalPackage>>> = try dep_packages(".", ["app", "missing"])
+        assert unreadable.is_none()
+    }
+}
