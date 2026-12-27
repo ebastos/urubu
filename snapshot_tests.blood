@@ -1,0 +1,103 @@
+namespace urubu
+
+test "snapshot accepts only bounded relative paths and full object IDs" {
+    assert snapshot_path("app 1/lib.blood")
+    for path in ["", ".", "..", "/a", "./a", "a/../b", "a//b", "a/", ".GIT/hooks", "a\\b", "c:x", "x\ny"] {
+        assert !snapshot_path(path)
+    }
+    assert snapshot_oid("0123456789abcdef0123456789abcdef01234567")
+    assert snapshot_oid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    assert !snapshot_oid("HEAD")
+    assert !snapshot_oid("0123456789abcdef0123456789abcdef0123456g")
+}
+
+test "snapshot bounds and validates NUL framed ls-tree output" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    let files: Vec<SnapshotFile> = []
+    let base = "100644 blob $id 10\tpackage.blood\0"
+    let src = "100755 blob $id 4194304\tdir a/main.blood\0"
+    let other = "100644 blob $id 0\tfoo.txt\0"
+    assert snapshot_index("$base$src$other", 40, mut files).is_empty()
+    assert files.len() == 2 && files[1].path == "dir a/main.blood"
+    for entry in ["", src, "100644 blob $id 0\tpackage.blood", "120000 blob $id 1\tlink\0",
+        "160000 commit $id -\tdep\0", "100644 blob $id 4194305\tpackage.blood\0",
+        "100644 blob $id 0\t../package.blood\0", "100644 blob bad 0\tpackage.blood\0",
+        "100644 blob $id 0\tPackage.blood\0", "100644 blob $id x\tpackage.blood\0"] {
+        let bad: Vec<SnapshotFile> = []
+        assert !snapshot_index(entry, 40, mut bad).is_empty()
+    }
+}
+
+test "snapshot refuses remote sources, compiler pins and escaping inputs" {
+    let packages = Set.new<str>()
+    let member = "app/package.blood"
+    assert snapshot_manifest("Package { name: \"a\", src: \".\" // note\n deps: [Dep { name: \"b\" }] }", member, packages)
+    assert snapshot_manifest("Workspace { members: [\"app\", \"pkg/*\"] }", "workspace.blood", packages)
+    assert snapshot_manifest("Lock { deps: [] }", "package.lock", packages)
+    assert snapshot_manifest("ffi: Ffi { symbols: [\"getpid\"] }", member, packages)
+    let local = "source: .Path { path: \"../lib\" }"
+    assert packages.insert("lib/package.blood")
+    assert !snapshot_manifest(local, member, packages)
+    assert packages.insert("workspace.blood")
+    assert snapshot_manifest(local, member, packages)
+    assert !snapshot_manifest(local, "package.blood", packages)
+    for bad in ["source: .Git {}", "source: .Blood", "path: \"../outside\"", "src: \"/tmp\"",
+        "path: \"../../lib\"", "src: \"../lib\"", "toolchain: \"0.0.20\"", "src: \"\\x2e\\x2e\"",
+        "ffi: Ffi { common: Link {} }", "members: [\"a/../../*\"]"] {
+        assert !snapshot_manifest(bad, member, packages)
+    }
+}
+
+fn snapshot_test_git(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, dir)
+    let search = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    cmd.env = .Some(["PATH=$search", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"])
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let out = std.sys.Process.run(cmd)?
+    out.stdout.trim()
+}
+
+test "snapshot isolates a package subtree and removes source and store" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("snapshot-test")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let root = "$path/app with spaces"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text("$path/outside.blood", "outside")?
+        std.sys.write_text("$root/package.blood", "Package { name: \"app\", src: \".\" }")?
+        std.sys.write_text("$root/package.lock", "Lock { deps: [] }")?
+        std.sys.write_text("$root/blood-lint.json", "{}")?
+        std.sys.write_text("$root/main.blood", "namespace app\n")?
+        std.sys.write_text("$root/ignored.txt", "ignored")?
+        let _ = snapshot_test_git(path, ["init", "-q"])?
+        let _ = snapshot_test_git(path, ["add", "."])?
+        let tree = snapshot_test_git(path, ["write-tree"])?
+        assert snapshot_oid(tree)
+        std.sys.write_text("$root/main.blood", "different")?
+        match snapshot_open(root, tree) {
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false },
+            .Ok(s) => {
+                let source = s.root.clone()
+                let store = s.store.clone()
+                let contents = std.sys.Fs.read_text(std.path.join(source, "main.blood")) ?? ""
+                let inputs = std.sys.Fs.list(source) ?? []
+                let made = try std.sys.Fs.make_dir_all(store)
+                assert snapshot_close(move s).is_empty()
+                assert made.is_ok() && contents == "namespace app\n" && inputs.len() == 4
+                assert !std.sys.Fs.exists(source)? && !std.sys.Fs.exists(store)?
+            },
+        }
+        std.sys.write_text("$root/package.blood", "Package { src: \"../outside\" }")?
+        let _ = snapshot_test_git(path, ["add", "."])?
+        let bad = snapshot_test_git(path, ["write-tree"])?
+        let scratch = std.r#test.TempDir.new_in(path, "failed-snapshot")?
+        let owned = std.r#test.TempDir.path(scratch)
+        match snapshot_populate(root, bad, move scratch) {
+            .Err(e) => assert e.contains("manifest"),
+            .Ok(s) => { let _ = snapshot_close(move s); assert false },
+        }
+        assert !std.sys.Fs.exists(owned)?
+    }
+}
