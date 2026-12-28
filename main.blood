@@ -7,7 +7,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
        urubu stats|report [PATH] [OPTIONS]
        urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
-       urubu review [PATH] [--base REV]
+       urubu review [PATH] [--base REV] [--staged]
        urubu impact SYMBOL [PATH] [--format human|json] [--limit N]
        urubu similar SYMBOL [PATH] | similar --changed-since REV [PATH]
        urubu init [PATH] | doctor | rules | explain RULE
@@ -23,6 +23,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --changed-since REV   Only files changed from a Git revision
   --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
+  --staged              Review the index: staged policy, sources and compiler data
   --limit N             Impact/similar result bound (200/100, maximum 1000)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
@@ -201,9 +202,9 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
 // growth metrics never enter the report, and the base defaults to HEAD.
 priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let rules = review_rules(policy)
-    if rules.is_empty() {
-        return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
+    let rules = match review_plan(policy) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
     }
     let tree = match history_tree(opts.root, opts.revision, true) {
         .Err(e) => return .Err(e),
@@ -253,6 +254,7 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
 
 priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
+    if opts.command == "review" && opts.staged { return cli_staged_scan(opts) }
     let policy = match cli_policy(opts, config_path)? {
         .Err(e) => return cli_error(e),
         .Ok(p) => p,

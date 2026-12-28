@@ -54,20 +54,24 @@ fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process }
     std.sys.Process.run_status(cmd)?
 }
 
-fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    if !mode.previous && !mode.compare { return run_blood(root, args)? }
+fn compiler_compare_command(root: str, args: [str], mode: CompilerMode) -> std.sys.Command {
     let cmd = std.sys.command(mode.executable)
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
     cmd.env = .Some(["PATH=${mode.search_path}", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"])
     std.sys.arg(mut cmd, "--frozen")
-    if mode.previous {
+    if mode.previous || mode.isolated {
         // The snapshot owns its parent directory. Never share the live store
         // or permit historical manifests to install or dispatch a toolchain.
         for arg in ["--db", "../urubu-store"] { std.sys.arg(mut cmd, arg) }
     }
     for arg in args { std.sys.arg(mut cmd, arg) }
-    std.sys.Process.run_status(cmd)?
+    cmd
+}
+
+fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    if !mode.previous && !mode.compare && !mode.isolated { return run_blood(root, args)? }
+    std.sys.Process.run_status(compiler_compare_command(root, args, mode))?
 }
 
 priv fn compiler_error(verb: str, out: std.sys.Output) -> str {
@@ -80,6 +84,7 @@ struct CompilerMode {
     search_path: str = "",
     previous: bool = false,
     compare: bool = false,
+    isolated: bool = false,
     chains: bool = false,
     dependencies: bool = false,
 }
@@ -97,16 +102,28 @@ pub fn collect_selected(root: str, policy: Policy, family: str, compare: bool, m
     collect_selected_graph(root, policy, family, compare, mut findings, mut evidence)
 }
 
-/// Current compiler inventory plus the validated graph and outline definitions
-/// shared by historical comparisons.
-pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: bool,
-    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn compiler_mode_for(policy: Policy, family: str, compare: bool, isolated: bool) -> CompilerMode {
     let dead_rules = family == "" || family == "D"
-    compiler_collect(root, CompilerMode {
+    CompilerMode {
         compare: compare,
+        isolated: isolated,
         chains: dead_rules && matches_rule(policy, "D003"),
         dependencies: dead_rules && matches_rule(policy, "D006"),
-    }, mut findings, mut evidence)
+    }
+}
+
+/// Current compiler inventory plus the validated graph used by H011.
+pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: bool,
+    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compiler_collect(root, compiler_mode_for(policy, family, compare, false), mut findings, mut evidence)
+}
+
+/// Current compiler evidence for an index snapshot. Its store is inside the
+/// snapshot parent, so staged scans cannot touch the live checkout's store.
+pub fn collect_staged_graph(root: str, policy: Policy, family: str,
+    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compiler_collect(root, compiler_mode_for(policy, family, true, true), mut findings, mut evidence)
 }
 
 /// Blood lint exits 1 when it reports findings; that run is usable only
@@ -119,7 +136,7 @@ priv fn lint_usable(lint: std.sys.Output) -> bool {
 fn resolved_compiler_mode(options: CompilerMode) -> Result<CompilerMode, str>
     needs { std.sys.Fs, std.sys.Env } {
     let mode = options.clone()
-    if mode.compare || mode.previous {
+    if mode.compare || mode.previous || mode.isolated {
         mode.executable = std.sys.which("blood", .BinaryOnly) ?? return .Err("cannot locate blood on PATH")
         if !mode.executable.starts_with("/") { return .Err("comparison requires an absolute blood executable path") }
         mode.search_path = std.sys.Env.var("PATH") ?? ""
@@ -149,7 +166,7 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
             .Ok(pair) => pair,
             .Err(reason) => return reason,
         }
-        if mode.compare || mode.previous {
+        if mode.compare || mode.previous || mode.isolated {
             decode_reports_graph(root, graph, lint, mode, mut findings, mut evidence)
         } else {
             decode_reports(root, graph, lint, mode, mut findings)

@@ -16,6 +16,7 @@ struct Cli {
     target: str = "",
     limit: u64 = 0,
     compare: bool = false,
+    staged: bool = false,
     quiet: bool = false,
     gate_explicit: bool = false,
 }
@@ -114,6 +115,7 @@ priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
             },
             "--quiet" | "-q" => opts.quiet = true,
             "--compare" => opts.compare = true,
+            "--staged" => opts.staged = true,
             "--no-color" => {},
             _ => {
                 let problem = read_value(mut opts, args, mut i)
@@ -195,8 +197,15 @@ priv fn family_select_problem(command: str, select: str) -> str {
     ""
 }
 
-priv fn validate_command(opts: Cli) -> str {
+priv fn validate_command_modes(opts: Cli) -> str {
     if opts.command != "review" && opts.base != "" { return "--base applies only to review" }
+    if opts.command != "review" && opts.staged { return "--staged applies only to review" }
+    ""
+}
+
+priv fn validate_command(opts: Cli) -> str {
+    let modes = validate_command_modes(opts)
+    if modes != "" { return modes }
     if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
         return "expected one Git revision, not an option or range"
     }
@@ -253,6 +262,14 @@ priv fn review_rules(policy: Policy) -> Vec<str> {
         if matches_rule(policy, id) { rules.push(id.clone()) }
     }
     rules
+}
+
+fn review_plan(policy: Policy) -> Result<Vec<str>, str> {
+    let rules = review_rules(policy)
+    if rules.is_empty() {
+        return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
+    }
+    .Ok(rules)
 }
 
 fn parse_cli(args: Vec<str>) -> Result<Cli, str> {

@@ -321,3 +321,12 @@ default match limit is 100 (maximum 1000). JSON has one `matches` array with
 `left`/`right` locations and match evidence, plus truncation metadata; it has
 no duplicate findings or flat location fields. See
 [docs/similar.md](docs/similar.md) for match bounds and failure behavior.
+
+## Staged reviews
+
+`urubu review --staged [--base REV]` reviews the exact stage-zero Git index:
+staged sources, `urubu.json`, suppression comments and compiler evidence. It
+never checks out files, runs filters, changes the index or reads unstaged edits
+or untracked files. Unmerged entries, symlinks/gitlinks and unsafe manifests are
+analysis errors. See [docs/staged.md](docs/staged.md) for scope, limits and
+failure behavior.

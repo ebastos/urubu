@@ -1,0 +1,171 @@
+namespace urubu
+
+test "CLI review --staged is review-only and keeps base and default gate" {
+    let .Ok(a) = parse_cli(["review", "--staged"]) else { assert false; return }
+    assert a.command == "review" && a.staged && a.revision == "HEAD" && a.gate == "warning"
+    let .Ok(b) = parse_cli(["review", "sub", "--staged", "--base", "HEAD~1"]) else { assert false; return }
+    assert b.root == "sub" && b.staged && b.base == "HEAD~1" && b.revision == "HEAD~1"
+    let .Ok(c) = parse_cli(["review", "--staged", "--fail-on", "error"]) else { assert false; return }
+    assert c.gate == "error"
+    assert parse_cli(["check", "--staged"]).is_err()
+    assert parse_cli(["diff", "HEAD", "--staged"]).is_err()
+    assert parse_cli(["--staged"]).is_err()
+    assert parse_cli(["review", "--staged", "--changed-since", "HEAD"]).is_err()
+}
+
+test "staged index parser accepts only regular stage-zero blobs" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    let listing = "100644 $id 0\tpackage.blood\0100755 $id 0\tdir/main.blood\0"
+    let .Ok(entries) = staged_parse_index(listing) else { assert false; return }
+    assert entries.len() == 2
+    assert entries[0].path == "package.blood" && entries[0].oid == id
+    assert entries[1].path == "dir/main.blood"
+    for bad in [
+        "100644 $id 1\tpackage.blood\0",
+        "100644 $id 2\tpackage.blood\0",
+        "120000 $id 0\tlink.blood\0",
+        "160000 $id 0\tdep\0",
+        "100644 $id 0\t../escape.blood\0",
+        "100644 $id 0\t.git/config\0",
+        "100644 bad 0\tpackage.blood\0",
+        "100644 $id\tpackage.blood\0",
+        "100644 $id 0\tpackage.blood",
+        "100644 $id 0\tPackage.blood\0extra",
+    ] {
+        assert staged_parse_index(bad).is_err()
+    }
+}
+
+test "staged inputs include root policy and reject ambiguous Blood names" {
+    assert staged_input("urubu.json") == .Ok(true)
+    assert staged_input("main.blood") == .Ok(true)
+    assert staged_input("nested/package.blood") == .Ok(true)
+    assert staged_input("README.md") == .Ok(false)
+    assert staged_input("nested/urubu.json") == .Ok(false)
+    assert staged_input("nested/Urubu.json").is_err()
+    assert staged_input("Main.blood") == .Ok(true)
+    assert staged_input("main.BLOOD").is_err()
+    assert staged_input("Package.lock").is_err()
+}
+
+test "staged size metadata is ordered, exact and bounded by the inventory" {
+    let a = "0123456789abcdef0123456789abcdef01234567"
+    let b = "1111111111111111111111111111111111111111"
+    let files = [
+        SnapshotFile { path: "a.blood", oid: a.clone(), size: 0 },
+        SnapshotFile { path: "b.blood", oid: b.clone(), size: 0 },
+    ]
+    let .Ok(sizes) = staged_parse_sizes("$a blob 12\n$b blob 0\n", files) else { assert false; return }
+    assert sizes.len() == 2 && sizes[0] == 12 && sizes[1] == 0
+    for bad in [
+        "$a blob 12\n",
+        "$a blob 12\n$b nope 0\n",
+        "$a blob 12\n$b blob x\n",
+        "$b blob 0\n$a blob 12\n",
+        "$a blob 12\n$b blob 0",
+        "$a blob 12\n$b blob 0\n$a blob 12\n",
+    ] {
+        assert staged_parse_sizes(bad, files).is_err()
+    }
+}
+
+test "staged packages mirror snapshot manifest validation" {
+    let id = "0123456789abcdef0123456789abcdef01234567"
+    let files = [
+        SnapshotFile { path: "package.blood", oid: id.clone(), size: 0 },
+        SnapshotFile { path: "workspace.blood", oid: id.clone(), size: 0 },
+        SnapshotFile { path: "app/package.blood", oid: id.clone(), size: 0 },
+        SnapshotFile { path: "main.blood", oid: id.clone(), size: 0 },
+    ]
+    let packages = staged_packages(files)
+    assert packages.contains("workspace.blood")
+    assert packages.contains("app/package.blood")
+    assert !packages.contains("package.blood")
+}
+
+test "staged snapshot reads index blobs and policy rather than broken worktree files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("staged-index")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let root = "$path/app"
+        std.sys.Fs.make_dir_all(root)?
+        let staged_main = "namespace app\n\nfn staged() -> u64 { 1 }\n"
+        let staged_policy = "{\"rules\":{\"H001\":\"off\"}}\n"
+        std.sys.write_text("$root/package.blood", "Package { name: \"app\", src: \".\" }\n")?
+        std.sys.write_text("$root/main.blood", staged_main)?
+        std.sys.write_text("$root/urubu.json", staged_policy)?
+        std.sys.write_text("$root/notes.txt", "not an input\n")?
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        let _ = snapshot_test_git(root, ["add", "."])?
+        // The worktree is deliberately broken and has an untracked source.
+        std.sys.write_text("$root/main.blood", "this is not Blood\n")?
+        std.sys.write_text("$root/urubu.json", "{\n")?
+        std.sys.write_text("$root/untracked.blood", "namespace app\n")?
+        let index = match staged_inventory(root) {
+            .Ok(v) => v,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        assert index.paths.contains("main.blood") && index.paths.contains("notes.txt")
+        assert !index.paths.contains("untracked.blood")
+        assert index.files.len() == 3
+        let snap = match staged_open(root, index.files.view_of()) {
+            .Ok(s) => s,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        let staged_root = snap.root.clone()
+        defer { let _ = snapshot_close(move snap) }
+        assert std.sys.Fs.read_text("$staged_root/main.blood")? == staged_main
+        assert std.sys.Fs.read_text("$staged_root/urubu.json")? == staged_policy
+        assert !std.sys.Fs.exists("$staged_root/untracked.blood")?
+        let .Ok(policy) = cli_policy(Cli { command: "review", revision: "HEAD" }, "$staged_root/urubu.json")?
+            else { assert false; return }
+        assert !matches_rule(policy, "H001")
+    }
+}
+
+test "staged populate cleans its isolated directory when the index manifest is unsafe" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("staged-fail")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let root = "$path/repo"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text("$root/package.blood", "Package { src: \"/tmp\" }")?
+        std.sys.write_text("$root/main.blood", "namespace app\n")?
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        let _ = snapshot_test_git(root, ["add", "."])?
+        let index = match staged_inventory(root) {
+            .Ok(v) => v,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        let scratch = std.r#test.TempDir.new_in(path, "failed-staged")?
+        let owned = std.r#test.TempDir.path(scratch)
+        match staged_populate(root, index.files.view_of(), move scratch) {
+            .Err(e) => assert e.contains("manifest"),
+            .Ok(s) => { let _ = snapshot_close(move s); assert false },
+        }
+        assert !std.sys.Fs.exists(owned)?
+    }
+}
+
+test "staged rename scope uses bounded Git reads and records index renames" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("staged-rename")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let root = "$path/repo"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text("$root/package.blood", "Package { name: \"app\", src: \".\" }\n")?
+        std.sys.write_text("$root/old.blood", "namespace app\n")?
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        let _ = snapshot_test_git(root, ["add", "."])?
+        let tree = snapshot_test_git(root, ["write-tree"])?
+        let _ = snapshot_test_git(root, ["mv", "old.blood", "new.blood"])?
+        let scope = ComparisonScope {}
+        let problem = staged_scope(root, tree, ["package.blood", "new.blood"], mut scope)
+        assert problem.is_empty()
+        assert scope.tracked.contains("package.blood") && scope.tracked.contains("new.blood")
+        assert scope.renames.lookup("old.blood") == .Some("new.blood")
+    }
+}

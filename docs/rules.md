@@ -205,7 +205,7 @@ evidence is an analysis error, not a clean result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003/H008-H015/H016/H017 family as `diff --compare`) against one base
+rules (the same H001-H003 and H008-H017 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
@@ -218,3 +218,15 @@ is intersected with Urubu's ordinary lexical inventory, so ignored files,
 symlinks, manifests, hidden paths and build output are not analyzed. Ordinary
 `diff` and `check --changed-since` retain their tracked-only scope. Review
 never stages files and does not run the target application.
+
+## Staged review scope
+
+`review --staged` uses the same `historical_ids()` regression family and review
+gates as working-tree review, but its current inventory comes from the
+stage-zero Git index. Sources, suppression comments, the root `urubu.json` and
+compiler graph evidence are read from one private temporary snapshot; unstaged
+and untracked files are excluded. `--base` is resolved once in the original
+repository. H011 uses the validated graph captured from that staged snapshot,
+not a graph reconstructed from formatted findings. Staged review reports a
+configuration, Git, compiler, validation or cleanup failure instead of a clean
+result.

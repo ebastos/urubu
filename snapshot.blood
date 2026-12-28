@@ -18,20 +18,34 @@ fn snapshot_open(root: str, tree: str) -> Result<Snapshot, str> needs { std.sys.
     snapshot_populate(root, tree, move dir)
 }
 
-fn snapshot_populate(root: str, tree: str, move dir: std.r#test.TempDir) -> Result<Snapshot, str>
-    needs { std.sys.Fs, std.sys.Process } {
+// Build the isolated source/store pair and fence compiler workspace discovery
+// before it can reach an unrelated workspace above TMPDIR.
+fn snapshot_prepare(move dir: std.r#test.TempDir, label: str) -> Result<Snapshot, str> needs { std.sys.Fs } {
     let path = std.r#test.TempDir.path(dir)
     let snap = Snapshot { root: "$path/source", store: "$path/urubu-store", dir: move dir }
-    // Stop compiler workspace discovery before reaching an unrelated
-    // workspace above TMPDIR. This parent never claims the source package.
     let fence = try create_new_file("$path/workspace.blood", "Workspace { members: [] }\n")
-    let problem = if fence.is_ok() { snapshot_fill(root, tree, snap.root) } else { "cannot isolate historical workspace" }
-    if !problem.is_empty() {
-        let cleanup = snapshot_close(move snap)
-        if !cleanup.is_empty() { return .Err("$problem; $cleanup") }
-        return .Err(move problem)
+    if fence.is_ok() { return .Ok(move snap) }
+    let cleanup = snapshot_close(move snap)
+    let problem = "cannot isolate $label workspace"
+    if cleanup.is_empty() { return .Err(problem) }
+    .Err("$problem; $cleanup")
+}
+
+fn snapshot_settle(move snap: Snapshot, problem: str) -> Result<Snapshot, str> needs { std.sys.Fs } {
+    if problem.is_empty() { return .Ok(move snap) }
+    let cleanup = snapshot_close(move snap)
+    if cleanup.is_empty() { return .Err(problem.clone()) }
+    .Err("$problem; $cleanup")
+}
+
+fn snapshot_populate(root: str, tree: str, move dir: std.r#test.TempDir) -> Result<Snapshot, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    let snap = match snapshot_prepare(move dir, "historical") {
+        .Err(e) => return .Err(e),
+        .Ok(s) => s,
     }
-    .Ok(move snap)
+    let problem = snapshot_fill(root, tree, snap.root)
+    snapshot_settle(move snap, problem)
 }
 
 priv fn snapshot_git_cmd(root: str, args: [str]) -> std.sys.Command {

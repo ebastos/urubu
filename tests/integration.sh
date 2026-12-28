@@ -192,4 +192,89 @@ json H004
 expect 0 check "$churn" --format json --fail-on never
 json
 
+
+# review --staged reads the index and staged policy even when the worktree
+# is broken. It must leave HEAD, the index and worktree bytes alone.
+staged="$tmp/staged project"
+mkdir "$staged"
+git -C "$staged" init -q
+git -C "$staged" config user.name Fixture
+git -C "$staged" config user.email fixture@example.invalid
+cp tests/package.txt "$staged/package.blood"
+cp tests/advanced/before.txt "$staged/main.blood"
+cp tests/advanced/stable.txt "$staged/stable.blood"
+cp tests/advanced/tested_tests.txt "$staged/tested_tests.blood"
+git -C "$staged" add .
+git -C "$staged" commit -qm base
+cp tests/advanced/after.txt "$staged/main.blood"
+git -C "$staged" add main.blood
+cp tests/broken.txt "$staged/main.blood"
+head_before=$(git -C "$staged" rev-parse HEAD)
+index_before=$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)
+expect 1 review "$staged" --staged --format json
+json H001 H002 H003 H008
+expect 2 review "$staged" --format json
+test "$head_before" = "$(git -C "$staged" rev-parse HEAD)"
+test "$index_before" = "$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)"
+cmp tests/broken.txt "$staged/main.blood"
+
+# Staged policy wins over a different valid worktree policy and over broken
+# unstaged configuration. Explicit --config remains a filesystem override.
+printf '%s\n' '{"rules":{"H001":"off"}}' >"$staged/urubu.json"
+git -C "$staged" add urubu.json
+printf '%s\n' '{"rules":{"H001":"off","H002":"off","H003":"off"}}' >"$staged/urubu.json"
+index_before=$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)
+expect 1 review "$staged" --staged --format json
+json H002 H003 H008 H015
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const f = doc.findings.find(f => f.rule === "H015");
+    assert(f && f.path === "urubu.json" && f.symbol === "H001");
+' <"$tmp/out"
+printf '{\n' >"$staged/urubu.json"
+expect 1 review "$staged" --staged --format json
+json H002 H003 H008 H015
+test "$head_before" = "$(git -C "$staged" rev-parse HEAD)"
+test "$index_before" = "$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)"
+
+# An alternate index (as used by Git hooks) is honored without touching the
+# repository's real index.
+alternate="$tmp/alternate.index"
+cp "$staged/.git/index" "$alternate"
+before_blob=$(git -C "$staged" hash-object -w "$PWD/tests/advanced/before.txt")
+GIT_INDEX_FILE="$alternate" git -C "$staged" update-index --cacheinfo "100644,$before_blob,main.blood"
+GIT_INDEX_FILE="$alternate" git -C "$staged" update-index --force-remove urubu.json
+real_index=$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)
+export GIT_INDEX_FILE="$alternate"
+expect 0 review "$staged" --staged --format json
+json
+unset GIT_INDEX_FILE
+test "$real_index" = "$(git -C "$staged" --no-optional-locks ls-files --stage -z | git hash-object --stdin)"
+
+# Unsupported index entries are analysis errors, never a clean scan.
+ln -s main.blood "$staged/link.blood"
+git -C "$staged" add link.blood
+expect 2 review "$staged" --staged --format json
+grep -q 'unsupported staged Git entry' "$tmp/err"
+git -C "$staged" rm -q --cached link.blood
+rm "$staged/link.blood"
+
+conflict="$tmp/staged-conflict"
+mkdir "$conflict"
+git -C "$conflict" init -q
+git -C "$conflict" config user.name Fixture
+git -C "$conflict" config user.email fixture@example.invalid
+cp tests/package.txt "$conflict/package.blood"
+cp tests/main.txt "$conflict/main.blood"
+git -C "$conflict" add .
+git -C "$conflict" commit -qm base
+oid=$(git -C "$conflict" rev-parse HEAD:main.blood)
+printf '100644 %s 1\tconflict.blood\n100644 %s 2\tconflict.blood\n' "$oid" "$oid" \
+    | git -C "$conflict" update-index --index-info
+conflict_index=$(git -C "$conflict" --no-optional-locks ls-files --stage -z | git hash-object --stdin)
+expect 2 review "$conflict" --staged --format json
+grep -q 'unmerged Git index entry' "$tmp/err"
+test "$conflict_index" = "$(git -C "$conflict" --no-optional-locks ls-files --stage -z | git hash-object --stdin)"
+
 echo "Urubu integration checks passed"

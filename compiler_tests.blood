@@ -109,6 +109,25 @@ test "compiler: definition findings order and wrapper boundary" {
     assert plain.len() == 8 && plain.filter { f => f.rule == "M001" }.is_empty()
 }
 
+test "compiler: isolated modes pin the store inside the snapshot parent" {
+    let mode = CompilerMode {
+        executable: "/opt/blood/bin/blood", search_path: "/usr/bin", compare: true, isolated: true,
+    }
+    let cmd = compiler_compare_command("/tmp/urubu-staged/source", ["map", "--outline"], mode)
+    assert cmd.program == "/opt/blood/bin/blood"
+    assert cmd.cwd == "/tmp/urubu-staged/source"
+    assert cmd.args.len() == 6
+    assert cmd.args[0] == "--json" && cmd.args[1] == "--frozen"
+    assert cmd.args[2] == "--db" && cmd.args[3] == "../urubu-store"
+    assert cmd.args[4] == "map" && cmd.args[5] == "--outline"
+    let historical = compiler_compare_command("/tmp/urubu-history/source", ["lint"],
+        CompilerMode { executable: "/opt/blood/bin/blood", search_path: "/usr/bin", previous: true })
+    assert historical.args.len() == 5 && historical.args[2] == "--db" && historical.args[4] == "lint"
+    let live = compiler_compare_command("/repo", ["map"],
+        CompilerMode { executable: "/opt/blood/bin/blood", search_path: "/usr/bin", compare: true })
+    assert live.args.len() == 3 && !live.args.contains("--db")
+}
+
 test "compiler: lint output is usable on success or findings with a report" {
     let report = "{\"schema_version\":1}"
     assert lint_usable(std.sys.Output { status: .Code { code: 0 }, stdout: "", stderr: "" })
