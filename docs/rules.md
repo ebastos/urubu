@@ -256,3 +256,26 @@ severity/limit changes that would look like fixes, are errors rather than a
 clean comparison. This includes H015 policy history: verify rechecks the
 recorded configuration path and text, so an added suppression, relaxed rule or
 new exclusion cannot be presented as a resolved finding.
+
+### Grouped evidence
+
+`review` defaults to `--format grouped`; `--format json` remains the stable v1
+contract and `--format json-v2` exposes the grouped model. Groups combine
+unambiguous same-location evidence without parsing messages, order blockers
+and regressions first, and keep full gate totals when `--limit` truncates the
+display. `--limit` is accepted only for `grouped`/`json-v2` scans and for the
+`impact` and `similar` query commands; other formats reject it.
+
+Grouped coverage distinguishes the current scope: working-tree `review` covers
+tracked files plus nonignored untracked Blood sources, `review --staged` covers
+only the stage-zero index, and Git-scoped `diff`/`hotspots` cover tracked paths
+only. Coverage notes describe these limits rather than claiming a clean or
+complete result.
+
+Historical findings carry structured `before`/`after` values where meaningful:
+H001/H009 complexity endpoints, H002/H010 redundant-copy counts, H006/H007
+line/export counts, plus state transitions for H003/H008/H016. H012-H017 keep
+their identifiers, regression markers, provenance and rule guidance in the
+grouped model. H010 and H016 also expose related clone locations; D003 exposes
+dead-chain member locations and R001-R004 expose clone origins. See
+[grouped reports](grouped.md) for field and omission semantics.

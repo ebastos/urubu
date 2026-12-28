@@ -5,7 +5,7 @@ namespace urubu
 struct SimilarityPage {
     anchors: Map<u64, u64> = Map.new()
     grams: Vec<Vec<u64>> = []
-    origins: Vec<str> = []
+    origins: Vec<CloneOrigin> = []
     size: u64 = 0
 }
 
@@ -67,9 +67,9 @@ priv fn dice_percent(a: [u64], b: [u64]) -> u64 {
     common * 200 / total
 }
 
-priv fn similar_origin(index: SimilarityIndex, grams: Vec<u64>, seeds: Vec<u64>) -> (u64, str) {
+priv fn similar_origin(index: SimilarityIndex, grams: Vec<u64>, seeds: Vec<u64>) -> (u64, CloneOrigin) {
     let best: u64 = 0
-    let origin = ""
+    let origin = CloneOrigin {}
     for seed in seeds {
         if index.recent.anchors.lookup(seed) is .Some(i) {
             let score = dice_percent(grams, index.recent.grams[i])
@@ -101,8 +101,8 @@ fn similar_body(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceTo
     let line = ts[h.start].line
     if score >= 90 {
         findings.push(Finding { rule: "R004", path: path.clone(), line: line, column: ts[h.start].column,
-            symbol: h.name.clone(), message: "$score% similar five-token sequences to $origin",
-            severity: "info", actual: score, limit: 0 })
+            symbol: h.name.clone(), message: "$score% similar five-token sequences to ${clone_origin_text(origin)}",
+            severity: "info", actual: score, limit: 0, related: [clone_origin_location(origin)] })
     }
     if index.recent.size + grams.len() > 262144 {
         index.older = std.mem.replace(mut index.recent, SimilarityPage {})
@@ -110,5 +110,6 @@ fn similar_body(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceTo
     for seed in seeds { index.recent.anchors.insert(seed, index.recent.grams.len()) }
     index.recent.size += grams.len()
     index.recent.grams.push(move grams)
-    index.recent.origins.push("$path:$line (${h.name})")
+    index.recent.origins.push(CloneOrigin { path: path.clone(), line: line,
+        column: ts[h.start].column, symbol: h.name.clone() })
 }

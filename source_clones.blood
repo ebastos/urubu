@@ -1,11 +1,29 @@
 namespace urubu
 
+struct CloneOrigin {
+    path: str = ""
+    line: u64 = 0
+    column: u64 = 0
+    symbol: str = ""
+    // Internal similarity-index identity; source-origin constructors leave it unset.
+    id: u64 = u64.MAX
+}
+
+fn clone_origin_text(origin: CloneOrigin) -> str {
+    "${origin.path}:${origin.line} (${origin.symbol})"
+}
+
+fn clone_origin_location(origin: CloneOrigin) -> RelatedLocation {
+    RelatedLocation { path: origin.path.clone(), line: origin.line, column: origin.column,
+        symbol: origin.symbol.clone(), kind: "clone-origin" }
+}
+
 struct SourceClones {
     similar: SimilarityIndex = SimilarityIndex {}
     floor: u64 = 49
     short_max: u64 = 49
-    exact: Map<str, str> = Map.new()
-    renamed: Map<str, str> = Map.new()
+    exact: Map<str, CloneOrigin> = Map.new()
+    renamed: Map<str, CloneOrigin> = Map.new()
 }
 
 priv fn clone_keyword(v: str) -> bool {
@@ -83,15 +101,17 @@ priv fn clone_eligibility(clones: SourceClones, ts: Vec<SourceToken>, start: u64
     .Some(CloneEligibility { short, regular })
 }
 
-priv fn clone_finding(path: str, h: SourceHeader, at: SourceToken, count: u64, rule: str, first: str) -> Finding {
+priv fn clone_finding(path: str, h: SourceHeader, at: SourceToken, count: u64, rule: str,
+    first: CloneOrigin) -> Finding {
+    let related: Vec<RelatedLocation> = [clone_origin_location(first)]
     if rule == "R003" {
         return Finding { rule: "R003", path: path.clone(), line: at.line, column: at.column,
-            symbol: h.name.clone(), message: "Identical short implementation ($count tokens); first occurrence $first",
-            severity: "info", actual: 0, limit: 0 }
+            symbol: h.name.clone(), message: "Identical short implementation ($count tokens); first occurrence ${clone_origin_text(first)}",
+            severity: "info", actual: 0, limit: 0, related: related }
     }
     Finding { rule: rule.clone(), path: path.clone(), line: at.line, column: at.column,
-        symbol: h.name.clone(), message: "Duplicate function body in tokens; first occurrence $first",
-        severity: "warning", actual: count, limit: 49 }
+        symbol: h.name.clone(), message: "Duplicate function body in tokens; first occurrence ${clone_origin_text(first)}",
+        severity: "warning", actual: count, limit: 49, related: related }
 }
 
 priv fn regular_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,
@@ -102,7 +122,8 @@ priv fn regular_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<S
         findings.push(clone_finding(path, h, at, stats.end - h.open - 1, "R002", first))
         return
     }
-    clones.renamed.insert(move renamed, "$path:${at.line} (${h.name})")
+    clones.renamed.insert(move renamed, CloneOrigin { path: path.clone(), line: at.line,
+        column: at.column, symbol: h.name.clone() })
     similar_body(path, h, stats, ts, mut clones.similar, mut findings)
 }
 
@@ -118,6 +139,7 @@ fn source_clones(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceT
         findings.push(clone_finding(path, h, at, stats.end - start, rule, first))
         return
     }
-    clones.exact.insert(move exact, "$path:${at.line} (${h.name})")
+    clones.exact.insert(move exact, CloneOrigin { path: path.clone(), line: at.line,
+        column: at.column, symbol: h.name.clone() })
     if eligible.regular { regular_clones(path, h, stats, ts, mut clones, mut findings) }
 }

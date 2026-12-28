@@ -13,7 +13,8 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu similar SYMBOL [PATH] | similar --changed-since REV [PATH]
        urubu init [PATH] | doctor | rules | explain RULE
 
-  --format human|json|markdown|sarif|html
+  --format human|json|json-v2|grouped|markdown|sarif|html
+                          (review default: grouped; other commands: human)
   --output, -o FILE     Write a new report file instead of printing it
   --select IDS          Comma-separated rule IDs or family prefixes
   --ignore IDS          Exclude rules or families
@@ -26,7 +27,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
   --save FILE           Save a new review snapshot for verify (review only)
-  --limit N             Impact/similar result bound (200/100, maximum 1000)
+  --limit N             Grouped result bound (0: all); impact/similar (200/100, max 1000)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
   --version, -V         Show version
@@ -263,10 +264,10 @@ priv fn cli_write_baseline(opts: Cli, findings: Vec<Finding>) needs { std.sys.Fs
     else { create_new_file(path, encode_baseline(findings))? }
 }
 
-priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str) -> u8
+priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str, git_used: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if opts.command == "stats" {
-        cli_emit(opts, render(filter_metrics(policy, ready), opts.format))?
+        cli_emit(opts, render_for(opts, filter_metrics(policy, ready), git_used))?
         return 0
     }
     let findings = match filter_findings(policy, ready, baseline) {
@@ -277,8 +278,15 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
         cli_write_baseline(opts, findings)?
         return 0
     }
-    if !opts.quiet || opts.output != "" { cli_emit(opts, render(findings, opts.format))? }
+    if !opts.quiet || opts.output != "" { cli_emit(opts, render_for(opts, findings, git_used))? }
     if cli_fails(findings, opts.gate) { 1 } else { 0 }
+}
+
+priv fn render_for(opts: Cli, findings: Vec<Finding>, git_used: bool) -> str {
+    if opts.format == "grouped" || opts.format == "json-v2" {
+        return render_grouped(opts, findings, opts.format, git_used)
+    }
+    render(findings, opts.format)
 }
 
 priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
@@ -300,7 +308,7 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
     let selected = cli_selected(opts, policy, config_path, config, baseline)
     match selected {
         .Err(e) => cli_error(e),
-        .Ok(ready) => cli_report(opts, policy, ready, baseline)?,
+        .Ok(ready) => cli_report(opts, policy, ready, baseline, cli_churn(opts, policy) || opts.revision != "")?,
     }
 }
 

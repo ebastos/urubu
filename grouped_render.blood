@@ -1,0 +1,123 @@
+namespace urubu
+
+priv fn text_safe(text: str) -> str {
+    let encoded = std.json.encode(text)
+    encoded[1..encoded.len() - 1].clone()
+}
+
+priv fn text_location(path: str, line: u64, column: u64) -> str {
+    if line > 0 && column > 0 { "${path}:${line}:${column}" }
+    else if line > 0 { "${path}:${line}" }
+    else { path.clone() }
+}
+
+priv fn optional_metric(actual: Option<u64>, limit: Option<u64>) -> str {
+    if actual is .Some(a) {
+        let max = if limit is .Some(l) { l } else { 0u64 }
+        return " (actual $a, limit $max)"
+    }
+    ""
+}
+
+priv fn evidence_metric(e: GroupEvidence) -> str {
+    optional_metric(e.actual, e.limit)
+}
+
+priv fn related_text(location: RelatedLocation) -> str {
+    let at = text_location(location.path, location.line, location.column)
+    let name = if location.symbol.is_empty() { "" } else { " ${location.symbol}" }
+    "$at$name (${location.kind})"
+}
+
+priv fn scope_text(scope: GroupScope) -> str {
+    let out = scope.command.clone()
+    if !scope.root.is_empty() { out.push(" ${scope.root}") }
+    if !scope.revision.is_empty() { out.push(" revision=${scope.revision}") }
+    if scope.compare { out.push(" compare") }
+    if scope.changed_only { out.push(" changed-only") }
+    if !scope.family.is_empty() { out.push(" family=${scope.family}") }
+    if !scope.select.is_empty() { out.push(" select=${scope.select}") }
+    if !scope.ignore.is_empty() { out.push(" ignore=${scope.ignore}") }
+    if !scope.severity.is_empty() { out.push(" severity=${scope.severity}") }
+    out.push(" gate=${scope.gate}")
+    if scope.baseline { out.push(" baseline") }
+    out
+}
+
+priv fn coverage_text(coverage: GroupCoverage) -> str {
+    let out = "compiler, lexical"
+    if coverage.git { out.push(", git") }
+    if coverage.tracked_only { out.push("; tracked paths only") }
+    else { out.push("; untracked files included") }
+    out
+}
+
+priv fn append_evidence(mut out: str, group: FindingGroup) {
+    if group.evidence.len() <= 1 { return }
+    for evidence in group.evidence {
+        out.push("  evidence: ${evidence.rule} ${evidence.severity} ${text_safe(evidence.message)}${evidence_metric(evidence)}\n")
+    }
+}
+
+priv fn append_guidance(mut out: str, group: FindingGroup) {
+    if group.guidance.is_empty() { return }
+    let parts: Vec<str> = []
+    for item in group.guidance {
+        parts.push("${item.rule}: ${text_safe(item.text)}")
+    }
+    out.push("  guidance: ${std.text.join(parts, "; ")}\n")
+}
+
+priv fn append_related(mut out: str, group: FindingGroup) {
+    if group.related.is_empty() { return }
+    let parts: Vec<str> = []
+    for location in group.related { parts.push(related_text(location)) }
+    out.push("  related: ${std.text.join(parts, "; ")}\n")
+}
+
+priv fn append_changes(mut out: str, group: FindingGroup) {
+    if group.before is .Some(old) {
+        if group.after is .Some(new) { out.push("  change: $old -> $new\n") }
+    }
+    if !group.before_state.is_empty() || !group.after_state.is_empty() {
+        out.push("  state: ${text_safe(group.before_state)} -> ${text_safe(group.after_state)}\n")
+    }
+}
+
+priv fn grouped_header(report: GroupedReport) -> str {
+    let label = if report.total == 1 { "group" } else { "groups" }
+    let findings = if report.total_findings == 1 { "finding" } else { "findings" }
+    let out = "Urubu: ${report.total} $label (${report.total_findings} $findings)"
+    if report.limit > 0 { out.push(", showing ${report.shown}") }
+    if report.omitted > 0 { out.push(", ${report.omitted} omitted") }
+    if report.gate_reached { out.push(", gate reached") }
+    out.push("\n  scope: ${scope_text(report.scope)}\n")
+    out.push("  coverage: ${coverage_text(report.coverage)}\n")
+    out
+}
+
+priv fn grouped_text(report: GroupedReport) -> str {
+    let out = grouped_header(report)
+    for group in report.groups {
+        let markers = "[${group.severity}]"
+        if group.blocker { markers.push("[blocker]") }
+        if group.regression { markers.push("[regression]") }
+        let rules = std.text.join(group.rules, ",")
+        let symbol = if group.symbol.is_empty() { "" } else { " ${group.symbol}" }
+        let provenance = std.text.join(group.provenance, "+")
+        out.push("$markers $rules ${text_location(group.path, group.line, group.column)}$symbol")
+        out.push(" (id ${group.id}; provenance $provenance)${optional_metric(group.actual, group.limit)}\n")
+        if !group.message.is_empty() { out.push("  ${text_safe(group.message)}\n") }
+        append_evidence(mut out, group)
+        append_guidance(mut out, group)
+        append_changes(mut out, group)
+        append_related(mut out, group)
+    }
+    out
+}
+
+pub fn render_grouped(opts: Cli, findings: Vec<Finding>, format: str, git_used: bool) -> str {
+    let report = build_grouped_report(opts, findings, git_used)
+    if format == "json-v2" { return "${std.json.encode(report)}\n" }
+    grouped_text(report)
+}

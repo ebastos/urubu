@@ -1,10 +1,39 @@
 namespace urubu
 
+/// JSON v1 wire shape. Optional grouped metadata on Finding must never leak
+/// into the stable v1 contract.
+@derive(std.Json)
+priv struct FindingV1 {
+    rule: str,
+    path: str,
+    line: u64,
+    column: u64,
+    symbol: str,
+    message: str,
+    severity: str,
+    actual: u64,
+    limit: u64,
+}
+
+priv fn finding_v1(f: Finding) -> FindingV1 {
+    FindingV1 {
+        rule: f.rule.clone(), path: f.path.clone(), line: f.line, column: f.column,
+        symbol: f.symbol.clone(), message: f.message.clone(), severity: f.severity.clone(),
+        actual: f.actual, limit: f.limit,
+    }
+}
+
+priv fn findings_v1(findings: Vec<Finding>) -> Vec<FindingV1> {
+    let rows: Vec<FindingV1> = []
+    for f in findings { rows.push(finding_v1(f)) }
+    rows
+}
+
 /// A complete report, including the final newline for stdout or a file.
 pub fn render(findings: Vec<Finding>, format: str) -> str {
     let n = findings.len()
     if format == "json" {
-        return "{\"schema_version\":1,\"count\":$n,\"findings\":${std.json.encode(findings)}}\n"
+        return "{\"schema_version\":1,\"count\":$n,\"findings\":${std.json.encode(findings_v1(findings))}}\n"
     }
     if format == "sarif" { return sarif_report(findings) }
 

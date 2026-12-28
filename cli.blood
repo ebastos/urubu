@@ -22,12 +22,17 @@ struct Cli {
     quiet: bool = false,
     gate_explicit: bool = false,
     root_explicit: bool = false,
+    format_explicit: bool = false,
+    limit_explicit: bool = false,
 }
 
 fn cli_option(mut opts: Cli, key: str, value: str) -> str {
     if value.is_empty() { return "missing value for $key" }
     match key {
-        "--format" => opts.format = value.clone(),
+        "--format" => {
+            opts.format = value.clone()
+            opts.format_explicit = true
+        },
         "--output" | "-o" => opts.output = value.clone(),
         "--select" => opts.select = value.clone(),
         "--ignore" => opts.ignore = value.clone(),
@@ -44,6 +49,7 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
         "--limit" => {
             let n = (try std.num.parse_u64(value)).ok() ?? return "invalid --limit: $value"
             opts.limit = n
+            opts.limit_explicit = true
         },
         _ => return "unknown option: $key",
     }
@@ -347,13 +353,14 @@ fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
         .Err(e) => return .Err(e),
         .Ok(v) => v,
     }
-    let formats: Vec<str> = ["human", "markdown", "json", "sarif", "html"]
+    let formats: Vec<str> = ["human", "markdown", "json", "json-v2", "grouped", "sarif", "html"]
     if !formats.contains(opts.format) { return .Err("invalid format: ${opts.format}") }
     let gates: Vec<str> = ["none", "never", "info", "warning", "error"]
     if !gates.contains(opts.gate) { return .Err("invalid --fail-on: ${opts.gate}") }
     let problem = cli_command(mut opts, words)
     if problem != "" { return .Err(problem) }
     if opts.command == "review" && !opts.gate_explicit { opts.gate = "warning" }
+    if opts.command == "review" && !opts.format_explicit { opts.format = "grouped" }
     let error = validate_command(opts)
     if error != "" { return .Err(error) }
     .Ok(opts)

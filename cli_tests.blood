@@ -12,8 +12,10 @@ test "CLI short-circuit flags discard earlier output options and stop parsing" {
 test "CLI defaults and output aliases" {
     let .Ok(a) = parse_cli([]) else { assert false; return }
     assert a.command == "check" && a.root == "." && a.gate == "error"
+    assert a.format == "human" && !a.format_explicit && !a.limit_explicit
     let .Ok(b) = parse_cli(["--format=json", "report", "a b", "-o", "out", "--no-color", "--quiet"]) else { assert false; return }
     assert b.output == "out" && b.root == "a b" && b.format == "json" && b.quiet
+    assert b.format_explicit
 }
 
 test "CLI keeps deprecated report, formats and no-color compatibility" {
@@ -25,6 +27,16 @@ test "CLI keeps deprecated report, formats and no-color compatibility" {
     assert plain.command == "check"
     assert !usage_text().contains("--no-color")
     assert usage_text().contains("markdown") && usage_text().contains("html")
+}
+
+test "CLI limit requires grouped output outside query commands" {
+    assert parse_cli(["check", "--limit", "1"]).is_err()
+    assert parse_cli(["check", "--format", "json", "--limit", "0"]).is_err()
+    assert parse_cli(["review", "--format", "human", "--limit", "5"]).is_err()
+    let .Ok(grouped) = parse_cli(["check", "--format", "grouped", "--limit", "1"]) else { assert false; return }
+    assert grouped.limit == 1 && grouped.limit_explicit
+    let .Ok(review) = parse_cli(["review", "--limit", "0"]) else { assert false; return }
+    assert review.format == "grouped" && review.limit == 0 && review.limit_explicit
 }
 
 test "CLI rejects malformed arguments" {

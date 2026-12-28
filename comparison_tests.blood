@@ -174,6 +174,7 @@ test "comparison: H008 needs prior production reachability in both complete inve
         assert out[0].symbol == "demo.live" && out[0].line == 30
         assert out[0].severity == "warning" && out[0].actual == 0 && out[0].limit == 0
         assert out[0].message.contains("only from tests")
+        assert out[0].before_state == "production-reachable" && out[0].after_state == "test-only"
     }
 }
 

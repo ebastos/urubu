@@ -69,6 +69,11 @@ fn clone_history_location(occurrence: CloneOccurrence) -> str {
     "${occurrence.path} (${occurrence.name})"
 }
 
+fn clone_history_related(occurrence: CloneOccurrence, kind: str) -> RelatedLocation {
+    RelatedLocation { path: occurrence.path.clone(), line: occurrence.line,
+        column: occurrence.column, symbol: occurrence.name.clone(), kind: kind.clone() }
+}
+
 fn clone_history_requested(rules: Vec<str>) -> bool {
     rules.contains("H002") || rules.contains("H010") || rules.contains("H016")
 }

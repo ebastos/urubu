@@ -1,0 +1,724 @@
+namespace urubu
+
+/// Structured evidence for one rule in a grouped finding.
+@derive(std.Json)
+pub struct GroupEvidence {
+    pub rule: str,
+    pub severity: str,
+    pub message: str,
+    @std.Json(omit_empty) pub actual: Option<u64> = .None,
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    @std.Json(omit_empty) pub before: Option<u64> = .None,
+    @std.Json(omit_empty) pub after: Option<u64> = .None,
+    @std.Json(omit_empty) pub before_state: str = "",
+    @std.Json(omit_empty) pub after_state: str = "",
+}
+
+@derive(std.Json)
+pub struct RuleGuidance {
+    pub rule: str,
+    pub text: str,
+}
+
+/// One cause-oriented report item. Evidence at the same known location is
+/// merged when one symbol is a dot-qualified suffix of the other and that
+/// pairing is unambiguous. Top-level metrics are present only when all
+/// measured evidence agrees; conflicting measurements stay on `evidence`.
+@derive(std.Json)
+pub struct FindingGroup {
+    pub id: str,
+    pub rule: str,
+    pub rules: Vec<str>,
+    pub severity: str,
+    pub blocker: bool,
+    pub regression: bool,
+    pub path: str,
+    pub line: u64,
+    pub column: u64,
+    pub symbol: str,
+    @std.Json(omit_empty) pub aliases: Vec<str> = [],
+    pub message: str,
+    @std.Json(omit_empty) pub actual: Option<u64> = .None,
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    pub provenance: Vec<str>,
+    pub guidance: Vec<RuleGuidance>,
+    @std.Json(omit_empty) pub before: Option<u64> = .None,
+    @std.Json(omit_empty) pub after: Option<u64> = .None,
+    @std.Json(omit_empty) pub before_state: str = "",
+    @std.Json(omit_empty) pub after_state: str = "",
+    @std.Json(omit_empty) pub related: Vec<RelatedLocation> = [],
+    pub evidence: Vec<GroupEvidence>,
+}
+
+@derive(std.Json)
+pub struct GateSummary {
+    pub level: str,
+    pub reached: bool,
+    pub blocking_findings: u64,
+    pub blocking_groups: u64,
+}
+
+@derive(std.Json)
+pub struct GroupScope {
+    pub command: str,
+    pub root: str,
+    @std.Json(omit_empty) pub revision: str = "",
+    pub compare: bool,
+    pub changed_only: bool,
+    @std.Json(omit_empty) pub family: str = "",
+    pub gate: str,
+    @std.Json(omit_empty) pub select: str = "",
+    @std.Json(omit_empty) pub ignore: str = "",
+    @std.Json(omit_empty) pub severity: str = "",
+    @std.Json(omit_empty) pub config: str = "",
+    pub baseline: bool,
+}
+
+@derive(std.Json)
+pub struct GroupCoverage {
+    pub compiler: bool,
+    pub lexical: bool,
+    pub git: bool,
+    pub tracked_only: bool,
+    pub untracked_included: bool,
+    pub source_exclusions: Vec<str>,
+    pub notes: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct GroupedReport {
+    pub schema_version: u64,
+    pub cli_command: str,
+    /// Number of visible groups in `groups` after applying `limit`.
+    pub count: u64,
+    /// Full group total before `limit` is applied.
+    pub total: u64,
+    pub total_groups: u64,
+    pub total_findings: u64,
+    pub shown: u64,
+    pub shown_findings: u64,
+    pub omitted: u64,
+    pub omitted_groups: u64,
+    pub omitted_findings: u64,
+    pub limit: u64,
+    pub gate_reached: bool,
+    pub gate: GateSummary,
+    pub scope: GroupScope,
+    pub coverage: GroupCoverage,
+    pub groups: Vec<FindingGroup>,
+}
+
+priv struct LocationBucket {
+    path: str = "",
+    line: u64 = 0,
+    column: u64 = 0,
+    base: str = "",
+    short: str = "",
+    items: Vec<Finding> = [],
+}
+
+priv struct NamePair {
+    a: str = "",
+    b: str = "",
+}
+
+priv fn severity_rank(severity: str) -> u64 {
+    if severity == "error" { 3 } else if severity == "warning" { 2 } else { 1 }
+}
+
+priv fn regression_rule(rule: str) -> bool {
+    match rule {
+        "H001" | "H002" | "H003" |
+        "H008" | "H009" | "H010" | "H011" | "H012" | "H013" |
+        "H014" | "H015" | "H016" | "H017" => true,
+        _ => false,
+    }
+}
+
+priv fn finding_blocks(f: Finding, gate: str) -> bool {
+    if gate == "none" || gate == "never" { return false }
+    if gate == "info" || f.severity == "error" { return true }
+    gate == "warning" && f.severity == "warning"
+}
+
+priv fn true_first(a: bool, b: bool) -> Ordering {
+    if a == b { return .Equal }
+    if a { .Less } else { .Greater }
+}
+
+priv fn rank_first(a: u64, b: u64) -> Ordering {
+    if a > b { .Less } else if a < b { .Greater } else { .Equal }
+}
+
+priv fn related_key(r: RelatedLocation) -> str {
+    "${r.path.len()}:${r.path}${r.line}:${r.column}:${r.symbol.len()}:${r.symbol}${r.kind.len()}:${r.kind}"
+}
+
+priv fn sort_related(mut related: Vec<RelatedLocation>) -> Vec<RelatedLocation> {
+    related.sort_by { a, b =>
+        a.path.cmp(b.path).then(a.line.cmp(b.line)).then(a.column.cmp(b.column))
+            .then(a.symbol.cmp(b.symbol)).then(a.kind.cmp(b.kind))
+    }
+    related.clone()
+}
+
+/// Split the R005 fingerprint suffix for name matching while keeping the
+/// full symbol as the exact-match base.
+priv fn finding_names(f: Finding) -> (str, str) {
+    let base = f.symbol.clone()
+    if base.is_empty() { return ("", "") }
+    let short_source = base.clone()
+    if f.rule == "R005" {
+        if (try base.split_once("#")) is .Ok(pair) { short_source = pair.before.clone() }
+    }
+    if short_source.contains("/") || short_source.contains(":") || short_source.contains(",") ||
+        short_source.contains(" ") || short_source.contains("->") {
+        return (base, "")
+    }
+    let parts = short_source.split(".")
+    let short = parts[parts.len() - 1].clone()
+    if short.is_empty() { return (base, "") }
+    (base, short)
+}
+
+priv fn name_key(f: Finding) -> str {
+    let (base, _) = finding_names(f)
+    if !base.is_empty() { return "N:${base.len()}:$base" }
+    "E:${f.rule.len()}:${f.rule}:${f.column}"
+}
+
+priv fn append_map_item(mut map: Map<str, Vec<Finding>>, key: str, f: Finding) {
+    let items = map.lookup(key) ?? []
+    items.push(f.clone())
+    map.insert(key.clone(), move items)
+}
+
+priv fn column_buckets(path: str, line: u64, base: str, short: str,
+    items: Vec<Finding>) -> Vec<LocationBucket> {
+    let known: Map<u64, Vec<Finding>> = Map.new()
+    let wild: Vec<Finding> = []
+    for f in items {
+        if f.column == 0 { wild.push(f.clone()); continue }
+        let cols = known.lookup(f.column) ?? []
+        cols.push(f.clone())
+        known.insert(f.column, move cols)
+    }
+    let out: Vec<LocationBucket> = []
+    if known.is_empty() {
+        out.push(LocationBucket { path: path.clone(), line: line, base: base.clone(),
+            short: short.clone(), items: move wild })
+        return out
+    }
+    let columns = known.keys_view()
+    for column in columns {
+        let rows = known.get_cloned(column) ?? continue
+        out.push(LocationBucket { path: path.clone(), line: line, column: column,
+            base: base.clone(), short: short.clone(), items: move rows })
+    }
+    if columns.len() == 1 && !wild.is_empty() {
+        for f in wild { out[0].items.push(f.clone()) }
+    } else if !wild.is_empty() {
+        out.push(LocationBucket { path: path.clone(), line: line,
+            base: base.clone(), short: short.clone(), items: move wild })
+    }
+    out
+}
+
+priv fn compiler_suffix(compiler: str, lexical: str) -> bool {
+    if compiler.is_empty() || lexical.is_empty() { return false }
+    if compiler == lexical { return true }
+    compiler.len() > lexical.len() && compiler.ends_with(".${lexical}")
+}
+
+priv fn cross_source_suffix(a: str, b: str, compiler_names: Set<str>,
+    lexical_names: Set<str>) -> bool {
+    if compiler_names.contains(a) && lexical_names.contains(b) && compiler_suffix(a, b) {
+        return true
+    }
+    if compiler_names.contains(b) && lexical_names.contains(a) && compiler_suffix(b, a) {
+        return true
+    }
+    false
+}
+
+priv fn bucket_sources(bucket: LocationBucket) -> (bool, bool) {
+    let compiler = false
+    let lexical = false
+    for f in bucket.items {
+        let sources = rule_provenance(f.rule)
+        if sources.contains("compiler") { compiler = true }
+        if sources.contains("lexical") { lexical = true }
+    }
+    (compiler, lexical)
+}
+
+priv fn candidate_suffix_pairs(names: Vec<str>, compiler_names: Set<str>,
+    lexical_names: Set<str>) -> Vec<NamePair> {
+    let pairs: Vec<NamePair> = []
+    for i in 0..names.len() {
+        for j in i + 1..names.len() {
+            if cross_source_suffix(names[i], names[j], compiler_names, lexical_names) {
+                pairs.push(NamePair { a: names[i].clone(), b: names[j].clone() })
+            }
+        }
+    }
+    pairs
+}
+
+priv fn pair_degrees(pairs: Vec<NamePair>) -> Map<str, u64> {
+    let degrees: Map<str, u64> = Map.new()
+    for pair in pairs {
+        degrees.insert(pair.a.clone(), (degrees.lookup(pair.a) ?? 0) + 1)
+        degrees.insert(pair.b.clone(), (degrees.lookup(pair.b) ?? 0) + 1)
+    }
+    degrees
+}
+
+priv fn unique_suffix_pairs(candidates: Vec<NamePair>, degrees: Map<str, u64>) -> Vec<NamePair> {
+    let pairs: Vec<NamePair> = []
+    for pair in candidates {
+        if (degrees.lookup(pair.a) ?? 0) == 1 && (degrees.lookup(pair.b) ?? 0) == 1 {
+            pairs.push(pair.clone())
+        }
+    }
+    pairs
+}
+
+/// Suffix pairs are independent: a name with multiple possible partners is
+/// ambiguous and remains separate instead of blocking unrelated pairs.
+priv fn suffix_pairs(buckets: Vec<LocationBucket>) -> Vec<NamePair> {
+    let names: Vec<str> = []
+    let compiler_names: Set<str> = Set.new()
+    let lexical_names: Set<str> = Set.new()
+    for bucket in buckets {
+        if bucket.short.is_empty() || bucket.base.is_empty() { continue }
+        let (compiler, lexical) = bucket_sources(bucket)
+        if compiler { let _ = compiler_names.insert(bucket.base.clone()) }
+        if lexical { let _ = lexical_names.insert(bucket.base.clone()) }
+        if !names.contains(bucket.base) { names.push(bucket.base.clone()) }
+    }
+    let candidates = candidate_suffix_pairs(names, compiler_names, lexical_names)
+    let degrees = pair_degrees(candidates)
+    unique_suffix_pairs(candidates, degrees)
+}
+
+priv fn merge_suffix_pair(move buckets: Vec<LocationBucket>, pair: NamePair,
+    path: str, line: u64) -> Vec<LocationBucket> {
+    let columns: Set<u64> = Set.new()
+    for bucket in buckets {
+        if (bucket.base == pair.a || bucket.base == pair.b) && bucket.column > 0 {
+            let _ = columns.insert(bucket.column)
+        }
+    }
+    if columns.len() > 1 { return buckets }
+    let column = if columns.is_empty() { 0u64 } else { columns.items_view()[0] }
+    let merged: Vec<Finding> = []
+    let rest: Vec<LocationBucket> = []
+    for bucket in buckets {
+        if bucket.base == pair.a || bucket.base == pair.b {
+            for f in bucket.items { merged.push(f.clone()) }
+        } else {
+            rest.push(bucket.clone())
+        }
+    }
+    rest.push(LocationBucket { path: path.clone(), line: line, column: column,
+        base: pair.a.clone(), short: "", items: move merged })
+    rest
+}
+
+/// Partition one known location by exact name, then merge independent
+/// dot-qualified suffix pairs. Multiple known columns never share a group.
+priv fn location_buckets(path: str, line: u64, items: Vec<Finding>) -> Vec<LocationBucket> {
+    let named: Map<str, Vec<Finding>> = Map.new()
+    for f in items {
+        let key = name_key(f)
+        append_map_item(mut named, key, f)
+    }
+    let out: Vec<LocationBucket> = []
+    for key in named.keys_view() {
+        let rows = named.get_cloned(key) ?? continue
+        let (base, short) = finding_names(rows[0])
+        for bucket in move column_buckets(path, line, base, short, rows) { out.push(bucket) }
+    }
+    let pairs = suffix_pairs(out)
+    for pair in pairs {
+        out = merge_suffix_pair(move out, pair, path, line)
+    }
+    out
+}
+
+priv fn evidence_from(f: Finding) -> GroupEvidence {
+    let measured = f.actual != 0 || f.limit != 0
+    GroupEvidence {
+        rule: f.rule.clone(), severity: f.severity.clone(), message: f.message.clone(),
+        actual: if measured { .Some(f.actual) } else { .None },
+        limit: if measured { .Some(f.limit) } else { .None },
+        before: f.before, after: f.after,
+        before_state: f.before_state.clone(), after_state: f.after_state.clone(),
+    }
+}
+
+priv fn evidence_metrics(evidence: Vec<GroupEvidence>) -> (Option<u64>, Option<u64>) {
+    // A primary row without metrics must not hide a measured row. Copy the
+    // single agreed pair; on disagreement both group metrics remain absent.
+    let found = false
+    let actual = 0u64
+    let limit = 0u64
+    for e in evidence {
+        if e.actual is .Some(a) && e.limit is .Some(l) {
+            if found && (actual != a || limit != l) { return (.None, .None) }
+            actual = a
+            limit = l
+            found = true
+        } else if e.actual.is_some() || e.limit.is_some() {
+            return (.None, .None)
+        }
+    }
+    if found { (.Some(actual), .Some(limit)) } else { (.None, .None) }
+}
+
+priv fn compare_evidence(a: GroupEvidence, b: GroupEvidence) -> Ordering {
+    let a_actual = match a.actual { .Some(v) => v, .None => 0u64 }
+    let b_actual = match b.actual { .Some(v) => v, .None => 0u64 }
+    let a_limit = match a.limit { .Some(v) => v, .None => 0u64 }
+    let b_limit = match b.limit { .Some(v) => v, .None => 0u64 }
+    rank_first(severity_rank(a.severity), severity_rank(b.severity))
+        .then(true_first(regression_rule(a.rule), regression_rule(b.rule)))
+        .then(a.rule.cmp(b.rule))
+        .then(a.message.cmp(b.message))
+        .then(a_actual.cmp(b_actual))
+        .then(a_limit.cmp(b_limit))
+}
+
+priv fn lexical_git_rule(rule: str) -> bool {
+    match rule {
+        "H002" | "H006" | "H007" | "H010" | "H016" => true,
+        _ => false,
+    }
+}
+
+priv fn rule_provenance(rule: str) -> Vec<str> {
+    if rule == "H004" { return ["git"] }
+    if lexical_git_rule(rule) { return ["lexical", "git"] }
+    // H001-H003 and H008-H017 are historical regressions. Future rules in
+    // that range must not silently lose Git provenance.
+    if rule.starts_with("H") { return ["compiler", "git"] }
+    if rule == "A005" { return ["compiler", "config"] }
+    match rule {
+        "D001" | "D002" | "D003" | "D004" | "D005" | "D006" |
+        "C001" | "C006" | "A001" | "A002" | "A003" | "A004" | "A006" |
+        "A007" | "M001" | "M003" | "M004" => ["compiler"],
+        _ => ["lexical"],
+    }
+}
+
+priv fn distinct_strings(values: Vec<str>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for value in values {
+        if seen.insert(value.clone()) { out.push(value.clone()) }
+    }
+    // Keep the rule's declared evidence order while removing duplicates.
+    out
+}
+
+priv fn group_provenance(items: Vec<Finding>) -> Vec<str> {
+    let values: Vec<str> = []
+    for f in items {
+        for source in rule_provenance(f.rule) { values.push(source.clone()) }
+    }
+    distinct_strings(values)
+}
+
+priv fn group_guidance(rules: Vec<str>) -> Vec<RuleGuidance> {
+    let catalog = cli_rules()
+    let out: Vec<RuleGuidance> = []
+    for rule in rules {
+        if catalog.lookup(rule) is .Some(text) {
+            out.push(RuleGuidance { rule: rule.clone(), text: text.clone() })
+        }
+    }
+    out
+}
+
+priv fn group_related(items: Vec<Finding>) -> Vec<RelatedLocation> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<RelatedLocation> = []
+    for f in items {
+        for location in f.related {
+            if seen.insert(related_key(location)) { out.push(location.clone()) }
+        }
+    }
+    sort_related(mut out)
+}
+
+priv fn record_change_pair(f: Finding, mut before: Option<u64>, mut after: Option<u64>,
+    mut distinct_pairs: u64) {
+    if f.before is .Some(old) {
+        if f.after is .Some(new) {
+            if distinct_pairs == 0 {
+                before = .Some(old)
+                after = .Some(new)
+                distinct_pairs = 1
+            } else {
+                let same_before = (before is .Some(b)) && b == old
+                let same_after = (after is .Some(a)) && a == new
+                if !same_before || !same_after { distinct_pairs = 2 }
+            }
+        }
+    }
+}
+
+priv fn record_change_state(f: Finding, mut states: Set<str>, mut before_state: str,
+    mut after_state: str) {
+    if !f.before_state.is_empty() || !f.after_state.is_empty() {
+        states.insert("${f.before_state}\u{0}${f.after_state}")
+        before_state = f.before_state.clone()
+        after_state = f.after_state.clone()
+    }
+}
+
+priv fn group_change(items: Vec<Finding>, mut group: FindingGroup) {
+    let before: Option<u64> = .None
+    let after: Option<u64> = .None
+    let distinct_pairs: u64 = 0
+    let states: Set<str> = Set.new()
+    let before_state = ""
+    let after_state = ""
+    for f in items {
+        record_change_pair(f, mut before, mut after, mut distinct_pairs)
+        record_change_state(f, mut states, mut before_state, mut after_state)
+    }
+    if distinct_pairs == 1 { group.before = before; group.after = after }
+    if states.len() == 1 { group.before_state = before_state; group.after_state = after_state }
+}
+
+priv fn canonical_bases(items: Vec<Finding>) -> Vec<str> {
+    let bases: Vec<str> = []
+    for f in items {
+        let (base, _) = finding_names(f)
+        if base.is_empty() { continue }
+        if !bases.contains(base) { bases.push(base.clone()) }
+    }
+    bases.sort()
+    bases
+}
+
+priv fn canonical_symbol(bases: Vec<str>) -> str {
+    if bases.is_empty() { return "" }
+    let symbol = bases[0].clone()
+    for base in bases {
+        if base.len() > symbol.len() { symbol = base.clone() }
+    }
+    symbol
+}
+
+priv fn canonical_aliases(items: Vec<Finding>, symbol: str) -> Vec<str> {
+    let aliases: Vec<str> = []
+    for f in items {
+        let (base, short) = finding_names(f)
+        if base.is_empty() { continue }
+        if !short.is_empty() && short != base && !aliases.contains(short) {
+            aliases.push(short.clone())
+        }
+        if !aliases.contains(base) { aliases.push(base.clone()) }
+    }
+    aliases.sort()
+    let cleaned: Vec<str> = []
+    for alias in aliases {
+        if alias != symbol && !cleaned.contains(alias) { cleaned.push(alias.clone()) }
+    }
+    cleaned
+}
+
+priv fn canonical_names(items: Vec<Finding>) -> (str, Vec<str>) {
+    let bases = canonical_bases(items)
+    let symbol = canonical_symbol(bases)
+    let aliases = canonical_aliases(items, symbol)
+    (symbol, aliases)
+}
+
+priv fn group_from_bucket(bucket: LocationBucket, gate: str) -> FindingGroup {
+    let (symbol, aliases) = canonical_names(bucket.items)
+    let evidence: Vec<GroupEvidence> = []
+    let rules: Vec<str> = []
+    let severity = "info"
+    let blocker = false
+    let regression = false
+    for f in bucket.items {
+        if !rules.contains(f.rule) { rules.push(f.rule.clone()) }
+        if severity_rank(f.severity) > severity_rank(severity) { severity = f.severity.clone() }
+        if finding_blocks(f, gate) { blocker = true }
+        if regression_rule(f.rule) { regression = true }
+        evidence.push(evidence_from(f))
+    }
+    rules.sort()
+    evidence.sort_by { a, b => compare_evidence(a, b) }
+    let primary = evidence[0].clone()
+    let (actual, limit) = evidence_metrics(evidence)
+    let group = FindingGroup {
+        id: "", rule: primary.rule.clone(), rules: rules.clone(), severity: severity,
+        blocker: blocker, regression: regression, path: bucket.path.clone(),
+        line: bucket.line, column: bucket.column, symbol: symbol, aliases: aliases,
+        message: primary.message.clone(),
+        actual: actual,
+        limit: limit,
+        provenance: group_provenance(bucket.items), guidance: group_guidance(rules),
+        related: group_related(bucket.items), evidence: move evidence,
+    }
+    group_change(bucket.items, mut group)
+    group
+}
+
+priv fn stable_group_id(group: FindingGroup) -> str {
+    let key = "${group.path.len()}:${group.path}${group.symbol.len()}:${group.symbol}"
+    for rule in group.rules { key.push("${rule.len()}:$rule") }
+    "g-${std.text.fmt_hex_u64(std.hash.fnv1a(key), 16)}"
+}
+
+priv fn assign_ids(mut groups: Vec<FindingGroup>) {
+    let seen: Map<str, u64> = Map.new()
+    for i in 0..groups.len() {
+        let base = stable_group_id(groups[i])
+        let n = seen.lookup(base) ?? 0
+        groups[i].id = if n == 0 { base.clone() } else { "$base-${n + 1}" }
+        seen.insert(move base, n + 1)
+    }
+}
+
+priv fn sorted_findings(findings: Vec<Finding>) -> Vec<Finding> {
+    let out = findings.clone()
+    out.sort_by { a, b =>
+        a.path.cmp(b.path).then(a.line.cmp(b.line)).then(a.column.cmp(b.column))
+            .then(a.rule.cmp(b.rule)).then(a.symbol.cmp(b.symbol)).then(a.message.cmp(b.message))
+    }
+    out
+}
+
+priv fn grouped_unsorted(findings: Vec<Finding>, gate: str) -> Vec<FindingGroup> {
+    let sorted = sorted_findings(findings)
+    let groups: Vec<FindingGroup> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        let path = sorted[i].path.clone()
+        let line = sorted[i].line
+        if line == 0 {
+            let (base, short) = finding_names(sorted[i])
+            let bucket = LocationBucket { path: path.clone(), line: 0, column: sorted[i].column,
+                base: base, short: short, items: [sorted[i].clone()] }
+            groups.push(group_from_bucket(bucket, gate))
+            i += 1
+            continue
+        }
+        let j = i + 1
+        while j < sorted.len() && sorted[j].path == path && sorted[j].line == line { j += 1 }
+        let rows = sorted.slice(i, j)
+        for bucket in move location_buckets(path, line, rows) {
+            groups.push(group_from_bucket(bucket, gate))
+        }
+        i = j
+    }
+    assign_ids(mut groups)
+    groups.sort_by { a, b =>
+        true_first(a.blocker, b.blocker)
+            .then(true_first(a.regression, b.regression))
+            .then(rank_first(severity_rank(a.severity), severity_rank(b.severity)))
+            .then(a.path.cmp(b.path))
+            .then(a.line.cmp(b.line))
+            .then(a.column.cmp(b.column))
+            .then(a.symbol.cmp(b.symbol))
+            .then(a.id.cmp(b.id))
+    }
+    groups
+}
+
+priv fn shown_groups(limit: u64, total: u64) -> u64 {
+    if limit > 0 && total > limit { limit } else { total }
+}
+
+priv fn blocking_findings(findings: Vec<Finding>, gate: str) -> u64 {
+    let count: u64 = 0
+    for f in findings {
+        if finding_blocks(f, gate) { count += 1 }
+    }
+    count
+}
+
+priv fn blocking_groups(groups: Vec<FindingGroup>) -> u64 {
+    let count: u64 = 0
+    for group in groups {
+        if group.blocker { count += 1 }
+    }
+    count
+}
+
+priv fn gate_was_reached(stats: bool, blocking: u64) -> bool {
+    !stats && blocking > 0
+}
+
+priv fn report_scope(opts: Cli) -> GroupScope {
+    GroupScope {
+        command: opts.command.clone(), root: opts.root.clone(), revision: opts.revision.clone(),
+        compare: opts.compare, changed_only: opts.revision != "",
+        family: cli_family(opts.command), gate: opts.gate.clone(),
+        select: opts.select.clone(), ignore: opts.ignore.clone(), severity: opts.severity.clone(),
+        config: opts.config.clone(), baseline: opts.baseline != "",
+    }
+}
+
+priv fn report_tracked_only(opts: Cli) -> bool {
+    if opts.staged { return true }
+    opts.command != "review" && (opts.revision != "" || opts.command == "hotspots")
+}
+
+priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage {
+    let tracked_only = report_tracked_only(opts)
+    let notes: Vec<str> = []
+    if opts.command == "review" && opts.staged {
+        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded.")
+    } else if opts.command == "review" {
+        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded.")
+    } else if tracked_only {
+        notes.push("Git scope is limited to tracked paths; untracked files and shallow history may be absent.")
+    } else {
+        notes.push("Source indexing skips hidden paths, manifests, build, target, vendor and symlinks.")
+    }
+    if !git_used { notes.push("Git history was not requested; churn and regression evidence may be absent.") }
+    if limit > 0 { notes.push("Output is limited to $limit groups; the gate and totals use all findings.") }
+    notes.push("Findings are review evidence, not proof that a change is safe.")
+    GroupCoverage {
+        compiler: true, lexical: true, git: git_used,
+        tracked_only: tracked_only, untracked_included: !tracked_only,
+        source_exclusions: ["hidden", "package.blood", "workspace.blood", "build", "target", "vendor", "symlinks"],
+        notes: notes,
+    }
+}
+
+pub fn build_grouped_report(opts: Cli, findings: Vec<Finding>, git_used: bool) -> GroupedReport {
+    let stats = opts.command == "stats"
+    let gate = if stats { "never" } else { opts.gate.clone() }
+    let groups = grouped_unsorted(findings, gate)
+    let total = groups.len()
+    let limit = opts.limit
+    let shown = shown_groups(limit, total)
+    let visible = groups.slice(0, shown)
+    let count = visible.len()
+    let shown_findings: u64 = 0
+    for group in visible { shown_findings += group.evidence.len() }
+    let blocking_count = blocking_findings(findings, gate)
+    let blocking_group_count = blocking_groups(groups)
+    let gate_reached = gate_was_reached(stats, blocking_count)
+    let scope = report_scope(opts)
+    let coverage = report_coverage(opts, git_used, limit)
+    GroupedReport {
+        schema_version: 2, cli_command: opts.command.clone(), count: count, total: total,
+        total_groups: total, total_findings: findings.len(),
+        shown: shown, shown_findings: shown_findings,
+        omitted: total - shown, omitted_groups: total - shown,
+        omitted_findings: findings.len() - shown_findings,
+        limit: limit, gate_reached: gate_reached,
+        gate: GateSummary { level: gate.clone(), reached: gate_reached,
+            blocking_findings: blocking_count, blocking_groups: blocking_group_count },
+        scope: scope, coverage: coverage, groups: visible,
+    }
+}

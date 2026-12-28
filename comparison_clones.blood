@@ -87,6 +87,8 @@ fn comparison_duplicates(groups: ComparisonClones, mut out: Vec<Finding>) -> str
         let now = after - 1
         anchor.actual = now - was
         anchor.message = "Redundant copies of this exact body grew from $was to $now; consider sharing the implementation."
+        anchor.before = .Some(was)
+        anchor.after = .Some(now)
         out.push(move anchor)
     }
     ""

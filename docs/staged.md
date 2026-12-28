@@ -18,6 +18,10 @@ family, with the review default gate of `warning`. All ordinary report, policy
 and output options still apply. `--save` is not supported for staged reviews,
 because a saved snapshot records the working-tree review scope.
 
+Grouped and `json-v2` reports mark coverage as index-only: `tracked_only` is
+true and `untracked_included` is false. The coverage notes identify the
+stage-zero index rather than a working-tree review.
+
 ## What is evaluated
 
 The current side is a private temporary snapshot of the index:

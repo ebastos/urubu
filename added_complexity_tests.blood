@@ -28,6 +28,8 @@ test "added complexity: H009 uses the C001 threshold and equality passes" {
     assert out[0].actual == 11 && out[0].limit == 10 && out[0].line == 12
     assert out[0].path == "new.blood" && out[0].symbol == "demo.added"
     assert out[0].message.contains("exceeds the C001 limit 10")
+    assert out[0].before == .Some(0) && out[0].after == .Some(11)
+    assert out[0].before_state == "absent" && out[0].after_state == "added"
 
     let config = r#"{"rules":{"C001":{"max":5}}}"#
     let .Ok(configured) = parse_policy(config, PolicyOptions {}) else { assert false; return }

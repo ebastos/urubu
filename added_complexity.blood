@@ -43,6 +43,10 @@ priv fn added_complexity_finding(f: Finding, scope: ComparisonScope, policy: Pol
         severity: "warning",
         actual: f.actual,
         limit: limit,
+        before: .Some(0),
+        after: .Some(f.actual),
+        before_state: "absent",
+        after_state: "added",
     }
     out.push(move finding)
 }

@@ -43,6 +43,8 @@ priv fn complexity_growth(f: Finding, old: u64, mut out: Vec<Finding>) {
     change.message = "Cyclomatic complexity rose from $old to ${f.actual}; simplify the new decision paths."
     change.actual = f.actual - old
     change.limit = 3
+    change.before = .Some(old)
+    change.after = .Some(f.actual)
     out.push(move change)
 }
 
@@ -57,6 +59,8 @@ priv fn newly_dead(f: Finding, key: str, prior: PriorDefinitions, mut out: Vec<F
     } else {
         "New definition is unreachable; check whether it is wired into the executable."
     }
+    change.before_state = if status.is_some() { "reachable" } else { "absent" }
+    change.after_state = "unreachable"
     out.push(move change)
 }
 
@@ -69,6 +73,8 @@ priv fn newly_test_only(f: Finding, key: str, prior: PriorDefinitions, mut out: 
     change.severity = "warning"
     change.actual = 0
     change.limit = 0
+    change.before_state = "production-reachable"
+    change.after_state = "test-only"
     out.push(move change)
 }
 

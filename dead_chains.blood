@@ -80,6 +80,7 @@ fn caller_edges(text: str, nodes: [Unused], requested: [u64], mut g: DeadGraph) 
 
 priv struct DeadComponent {
     members: Vec<str> = [],
+    related: Vec<RelatedLocation> = [],
     anchor: u64 = 0,
 }
 
@@ -93,6 +94,8 @@ priv fn dead_component(nodes: [Unused], g: DeadGraph, start: u64, mut seen: Vec<
         let i = stack.pop() ?? break
         let row = nodes[i]
         c.members.push("${row.file}:${row.name}")
+        c.related.push(RelatedLocation { path: row.file.clone(), line: row.line, column: 0,
+            symbol: row.name.clone(), kind: "dead-chain-member" })
         let first = nodes[c.anchor]
         if row.file < first.file || (row.file == first.file && row.name < first.name) { c.anchor = i }
         for next in g.neighbors[i] {
@@ -117,6 +120,7 @@ fn chain_groups(nodes: [Unused], g: DeadGraph, mut out: Vec<Finding>) {
             rule: "D003", severity: "info", path: nodes[anchor].file.clone(), line: nodes[anchor].line,
             column: 0, symbol: std.text.join(members, ", "), actual: members.len(), limit: 0,
             message: "${members.len()} unreachable functions connected by direct calls; review their entry points together",
+            related: c.related,
         })
     }
 }

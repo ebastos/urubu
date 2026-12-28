@@ -217,8 +217,8 @@ fn similar_near_bucket(inv: SimilarInventory, targets: Vec<bool>, cap: u64,
         let grams = token_grams(ts, f.open + 1, f.end)
         let seeds = gram_anchors(grams)
         let (score, origin) = similar_origin(index, grams, seeds)
-        if score >= 90 && !origin.is_empty() {
-            let other = std.num.parse_u64(origin) ?? u64.MAX
+        if score >= 90 && origin.id != u64.MAX {
+            let other = origin.id
             if !similar_near_add(inv, targets, id, other, score, cap, mut bucket, mut seen) { return bucket }
         }
         if index.recent.size + grams.len() > 262144 {
@@ -227,7 +227,7 @@ fn similar_near_bucket(inv: SimilarInventory, targets: Vec<bool>, cap: u64,
         for seed in seeds { index.recent.anchors.insert(seed, index.recent.grams.len()) }
         index.recent.size += grams.len()
         index.recent.grams.push(move grams)
-        index.recent.origins.push("$id")
+        index.recent.origins.push(CloneOrigin { id: id })
     }
     bucket
 }

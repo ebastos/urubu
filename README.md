@@ -236,16 +236,24 @@ Project policy, rule selection, inline suppressions and baselines still apply.
 Review never stages files or writes the Git index; use a full `check` when
 untracked files also need ordinary checks.
 
-Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. The
-`report` command is a deprecated alias for `check`; Markdown and standalone
-HTML output are deprecated as well. All three remain available during the
-transition. Prefer human, JSON or SARIF for new integrations. The legacy
-`--no-color` flag is still accepted but is no longer listed in `--help`.
-For automation use `--format json`: the v1 object has schema_version, count and findings.
+Formats: human, grouped, JSON v1, JSON v2, SARIF 2.1.0, Markdown and standalone
+HTML. The `report` command is a deprecated alias for `check`; Markdown and
+standalone HTML output are deprecated as well. All three remain available
+during the transition. Prefer human, grouped, JSON or SARIF for new
+integrations. The legacy `--no-color` flag is still accepted but is no longer
+listed in `--help`. `review` defaults to the grouped human report; explicit
+`--format human` keeps the original flat text, `--format json` keeps the v1
+contract and `--format json-v2` exposes grouped metadata. `--limit N` truncates
+only grouped/`json-v2` output while retaining full-gate totals; zero means
+unlimited. The flag is accepted only for those formats and for the `impact`
+and `similar` query commands; v1 and legacy formats reject it. For automation
+use `--format json`: the v1 object has schema_version, count and findings.
 Each finding has rule, path, line, column, symbol, message, severity, actual
 and limit. A zero coordinate means unknown. A zero limit means there is no
 configurable threshold. Diagnostics go to stderr. Reports can contain source
-comments, identifiers and paths; review before sharing.
+comments, identifiers and paths; review before sharing. See
+[grouped reports](docs/grouped.md) for grouping, provenance, related
+locations and before/after evidence.
 
 ## Development
 
@@ -338,8 +346,9 @@ no duplicate findings or flat location fields. See
 staged sources, `urubu.json`, suppression comments and compiler evidence. It
 never checks out files, runs filters, changes the index or reads unstaged edits
 or untracked files. Unmerged entries, symlinks/gitlinks and unsafe manifests are
-analysis errors. See [docs/staged.md](docs/staged.md) for scope, limits and
-failure behavior.
+analysis errors. Grouped and `json-v2` coverage identify this as an index-only
+scope; unstaged and untracked files are never reported as included. See
+[docs/staged.md](docs/staged.md) for scope, limits and failure behavior.
 
 ## Saved review verification
 

@@ -139,14 +139,20 @@ fn history_growth(path: str, before: str, after: str, mut findings: Vec<Finding>
     let old = source_scan(before)
     let now = source_scan(after)
     if now.lines > old.lines {
-        findings.push(history_metric("H006", path, now.lines - old.lines, 100,
-            "File grew from ${old.lines} to ${now.lines} lines; consider splitting responsibilities."))
+        let finding = history_metric("H006", path, now.lines - old.lines, 100,
+            "File grew from ${old.lines} to ${now.lines} lines; consider splitting responsibilities.")
+        finding.before = .Some(old.lines)
+        finding.after = .Some(now.lines)
+        findings.push(move finding)
     }
     let prior = history_exports(old)
     let current = history_exports(now)
     if current > prior {
-        findings.push(history_metric("H007", path, current - prior, 5,
-            "Public declarations grew from $prior to $current; check which need external visibility."))
+        let finding = history_metric("H007", path, current - prior, 5,
+            "Public declarations grew from $prior to $current; check which need external visibility.")
+        finding.before = .Some(prior)
+        finding.after = .Some(current)
+        findings.push(move finding)
     }
 }
 

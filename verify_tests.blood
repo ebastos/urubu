@@ -42,11 +42,22 @@ test "verify CLI parses a saved file and an optional project path" {
     assert r.command == "review" && r.save == "review.json" && r.revision == "HEAD~1"
 }
 
+test "saved review presentation does not affect the snapshot request" {
+    for format in ["human", "grouped", "json", "json-v2", "sarif", "markdown", "html"] {
+        let .Ok(opts) = parse_cli(["review", "--save", "review.json", "--format", format.clone()])
+            else { assert false; return }
+        assert opts.save == "review.json" && opts.format == format
+    }
+}
+
 test "verify CLI rejects missing operands and unsupported combinations" {
     assert parse_cli(["verify"]).is_err()
     assert parse_cli(["verify", "a", "b", "c"]).is_err()
     assert parse_cli(["verify", "a", "--staged"]).is_err()
     assert parse_cli(["verify", "a", "--format", "sarif"]).is_err()
+    assert parse_cli(["verify", "a", "--format", "json-v2"]).is_err()
+    assert parse_cli(["verify", "a", "--format", "grouped"]).is_err()
+    assert parse_cli(["verify", "a", "--format", "json"]).is_ok()
     assert parse_cli(["verify", "a", "--base", "HEAD"]).is_err()
     assert parse_cli(["verify", "a", "--changed-since", "HEAD"]).is_err()
     assert parse_cli(["verify", "a", "--select", "H001"]).is_err()

@@ -4,6 +4,9 @@ test "review defaults to the current directory, HEAD and a warning gate" {
     let .Ok(opts) = parse_cli(["review"]) else { assert false; return }
     assert opts.command == "review" && opts.root == "." && opts.revision == "HEAD"
     assert opts.gate == "warning" && !opts.gate_explicit
+    assert opts.format == "grouped" && !opts.format_explicit
+    let .Ok(human) = parse_cli(["review", "--format", "human"]) else { assert false; return }
+    assert human.format == "human" && human.format_explicit
     let .Ok(custom) = parse_cli(["review", "lib", "--base", "HEAD~1"]) else { assert false; return }
     assert custom.root == "lib" && custom.revision == "HEAD~1" && custom.gate == "warning"
     let .Ok(explicit) = parse_cli(["--fail-on", "error", "review"]) else { assert false; return }

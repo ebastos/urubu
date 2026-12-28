@@ -32,8 +32,11 @@ growth that is not already exact H002 growth, with `limit` zero.
 
 The finding is anchored to a current copy that represents normalized-only
 growth where possible. Up to four related current locations are included in
-the message. Identities that occur more than once in either inventory are
-skipped, because a path and function name alone cannot match them reliably.
+the message. In grouped reports, the same locations are structured `related`
+entries with path, line, column, symbol and the `clone-related` kind, and
+`before`/`after` hold the redundant-copy counts. Identities that occur more
+than once in either inventory are skipped, because a path and function name
+alone cannot match them reliably.
 
 H010 uses the H002/R001 inventory, not the independent R002 threshold. If a
 body leaves that inventory (for example, by shrinking below the floor), it
@@ -52,9 +55,11 @@ the earliest current occurrence). `actual` is the highest similarity for the
 anchor; `limit` is zero.
 
 The message names up to four concrete current related locations and their
-similarity. H016 can anchor an unchanged file when another copy changed, so
-`diff` retains it even when the anchor path is outside the changed-file set.
-It is a review prompt, not a claim that either variant is wrong.
+similarity. Grouped reports also expose those locations as structured
+`related` entries and record the `identical` to `divergent` state transition.
+H016 can anchor an unchanged file when another copy changed, so `diff` retains
+it even when the anchor path is outside the changed-file set. It is a review
+prompt, not a claim that either variant is wrong.
 
 ### Bounds and limitations
 

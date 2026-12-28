@@ -156,6 +156,35 @@ history_rules() {
     # New copy sorts before the original; the newly dead function did not move.
     expect 1 diff "$before" "$app" --select "$rules" --fail-on info
     findings H001 H002 H003 H008
+
+    # Grouped JSON keeps the regression gate and adds structured changes.
+    local v2status=0
+    "$tmp/urubu" diff "$before" "$app" --select "$rules" --fail-on info --format json-v2 >"$tmp/v2" 2>"$tmp/err" || v2status=$?
+    if [[ $v2status != 1 ]]; then
+        printf 'Expected grouped regression exit 1, got %s\n' "$v2status" >&2
+        cat "$tmp/v2" "$tmp/err" >&2
+        exit 1
+    fi
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 2);
+        assert.equal(doc.cli_command, "diff");
+        assert.equal(doc.scope.command, "diff");
+        assert.equal(doc.coverage.git, true);
+        assert.equal(doc.gate_reached, true);
+        const groups = new Map(doc.groups.map(g => [g.rule, g]));
+        assert.deepEqual([groups.get("H001").before, groups.get("H001").after], [1, 5]);
+        assert.deepEqual([groups.get("H002").before, groups.get("H002").after], [0, 1]);
+        assert.equal(groups.get("H003").before_state, "reachable");
+        assert.equal(groups.get("H003").after_state, "unreachable");
+        assert.equal(groups.get("H008").before_state, "production-reachable");
+        assert.equal(groups.get("H008").after_state, "test-only");
+        assert.deepEqual(groups.get("H001").provenance, ["compiler", "git"]);
+        assert.deepEqual(groups.get("H008").provenance, ["compiler", "git"]);
+        const h001 = groups.get("H001").evidence.find(e => e.rule === "H001");
+        assert.deepEqual([h001.before, h001.after], [1, 5]);
+    ' <"$tmp/v2"
     expect 0 baseline create "$app" --changed-since "$before" --select "$rules" -o "$tmp/debt.json"
     expect 0 diff "$before" "$app" --select "$rules" --baseline "$tmp/debt.json" --fail-on info
     findings
@@ -240,6 +269,25 @@ added_complexity() {
         assert.match(f.message, /C001 limit 2/);
     ' <"$tmp/out"
 
+    local v2status=0
+    "$tmp/urubu" diff "$before" "$app" --config "$tmp/c001-two.json" --select H009 \
+        --fail-on warning --format json-v2 >"$tmp/v2" 2>"$tmp/err" || v2status=$?
+    if [[ $v2status != 1 ]]; then
+        printf 'Expected H009 grouped exit 1, got %s\n' "$v2status" >&2
+        cat "$tmp/v2" "$tmp/err" >&2
+        exit 1
+    fi
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        const group = doc.groups.find(g => g.rule === "H009");
+        assert(group);
+        assert.deepEqual([group.before, group.after], [0, 3]);
+        assert.deepEqual([group.before_state, group.after_state], ["absent", "added"]);
+        assert.deepEqual(group.provenance, ["compiler", "git"]);
+        assert.deepEqual(group.guidance.map(g => g.rule), ["H009"]);
+    ' <"$tmp/v2"
+
     # The existing function still uses H001; the new one is not lost or
     # reported as ordinary growth.
     expect 1 diff "$before" "$app" --config "$tmp/c001-two.json" --select H001,H009 --fail-on warning
@@ -317,6 +365,22 @@ EOF
         assert.deepEqual(doc.findings.filter(f => f.rule === "H003").map(f => f.path).sort(),
             ["orphan.blood", "stable.blood"]);
     ' <"$tmp/out"
+
+    # Review's human default is the grouped report; explicit JSON stays v1.
+    "$tmp/urubu" review "$app" --base "$base" --select H003 --fail-on never >"$tmp/review-grouped" 2>"$tmp/err"
+    grep -q "^Urubu: .* groups (.* findings" "$tmp/review-grouped"
+    grep -q "scope: review" "$tmp/review-grouped"
+    grep -q "coverage: compiler, lexical, git" "$tmp/review-grouped"
+    "$tmp/urubu" review "$app" --base "$base" --select H003 --fail-on never --format json >"$tmp/review-v1" 2>"$tmp/err"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        for (const f of doc.findings) {
+            assert.deepEqual(Object.keys(f).sort(),
+                ["actual", "column", "limit", "line", "message", "path", "rule", "severity", "symbol"]);
+        }
+    ' <"$tmp/review-v1"
 
     # Ordinary diff keeps its historical scope: untracked files stay out.
     expect 1 diff "$base" "$app" --select H003
@@ -446,6 +510,31 @@ clone_history_rules() {
     git -C "$app" add main.blood
     expect 1 diff "$before" "$app" --select H010,H016 --fail-on info
     findings H010 H016
+
+    local v2status=0
+    "$tmp/urubu" diff "$before" "$app" --select H010,H016 --fail-on warning --format json-v2 >"$tmp/v2" 2>"$tmp/err" || v2status=$?
+    if [[ $v2status != 1 ]]; then
+        printf 'Expected clone grouped exit 1, got %s\n' "$v2status" >&2
+        cat "$tmp/v2" "$tmp/err" >&2
+        exit 1
+    fi
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        const groups = new Map(doc.groups.map(g => [g.rule, g]));
+        const h010 = groups.get("H010");
+        const h016 = groups.get("H016");
+        assert(h010 && h016);
+        assert.deepEqual([h010.before, h010.after], [0, 1]);
+        assert.deepEqual(h010.provenance, ["lexical", "git"]);
+        assert(h010.related.some(r => r.symbol === "seed" && r.path === "a_stable.blood"));
+        assert(h010.related.every(r => r.kind === "clone-related"));
+        assert.deepEqual([h016.before_state, h016.after_state], ["identical", "divergent"]);
+        assert(h016.related.some(r => r.symbol === "second" && r.path === "main.blood"));
+        assert.equal(h016.regression, true);
+        assert.equal(h016.blocker, false);
+    ' <"$tmp/v2"
+
     expect 1 review "$app" --base "$before" --select H010,H016 --fail-on info
     findings H010 H016
     # H016 is informational: it is visible but does not fail a warning gate.

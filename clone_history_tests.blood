@@ -51,6 +51,10 @@ test "clone history: H010 reports identifier-normalized growth only" {
     assert out.len() == 1 && out[0].rule == "H010" && out[0].path == "a.blood"
     assert out[0].symbol == "copy" && out[0].actual == 1 && out[0].limit == 0
     assert out[0].severity == "warning" && out[0].message.contains("Related:")
+    assert out[0].before == .Some(0) && out[0].after == .Some(1)
+    assert out[0].related.len() == 1
+    assert out[0].related[0].path == "a.blood" && out[0].related[0].symbol == "seed"
+    assert out[0].related[0].kind == "clone-related"
 }
 
 test "clone history: H010 leaves exact-only growth to H002" {
@@ -129,6 +133,10 @@ test "clone history: H016 reports diverged copies with related locations" {
     assert out.len() == 1 && out[0].rule == "H016" && out[0].severity == "info"
     assert out[0].symbol == "first" && out[0].actual >= 70 && out[0].limit == 0
     assert out[0].message.contains("stable.blood:") && out[0].message.contains("second")
+    assert out[0].before_state == "identical" && out[0].after_state == "divergent"
+    assert out[0].related.len() == 1
+    assert out[0].related[0].path == "stable.blood" && out[0].related[0].symbol == "second"
+    assert out[0].related[0].kind == "clone-related"
 }
 
 test "clone history: H016 requires current divergence and substantial similarity" {

@@ -1,0 +1,366 @@
+namespace urubu
+
+priv fn grouped_fixture(rule: str, path: str, line: u64, column: u64, symbol: str, severity: str) -> Finding {
+    Finding {
+        rule: rule.clone(), path: path.clone(), line: line, column: column,
+        symbol: symbol.clone(), message: "$rule message", severity: severity.clone(),
+        actual: 0, limit: 0,
+    }
+}
+
+priv fn only_rule(findings: Vec<Finding>, rule: str) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in findings {
+        if f.rule == rule { out.push(f.clone()) }
+    }
+    out
+}
+
+test "grouped CLI accepts new formats and validates --limit" {
+    let .Ok(a) = parse_cli(["check", "--format", "grouped", "--limit", "5"]) else { assert false; return }
+    assert a.format == "grouped" && a.limit == 5
+    let .Ok(b) = parse_cli(["--format=json-v2", "--limit=0", "report", "."]) else { assert false; return }
+    assert b.format == "json-v2" && b.limit == 0 && b.command == "report"
+    let .Ok(c) = parse_cli([]) else { assert false; return }
+    assert c.limit == 0 && c.format == "human"
+    assert parse_cli(["check", "--limit"]).is_err()
+    assert parse_cli(["check", "--limit", "-1"]).is_err()
+    assert parse_cli(["check", "--limit", "nope"]).is_err()
+    assert parse_cli(["check", "--limit", "18446744073709551616"]).is_err()
+    assert parse_cli(["check", "--format", "json-v3"]).is_err()
+}
+
+test "grouped evidence merges qualified and short names at one location" {
+    let compiler = grouped_fixture("D001", "a.blood", 3, 0, "fixture.unused", "error")
+    let lexical = grouped_fixture("M005", "a.blood", 3, 1, "unused", "info")
+    let report = build_grouped_report(Cli {}, [compiler, lexical], false)
+    assert report.total == 1
+    let group = report.groups[0]
+    assert group.rules == ["D001", "M005"]
+    assert group.symbol == "fixture.unused"
+    assert group.aliases == ["unused"]
+    assert group.provenance == ["compiler", "lexical"]
+    assert group.severity == "error" && group.blocker
+    assert group.line == 3 && group.column == 1
+}
+
+test "grouped evidence merges urubu.cli_command compiler and lexical findings" {
+    let compiler = grouped_fixture("C001", "cli.blood", 42, 0, "urubu.cli_command", "warning")
+    let lexical = grouped_fixture("M005", "cli.blood", 42, 4, "cli_command", "info")
+    let report = build_grouped_report(Cli {}, [compiler, lexical], false)
+    assert report.total == 1
+    let group = report.groups[0]
+    assert group.symbol == "urubu.cli_command"
+    assert group.rules == ["C001", "M005"]
+    assert group.aliases == ["cli_command"]
+    assert group.provenance == ["compiler", "lexical"]
+}
+
+test "grouped evidence merges independent suffix pairs at one location" {
+    let left = grouped_fixture("D001", "a.blood", 3, 0, "one.foo", "error")
+    let left_short = grouped_fixture("M005", "a.blood", 3, 1, "foo", "info")
+    let right = grouped_fixture("C001", "a.blood", 3, 0, "two.bar", "warning")
+    let right_short = grouped_fixture("C005", "a.blood", 3, 2, "bar", "info")
+    let unrelated = grouped_fixture("M008", "a.blood", 3, 3, "other", "info")
+    let report = build_grouped_report(Cli {},
+        [left, left_short, right, right_short, unrelated], false)
+    assert report.total == 3
+    assert report.groups[0].symbol == "one.foo"
+    assert report.groups[0].rules == ["D001", "M005"]
+    assert report.groups[1].symbol == "two.bar"
+    assert report.groups[1].rules == ["C001", "C005"]
+    assert report.groups[2].symbol == "other"
+}
+
+test "grouped evidence pairs a compiler suffix with a dotted lexical name" {
+    let compiler = grouped_fixture("C001", "a.blood", 3, 0, "fixture.Box.run", "warning")
+    let lexical = grouped_fixture("C005", "a.blood", 3, 1, "Box.run", "info")
+    let report = build_grouped_report(Cli {}, [compiler, lexical], false)
+    assert report.total == 1
+    let group = report.groups[0]
+    assert group.symbol == "fixture.Box.run"
+    assert group.aliases.contains("Box.run")
+    assert group.rules == ["C001", "C005"]
+}
+
+test "grouped evidence refuses ambiguous dotted suffix partners" {
+    let first = grouped_fixture("C001", "a.blood", 3, 0, "one.Box.run", "warning")
+    let second = grouped_fixture("C001", "a.blood", 3, 0, "two.Box.run", "warning")
+    let lexical = grouped_fixture("C005", "a.blood", 3, 1, "Box.run", "info")
+    let report = build_grouped_report(Cli {}, [first, second, lexical], false)
+    assert report.total == 3
+}
+
+test "dotted lexical collisions do not block a unique compiler suffix" {
+    let compiler = grouped_fixture("C001", "a.blood", 3, 0, "fixture.Box.run", "warning")
+    let lexical = grouped_fixture("C005", "a.blood", 3, 1, "Box.run", "info")
+    let other = grouped_fixture("C005", "a.blood", 3, 2, "other.Box.run", "info")
+    let report = build_grouped_report(Cli {}, [compiler, lexical, other], false)
+    assert report.total == 2
+    assert report.groups[0].symbol == "fixture.Box.run"
+    assert report.groups[0].rules == ["C001", "C005"]
+    assert report.groups[1].symbol == "other.Box.run"
+}
+
+test "grouped evidence refuses ambiguous short-name and column pairings" {
+    let a = grouped_fixture("D001", "a.blood", 3, 0, "one.foo", "error")
+    let b = grouped_fixture("D001", "a.blood", 3, 0, "two.foo", "error")
+    let short = grouped_fixture("M005", "a.blood", 3, 1, "foo", "info")
+    let ambiguous = build_grouped_report(Cli {}, [a, b, short], false)
+    assert ambiguous.total == 3
+
+    let left = grouped_fixture("C002", "a.blood", 8, 1, "foo", "warning")
+    let right = grouped_fixture("M005", "a.blood", 8, 9, "foo", "info")
+    assert build_grouped_report(Cli {}, [left, right], false).total == 2
+
+    let unknown1 = grouped_fixture("C001", "a.blood", 0, 0, "foo", "warning")
+    let unknown2 = grouped_fixture("C006", "a.blood", 0, 0, "foo", "warning")
+    assert build_grouped_report(Cli {}, [unknown1, unknown2], false).total == 2
+}
+
+test "grouped IDs ignore line movement and stay deterministic" {
+    let a = grouped_fixture("D001", "a.blood", 3, 0, "fixture.unused", "error")
+    let b = grouped_fixture("M005", "a.blood", 3, 1, "unused", "info")
+    let first = build_grouped_report(Cli {}, [a.clone(), b.clone()], false)
+    a.line = 90
+    b.line = 90
+    let moved = build_grouped_report(Cli {}, [a.clone(), b.clone()], false)
+    assert first.groups[0].id == moved.groups[0].id
+    assert first.groups[0].id.starts_with("g-")
+
+    let other = grouped_fixture("D001", "b.blood", 3, 0, "fixture.unused", "error")
+    let changed = build_grouped_report(Cli {}, [other, b.clone()], false)
+    assert changed.groups[0].id != first.groups[0].id
+}
+
+test "grouped ordering puts blockers then regressions first" {
+    let error = grouped_fixture("D001", "z.blood", 1, 0, "z", "error")
+    let warning = grouped_fixture("R001", "a.blood", 2, 0, "a", "warning")
+    let regression = grouped_fixture("H001", "m.blood", 3, 0, "m", "warning")
+    let info = grouped_fixture("M008", "b.blood", 4, 0, "b", "info")
+    let findings: Vec<Finding> = [error, warning, regression, info]
+
+    let gated = build_grouped_report(Cli { gate: "error" }, findings, false)
+    assert gated.groups[0].rule == "D001" && gated.groups[1].rule == "H001"
+    assert gated.groups[2].rule == "R001" && gated.groups[3].rule == "M008"
+    assert gated.groups[0].blocker && !gated.groups[1].blocker && gated.groups[1].regression
+
+    let ungated = build_grouped_report(Cli { gate: "never" }, findings, false)
+    assert ungated.groups[0].rule == "H001" && ungated.groups[1].rule == "D001"
+    assert ungated.groups[2].rule == "R001" && ungated.groups[3].rule == "M008"
+    assert !ungated.gate_reached && ungated.gate.blocking_findings == 0
+}
+
+test "grouped limit applies after the full gate and reports omissions" {
+    let error = grouped_fixture("D001", "z.blood", 1, 0, "z", "error")
+    let warning = grouped_fixture("R001", "a.blood", 2, 0, "a", "warning")
+    let info = grouped_fixture("M008", "b.blood", 4, 0, "b", "info")
+    let findings: Vec<Finding> = [error, warning, info]
+
+    let limited = build_grouped_report(Cli { gate: "error", limit: 2 }, findings, false)
+    assert limited.count == 2
+    assert limited.total == 3 && limited.total_groups == 3 && limited.total_findings == 3
+    assert limited.shown == 2 && limited.omitted == 1 && limited.omitted_findings == 1
+    assert limited.gate_reached && limited.gate.blocking_findings == 1
+
+    let one = build_grouped_report(Cli { gate: "error", limit: 1 }, findings, false)
+    assert one.gate_reached && one.gate.blocking_findings == 1
+    assert one.count == 1 && one.total == 3 && one.total_groups == 3
+    assert one.shown == 1 && one.omitted == 2
+
+    let all = build_grouped_report(Cli { gate: "error", limit: 0 }, findings, false)
+    assert all.count == 3 && all.total == 3
+    assert all.shown == 3 && all.omitted == 0 && all.omitted_findings == 0
+
+    let encoded = render_grouped(Cli { gate: "error", limit: 1 }, findings, "json-v2", false)
+    assert encoded.contains("\"count\":1")
+    assert encoded.contains("\"total\":3") && encoded.contains("\"total_groups\":3")
+}
+
+test "grouped metrics follow agreeing measured evidence" {
+    let unused = grouped_fixture("D001", "a.blood", 3, 0, "fixture.complex", "error")
+    let complexity = grouped_fixture("C001", "a.blood", 3, 0, "fixture.complex", "warning")
+    complexity.actual = 12
+    complexity.limit = 10
+    let expressions = grouped_fixture("C006", "a.blood", 3, 0, "fixture.complex", "info")
+    expressions.actual = 12
+    expressions.limit = 10
+    let findings: Vec<Finding> = [unused, complexity, expressions]
+    let report = build_grouped_report(Cli {}, findings, false)
+    assert report.total == 1
+    let group = report.groups[0]
+    assert group.rule == "D001"
+    assert group.actual == .Some(12) && group.limit == .Some(10)
+    assert group.evidence[0].actual is .None
+    assert group.evidence[1].actual == .Some(12)
+    assert group.evidence[2].actual == .Some(12)
+
+    let encoded = render_grouped(Cli {}, findings, "json-v2", false)
+    assert encoded.contains("\"actual\":12") && encoded.contains("\"limit\":10")
+}
+
+test "conflicting evidence metrics stay on evidence rows" {
+    let unused = grouped_fixture("D001", "a.blood", 3, 0, "fixture.complex", "error")
+    let complexity = grouped_fixture("C001", "a.blood", 3, 0, "fixture.complex", "warning")
+    complexity.actual = 12
+    complexity.limit = 10
+    let expressions = grouped_fixture("C006", "a.blood", 3, 0, "fixture.complex", "info")
+    expressions.actual = 20
+    expressions.limit = 15
+    let findings: Vec<Finding> = [unused, complexity, expressions]
+    let report = build_grouped_report(Cli {}, findings, false)
+    let group = report.groups[0]
+    assert group.actual is .None && group.limit is .None
+    assert group.evidence[0].actual is .None
+    assert group.evidence[1].actual == .Some(12)
+    assert group.evidence[2].actual == .Some(20)
+
+    let encoded = render_grouped(Cli {}, findings, "json-v2", false)
+    assert encoded.contains("\"actual\":12") && encoded.contains("\"actual\":20")
+}
+
+test "json-v2 carries scope, coverage, changes and related locations" {
+    let finding = grouped_fixture("H001", "a.blood", 3, 0, "fixture.decisions", "warning")
+    finding.actual = 4
+    finding.limit = 3
+    finding.before = .Some(1)
+    finding.after = .Some(5)
+    finding.related = [RelatedLocation { path: "old.blood", line: 7, column: 2,
+        symbol: "fixture.decisions", kind: "clone-origin" }]
+    let opts = Cli { command: "diff", root: "project", revision: "HEAD~1", compare: true,
+        gate: "warning", limit: 1 }
+    let report = build_grouped_report(opts, [finding.clone()], true)
+    assert report.schema_version == 2 && report.cli_command == "diff"
+    assert report.scope.command == "diff" && report.scope.revision == "HEAD~1"
+    assert report.scope.compare && report.scope.changed_only
+    assert report.coverage.git && report.coverage.tracked_only && !report.coverage.untracked_included
+    assert report.gate.level == "warning" && report.gate_reached
+    let group = report.groups[0]
+    assert group.before == .Some(1) && group.after == .Some(5)
+    assert group.provenance == ["compiler", "git"]
+    assert group.related.len() == 1 && group.related[0].path == "old.blood"
+    assert group.guidance.len() == 1 && group.guidance[0].rule == "H001"
+
+    let encoded = render_grouped(opts, [finding], "json-v2", true)
+    assert encoded.contains("\"cli_command\":\"diff\"")
+    assert encoded.contains("\"before\":1") && encoded.contains("\"after\":5")
+    assert encoded.contains("\"coverage\":{")
+}
+
+test "json v1 shape is unchanged by optional grouped metadata" {
+    let finding = Finding {
+        rule: "H001", path: "a.blood", line: 3, column: 0, symbol: "fixture.decisions",
+        message: "m", severity: "warning", actual: 4, limit: 3,
+        before: .Some(1), after: .Some(5), before_state: "reachable", after_state: "unreachable",
+        related: [RelatedLocation { path: "old.blood", line: 7, column: 2,
+            symbol: "fixture.decisions", kind: "clone-origin" }],
+    }
+    let expected = "{\"schema_version\":1,\"count\":1,\"findings\":[{\"rule\":\"H001\",\"path\":\"a.blood\",\"line\":3,\"column\":0,\"symbol\":\"fixture.decisions\",\"message\":\"m\",\"severity\":\"warning\",\"actual\":4,\"limit\":3}]}\n"
+    assert render([finding], "json") == expected
+}
+
+test "clone findings expose structured origin locations" {
+    let clones = SourceClones {}
+    let findings: Vec<Finding> = []
+    let body = "let base = x + 1\nreturn base * 2 + x * 3 + 4"
+    assert source_file("a.blood", "fn a(x: u64) -> u64 { $body }", mut clones, mut findings) == ""
+    assert source_file("b.blood", "fn b(x: u64) -> u64 { $body }", mut clones, mut findings) == ""
+    let short = only_rule(findings, "R003")
+    assert short.len() == 1
+    assert short[0].related.len() == 1
+    assert short[0].related[0].path == "a.blood"
+    assert short[0].related[0].line == 1
+    assert short[0].related[0].symbol == "a"
+    assert short[0].related[0].kind == "clone-origin"
+}
+
+test "dead chains expose structured member locations" {
+    let nodes: Vec<Unused> = [
+        Unused { name: "fixture.a", binding: "", sharers: 0, file: "a.blood", line: 10 },
+        Unused { name: "fixture.b", binding: "", sharers: 0, file: "b.blood", line: 20 },
+    ]
+    let graph = dead_graph(nodes)
+    graph.neighbors[0].push(1)
+    graph.neighbors[1].push(0)
+    let findings: Vec<Finding> = []
+    chain_groups(nodes, graph, mut findings)
+    assert findings.len() == 1 && findings[0].rule == "D003"
+    assert findings[0].related.len() == 2
+    assert findings[0].related[0].path == "a.blood" && findings[0].related[0].line == 10
+    assert findings[0].related[1].path == "b.blood" && findings[0].related[1].line == 20
+    assert findings[0].related[0].kind == "dead-chain-member"
+}
+
+test "growth findings carry structured before and after values" {
+    let findings: Vec<Finding> = []
+    history_growth("a.blood", "pub fn a() {}\n", "pub fn a() {}\npub fn b() {}\npub fn c() {}\n", mut findings)
+    let lines = only_rule(findings, "H006")
+    let exports = only_rule(findings, "H007")
+    assert lines.len() == 1 && lines[0].before == .Some(1) && lines[0].after == .Some(3)
+    assert exports.len() == 1 && exports[0].before == .Some(1) && exports[0].after == .Some(3)
+}
+
+test "grouped text is compact, escaped and reports omissions" {
+    let error = grouped_fixture("D001", "z.blood", 1, 0, "z", "error")
+    error.message = "line one\nline two"
+    let warning = grouped_fixture("R001", "a.blood", 2, 0, "a", "warning")
+    let text = render_grouped(Cli { gate: "error", limit: 1 }, [error, warning], "grouped", false)
+    assert text.starts_with("Urubu: 2 groups (2 findings), showing 1, 1 omitted, gate reached\n")
+    assert text.contains("scope: check")
+    assert text.contains("coverage: compiler, lexical")
+    assert text.contains("[blocker]")
+    assert text.contains("line one\\nline two")
+}
+
+test "regression classification covers current and future H008-H017 rules" {
+    for id in ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
+        "H012", "H013", "H014", "H015", "H016", "H017"] {
+        assert regression_rule(id)
+    }
+    for id in ["H004", "H005", "H006", "H007", "C001", "D001"] {
+        assert !regression_rule(id)
+    }
+}
+
+test "H012-H017 keep regression, provenance and guidance metadata" {
+    for id in ["H012", "H013", "H014", "H015", "H016", "H017"] {
+        let finding = grouped_fixture(id, "a.blood", 1, 0, "fixture.api", "warning")
+        let report = build_grouped_report(Cli {}, [finding], true)
+        assert report.total == 1
+        let group = report.groups[0]
+        assert group.regression
+        assert group.provenance == rule_provenance(id)
+        assert group.guidance.len() == 1 && group.guidance[0].rule == id
+    }
+    assert rule_provenance("H012") == ["compiler", "git"]
+    assert rule_provenance("H013") == ["compiler", "git"]
+    assert rule_provenance("H014") == ["compiler", "git"]
+    assert rule_provenance("H015") == ["compiler", "git"]
+    assert rule_provenance("H016") == ["lexical", "git"]
+    assert rule_provenance("H017") == ["compiler", "git"]
+}
+
+test "historical provenance includes Git and the actual evidence source" {
+    assert rule_provenance("H001") == ["compiler", "git"]
+    assert rule_provenance("H002") == ["lexical", "git"]
+    assert rule_provenance("H003") == ["compiler", "git"]
+    assert rule_provenance("H004") == ["git"]
+    assert rule_provenance("H005") == ["compiler", "git"]
+    assert rule_provenance("H006") == ["lexical", "git"]
+    assert rule_provenance("H007") == ["lexical", "git"]
+    assert rule_provenance("H008") == ["compiler", "git"]
+    assert rule_provenance("H009") == ["compiler", "git"]
+    assert rule_provenance("H010") == ["lexical", "git"]
+    assert rule_provenance("H011") == ["compiler", "git"]
+    assert rule_provenance("H016") == ["lexical", "git"]
+    assert rule_provenance("H017") == ["compiler", "git"]
+}
+
+test "review coverage includes nonignored untracked source" {
+    let opts = Cli { command: "review", root: "project", revision: "HEAD", gate: "warning" }
+    let report = build_grouped_report(opts, [], true)
+    assert !report.coverage.tracked_only && report.coverage.untracked_included
+    assert report.coverage.git
+    assert report.coverage.notes.len() >= 1
+    assert report.coverage.notes[0].contains("untracked")
+}

@@ -9,6 +9,7 @@ struct CloneDivergenceChoice {
     anchor: u64 = 0
     best: u64 = 0
     related: Vec<str> = []
+    locations: Vec<RelatedLocation> = []
     count: u64 = 0
 }
 
@@ -58,6 +59,7 @@ fn clone_history_relations(history: CloneHistory, members: Vec<u64>, i: u64) -> 
         if score > choice.best { choice.best = score }
         if choice.related.len() < 4 {
             choice.related.push("${clone_history_location(b)} $score%")
+            choice.locations.push(clone_history_related(b, "clone-related"))
         }
     }
     choice
@@ -71,6 +73,7 @@ fn clone_history_best_relation(history: CloneHistory, members: Vec<u64>) -> Clon
             best.anchor = members[i]
             best.best = choice.best
             best.related = move choice.related
+            best.locations = move choice.locations
             best.count = choice.count
         }
     }
@@ -97,7 +100,8 @@ fn clone_history_candidate(history: CloneHistory, candidate: CloneCandidateGroup
     let at = history.current.get_view(best.anchor) ?? return
     let message = "Previously identical copies now differ; ${best.best}% shared five-token logic remains. Related: ${std.text.join(best.related, ", ")}."
     out.push(Finding { rule: "H016", path: at.path.clone(), line: at.line, column: at.column,
-        symbol: at.name.clone(), message: move message, severity: "info", actual: best.best, limit: 0 })
+        symbol: at.name.clone(), message: move message, severity: "info", actual: best.best, limit: 0,
+        before_state: "identical", after_state: "divergent", related: move best.locations })
 }
 
 /// H016: previously identical routines that now differ but still share

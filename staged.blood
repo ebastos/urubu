@@ -291,7 +291,7 @@ priv fn cli_staged_body(opts: Cli, staged_root: str, index: StagedIndex) -> Resu
             .Err(e) => return .Err(e),
             .Ok(v) => v,
         }
-        .Ok(cli_report(opts, policy, findings, baseline)?)
+        .Ok(cli_report(opts, policy, findings, baseline, true)?)
     } catch {
         std.sys.IoError { path, kind } => .Err("I/O failure: $path ($kind)"),
         std.Malformed { .. } => .Err("expected UTF-8 input"),

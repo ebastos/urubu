@@ -1,5 +1,16 @@
 namespace urubu
 
+/// Structured location for related evidence. Zero coordinates are unknown,
+/// matching the Finding convention.
+@derive(std.Json)
+pub struct RelatedLocation {
+    pub path: str,
+    pub line: u64,
+    pub column: u64,
+    pub symbol: str,
+    pub kind: str,
+}
+
 @derive(std.Json)
 pub struct Finding {
     pub rule: str,
@@ -11,4 +22,11 @@ pub struct Finding {
     pub severity: str,
     pub actual: u64,
     pub limit: u64,
+    // Optional grouped-report metadata. JSON v1 deliberately projects these
+    // fields away; human, SARIF, Markdown, HTML and baselines ignore them.
+    @std.Json(omit_empty) pub related: Vec<RelatedLocation> = [],
+    @std.Json(omit_empty) pub before: Option<u64> = .None,
+    @std.Json(omit_empty) pub after: Option<u64> = .None,
+    @std.Json(omit_empty) pub before_state: str = "",
+    @std.Json(omit_empty) pub after_state: str = "",
 }

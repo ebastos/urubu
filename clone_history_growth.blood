@@ -74,11 +74,13 @@ fn clone_history_growth_row(history: CloneHistory, groups: ComparisonClones,
     let anchor = clone_history_anchor(history, groups, rows, id)
     let at = history.current.get_view(anchor) ?? return
     let related: Vec<str> = []
+    let locations: Vec<RelatedLocation> = []
     for i in rows[id].current_indices {
         if i == anchor { continue }
         if related.len() >= 4 { break }
         let occurrence = history.current.get_view(i) ?? continue
         related.push(clone_history_location(occurrence))
+        locations.push(clone_history_related(occurrence, "clone-related"))
     }
     let message = "Identifier-normalized redundant copies grew from $was to $now; $actual not already reported by exact H002"
     if !related.is_empty() {
@@ -86,7 +88,8 @@ fn clone_history_growth_row(history: CloneHistory, groups: ComparisonClones,
     }
     message.push(".")
     out.push(Finding { rule: "H010", path: at.path.clone(), line: at.line, column: at.column,
-        symbol: at.name.clone(), message: move message, severity: "warning", actual: actual, limit: 0 })
+        symbol: at.name.clone(), message: move message, severity: "warning", actual: actual, limit: 0,
+        before: .Some(was), after: .Some(now), related: move locations })
 }
 
 /// H010: normalized clone growth. Exact H002 growth is subtracted so a

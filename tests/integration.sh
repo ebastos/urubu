@@ -93,6 +93,71 @@ json D001
 cp "$tmp/out" "$tmp/expected"
 expect 0 dead "$app" --format json --fail-on never
 cmp "$tmp/expected" "$tmp/out"
+
+# Grouped formats keep v1 intact and expose agent-oriented scope/coverage.
+expect 0 check "$app" --format json --fail-on never
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.schema_version, 1);
+    for (const f of doc.findings) {
+        assert.deepEqual(Object.keys(f).sort(),
+            ["actual", "column", "limit", "line", "message", "path", "rule", "severity", "symbol"]);
+    }
+' <"$tmp/out"
+expect 0 dead "$app" --format json-v2 --fail-on never
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.schema_version, 2);
+    assert.equal(doc.cli_command, "dead");
+    assert.equal(doc.scope.command, "dead");
+    assert.equal(doc.scope.family, "D");
+    assert.equal(doc.coverage.compiler, true);
+    assert.equal(doc.coverage.lexical, true);
+    assert(doc.total >= 1 && doc.total_groups === doc.total);
+    const group = doc.groups.find(g => g.rule === "D001");
+    assert(group && /^g-/.test(group.id));
+    assert(group.provenance.includes("compiler"));
+    assert(group.guidance.some(g => g.rule === "D001"));
+    assert(group.evidence.some(e => e.rule === "D001"));
+' <"$tmp/out"
+
+printf 'namespace fixture\npriv fn unused_two() -> i64 { 7 }\n' >"$app/extra.blood"
+expect 0 check "$app" --select D --format json-v2 --limit 1 --fail-on never
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert(doc.total >= 2 && doc.total_findings >= 2);
+    assert.equal(doc.shown, 1);
+    assert.equal(doc.omitted, doc.total - 1);
+    assert.equal(doc.omitted_groups, doc.omitted);
+    assert.equal(doc.omitted_findings, doc.total_findings - doc.shown_findings);
+    assert.equal(doc.gate_reached, false);
+' <"$tmp/out"
+expect 1 check "$app" --select D --format json-v2 --limit 1 --fail-on error
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.shown, 1);
+    assert.equal(doc.gate_reached, true);
+    assert(doc.gate.blocking_findings >= 2);
+' <"$tmp/out"
+expect 0 check "$app" --select D --format grouped --limit 1 --fail-on never
+grep -q "Urubu:" "$tmp/out"
+grep -q "omitted" "$tmp/out"
+grep -q "scope: check" "$tmp/out"
+grep -q "coverage: compiler, lexical" "$tmp/out"
+
+# --limit is restricted to grouped output and query commands. The existing
+# formats reject it rather than silently ignoring a truncation request.
+for format in human json markdown sarif html; do
+    expect 2 check "$app" --select D --format "$format" --limit 1 --fail-on never
+    expect 2 check "$app" --select D --format "$format" --limit 0 --fail-on never
+done
+expect 2 check "$app" --format json-v2 --limit nope
+expect 2 check "$app" --format json-v2 --limit -1
+rm "$app/extra.blood"
 expect 2 diff missing-ref "$app" --format json --fail-on never
 expect 1 diff "$before" "$app" --select D001 --format json
 json D001
