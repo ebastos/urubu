@@ -94,6 +94,16 @@ fn similar_cli_command(mut opts: Cli, words: Vec<str>) -> str {
     ""
 }
 
+priv fn similar_cli_mode_problem(opts: Cli) -> str {
+    if opts.revision != "" && opts.target != "" {
+        return "similar accepts either SYMBOL or --changed-since REV, not both"
+    }
+    if opts.revision == "" && opts.target == "" {
+        return "expected similar SYMBOL [PATH] or similar --changed-since REV [PATH]"
+    }
+    ""
+}
+
 fn similar_cli_options(opts: Cli) -> str {
     if opts.format != "human" && opts.format != "json" {
         return "similar supports --format human or json"
@@ -102,13 +112,7 @@ fn similar_cli_options(opts: Cli) -> str {
         return "similar does not use rule selection or historical comparison"
     }
     if opts.limit > SIMILAR_MAX_LIMIT { return "--limit must be at most 1000" }
-    if opts.revision != "" && opts.target != "" {
-        return "similar accepts either SYMBOL or --changed-since REV, not both"
-    }
-    if opts.revision == "" && opts.target == "" {
-        return "expected similar SYMBOL [PATH] or similar --changed-since REV [PATH]"
-    }
-    ""
+    similar_cli_mode_problem(opts)
 }
 
 fn similar_compiler_key(path: str, name: str) -> str {
@@ -201,6 +205,14 @@ priv fn similar_namespace(tokens: [SourceToken]) -> str {
     ""
 }
 
+priv fn similar_body_flags(tokens: Vec<SourceToken>, start: u64, end: u64,
+    floor: u64, short_max: u64) -> (bool, bool) {
+    let count = end - start
+    let short = count >= 15 && count <= short_max && short_implementation(tokens, start, end)
+    let regular = count > floor || count >= 80
+    (short, regular)
+}
+
 fn similar_scan_source(path: str, text: str, floor: u64, short_max: u64, changed: bool,
     file_index: u64, mut inv: SimilarInventory) -> str {
     let scan = source_scan(text)
@@ -213,8 +225,7 @@ fn similar_scan_source(path: str, text: str, floor: u64, short_max: u64, changed
                 if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
                 let start = header.open + 1
                 let count = stats.end - start
-                let short = count >= 15 && count <= short_max && short_implementation(scan.tokens, start, stats.end)
-                let regular = count > floor || count >= 80
+                let (short, regular) = similar_body_flags(scan.tokens, start, stats.end, floor, short_max)
                 let exact = if short || regular { exact_body_key(scan.tokens, start, stats.end) } else { "" }
                 let renamed = if regular { renamed_body_key(scan.tokens, start, stats.end) } else { "" }
                 inv.functions.push(SimilarFunction {
@@ -265,27 +276,27 @@ fn similar_source_inventory(root: str, policy: Policy, changed: Set<str>) -> Res
     similar_inventory_texts(paths, texts, floor, short_max, changed)
 }
 
+priv fn similar_git_paths(root: str, args: [str], label: str) -> Result<Vec<str>, str> needs { std.sys.Process } {
+    let listed = history_git(root, args, true)?
+    if listed != "" && !listed.ends_with("\0") { return .Err("incomplete Git $label path list") }
+    let paths: Vec<str> = []
+    for path in listed.split("\0") {
+        if !path.is_empty() { paths.push(path.clone()) }
+    }
+    .Ok(paths)
+}
+
 fn similar_changed_paths(root: str, revision: str) -> Result<Set<str>, str> needs { std.sys.Process } {
-    let tree = match history_tree(root, revision, true) {
-        .Err(problem) => return .Err(problem),
-        .Ok(oid) => oid,
-    }
+    let tree = history_tree(root, revision, true)?
     let paths: Set<str> = Set.new()
-    let diff = history_git(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-        "--relative", "--name-only", "-z", "--end-of-options", tree, "--", "."], true)
-    let names = match diff { .Err(problem) => return .Err(problem), .Ok(value) => value }
-    if names != "" && !names.ends_with("\0") { return .Err("incomplete Git diff path list") }
-    for path in names.split("\0") {
-        if !path.is_empty() { let _ = paths.insert(path.clone()) }
-    }
     // `git diff` cannot see untracked files. Include untracked nonignored
     // files explicitly so change mode never silently misses new clones.
-    let others = history_git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], true)
-    let extra = match others { .Err(problem) => return .Err(problem), .Ok(value) => value }
-    if extra != "" && !extra.ends_with("\0") { return .Err("incomplete Git untracked path list") }
-    for path in extra.split("\0") {
-        if !path.is_empty() { let _ = paths.insert(path.clone()) }
-    }
+    let names = similar_git_paths(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--relative", "--name-only", "-z", "--end-of-options", tree, "--", "."], "diff")?
+    for path in names { let _ = paths.insert(path.clone()) }
+    let extra = similar_git_paths(root,
+        ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], "untracked")?
+    for path in extra { let _ = paths.insert(path.clone()) }
     .Ok(move paths)
 }
 
@@ -300,17 +311,20 @@ fn similar_ambiguous_error(symbol: str, inv: SimilarInventory, ids: Vec<u64>) ->
     "ambiguous symbol '$symbol': ${std.text.join(shown, ", ")}$suffix"
 }
 
+priv fn similar_symbol_match(f: SimilarFunction, symbol: str, short_query: bool) -> bool {
+    let direct = f.name == symbol
+    let short = short_query && similar_short_name(f.name) == symbol
+    let full = f.compiler_name == symbol
+    let compiler_short = short_query && !f.compiler_name.is_empty() && similar_short_name(f.compiler_name) == symbol
+    direct || short || full || compiler_short
+}
+
 fn similar_symbol_targets(inv: SimilarInventory, symbol: str) -> Result<Vec<u64>, str> {
     let ids: Vec<u64> = []
     let seen: Set<u64> = Set.new()
     let short_query = !symbol.contains(".")
     for i in 0..inv.functions.len() {
-        let f = inv.functions[i]
-        let direct = f.name == symbol
-        let short = short_query && similar_short_name(f.name) == symbol
-        let full = f.compiler_name == symbol
-        let compiler_short = short_query && !f.compiler_name.is_empty() && similar_short_name(f.compiler_name) == symbol
-        if (direct || short || full || compiler_short) && seen.insert(i) { ids.push(i) }
+        if similar_symbol_match(inv.functions[i], symbol, short_query) && seen.insert(i) { ids.push(i) }
     }
     if ids.is_empty() { return .Err("unknown symbol: $symbol") }
     if ids.len() > 1 { return .Err(similar_ambiguous_error(symbol, inv, ids)) }
