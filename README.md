@@ -298,3 +298,13 @@ revision, and still honours selection, severity, baselines and `--fail-on`.
 
 See [docs/policy-history.md](docs/policy-history.md) for exact matching,
 configuration comparisons and limitations.
+
+## Impact queries
+
+`urubu impact SYMBOL [PATH] [--format json] [--limit N]` reports bounded,
+deterministic callers from validated compiler JSON. It accepts qualified or
+unambiguous short names, identifies production/test callers, modules, entry
+points and signatures, and never runs the target application or tests. The
+default caller limit is 200 (maximum 1000); `scope.truncated` and
+`scope.complete` describe coverage, and `scope.tests_executed` is always false.
+See [docs/impact.md](docs/impact.md) for traversal, JSON and failure behavior.

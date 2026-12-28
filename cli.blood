@@ -13,6 +13,8 @@ struct Cli {
     baseline: str = "",
     revision: str = "",
     base: str = "",
+    target: str = "",
+    limit: u64 = 0,
     compare: bool = false,
     quiet: bool = false,
     gate_explicit: bool = false,
@@ -34,6 +36,10 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
         "--baseline" => opts.baseline = value.clone(),
         "--changed-since" => opts.revision = value.clone(),
         "--base" => opts.base = value.clone(),
+        "--limit" => {
+            let n = (try std.num.parse_u64(value)).ok() ?? return "invalid --limit: $value"
+            opts.limit = n
+        },
         _ => return "unknown option: $key",
     }
     ""
@@ -140,6 +146,7 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
             }
         },
         "explain" => if words.len() != 2 { return "expected explain RULE" },
+        "impact" => return query_cli_command(mut opts, words),
         "review" => {
             if opts.revision != "" { return "review uses --base REV, not --changed-since" }
             opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }
@@ -194,8 +201,8 @@ priv fn validate_command(opts: Cli) -> str {
         return "expected one Git revision, not an option or range"
     }
     if opts.root == "" { return "empty path or rule" }
-    let outside = if opts.command == "review" { review_select_problem(opts.select) } else { family_select_problem(opts.command, opts.select) }
-    if outside != "" { return outside }
+    let selection = command_select_problem(opts)
+    if selection != "" { return selection }
     if opts.command == "stats" && opts.baseline != "" { return "--baseline applies to findings, not stats" }
     let problem = validate_comparison(opts)
     if problem != "" { return problem }

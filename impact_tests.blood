@@ -1,0 +1,328 @@
+namespace urubu
+
+priv const IMPACT_DIRECT: str = r#"{"target":"demo.helper","mode":"direct","edges":"calls","count":2,"callers":[{"name":"demo.main","file":"main.blood","kind":"fn","depth":1,"line":2},{"name":"demo.helper test","file":"main.blood","kind":"test","depth":1,"line":9}]}"#
+
+priv fn impact_fixture(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$root/package.blood", r#"Package {
+    name: "demo"
+    src: "."
+    entry: "demo.main"
+}
+"#)?
+    std.sys.write_text("$root/main.blood", r#"namespace demo
+
+pub fn main() -> i64 {
+    helper(1)
+}
+
+fn helper(x: i64) -> i64 {
+    inner(x) + 1
+}
+
+fn inner(x: i64) -> i64 {
+    x * 2
+}
+
+priv fn secret(move v: Vec<u8>) -> u64 fails { std.Malformed } {
+    std.text.from_utf8(move v)?.len()
+}
+"#)?
+    std.sys.Fs.make_dir_all("$root/util")?
+    std.sys.write_text("$root/util/extra.blood", r#"namespace util.extra
+
+pub fn call_helper(x: i64) -> i64 {
+    demo.helper(x)
+}
+
+pub fn helper(x: i64) -> i64 {
+    x
+}
+"#)?
+    std.sys.write_text("$root/demo_tests.blood", r#"namespace demo
+
+fn test_helper(x: i64) -> i64 {
+    helper(x) + 10
+}
+
+test "helper direct" {
+    assert helper(1) == 3
+}
+
+test "helper via test helper" {
+    assert test_helper(1) == 13
+}
+
+test "must not run" {
+    assert helper(1) == 0
+}
+
+test "secret direct" {
+    let bytes: Vec<u8> = [65]
+    let _ = try secret(move bytes)
+}
+"#)?
+}
+
+priv fn impact_fixture_report(root: str, target: str, limit: u64) -> Result<ImpactReport, str> needs { std.sys.Fs, std.sys.Process } {
+    let opts = Cli { command: "impact", target: target.clone(), root: root.clone(), format: "json", limit: limit }
+    let json = match impact_run(opts) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    try {
+        .Ok(std.json.decode<ImpactReport>(json)?)
+    } catch {
+        std.json.Bad { .. } => .Err("impact test could not decode report"),
+    }
+}
+
+test "impact CLI parses symbol, path, format and limit" {
+    let .Ok(a) = parse_cli(["impact", "demo.helper", "somewhere", "--format", "json", "--limit", "5"]) else { assert false; return }
+    assert a.command == "impact" && a.target == "demo.helper" && a.root == "somewhere"
+    assert a.format == "json" && a.limit == 5
+    let .Ok(b) = parse_cli(["impact", "helper"]) else { assert false; return }
+    assert b.root == "." && b.limit == 0 && b.target == "helper"
+    assert parse_cli(["impact"]).is_err()
+    assert parse_cli(["impact", "a", ".", "extra"]).is_err()
+    assert parse_cli(["impact", "a", "--limit", "nope"]).is_err()
+    assert parse_cli(["impact", "a", "--limit=1001"]).is_err()
+    assert parse_cli(["impact", "a", "--format", "sarif"]).is_err()
+    assert parse_cli(["impact", "--", "-hidden"]).is_err()
+    assert parse_cli(["check", "--limit", "2"]).is_err()
+    assert parse_cli(["impact", "a", "--limit", "1000"]).is_ok()
+}
+
+test "impact direct report validation requires direct call edges and complete records" {
+    let expected = [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]
+    let reports = match impact_decode_reports(IMPACT_DIRECT, expected) {
+        .Err(e) => { assert false; return },
+        .Ok(v) => v,
+    }
+    assert reports.len() == 1 && reports[0].callers.len() == 2
+    assert reports[0].callers[1].line == 9
+    let no_line = IMPACT_DIRECT.replace(",\"line\":9", "")
+    let bare = match impact_decode_reports(no_line, expected) {
+        .Err(e) => { assert false; return },
+        .Ok(v) => v,
+    }
+    assert bare[0].callers[1].line == 0
+    for bad in [
+        IMPACT_DIRECT.replace("demo.helper", "demo.other"),
+        IMPACT_DIRECT.replace("\"mode\":\"direct\"", "\"mode\":\"transitive\""),
+        IMPACT_DIRECT.replace("\"edges\":\"calls\"", "\"edges\":\"all\""),
+        IMPACT_DIRECT.replace("\"count\":2", "\"count\":1"),
+        IMPACT_DIRECT.replace("\"depth\":1", "\"depth\":2"),
+        IMPACT_DIRECT.replace("main.blood\",\"kind\":\"fn\"", "main.blood\",\"kind\":\"\""),
+        "{}",
+    ] {
+        assert impact_decode_reports(bad, expected).is_err()
+    }
+}
+
+test "impact batch validation rejects partial and mismatched replies" {
+    let one = IMPACT_DIRECT
+    let two = IMPACT_DIRECT.replace("demo.helper", "demo.inner")
+    let batch = "{\"ok\":true,\"count\":2,\"items\":[$one,$two]}"
+    let expected = [
+        ImpactQuery { operand: "demo.helper", name: "demo.helper" },
+        ImpactQuery { operand: "demo.inner", name: "demo.inner" },
+    ]
+    let reports = match impact_decode_reports(batch, expected) {
+        .Err(e) => { assert false; return },
+        .Ok(v) => v,
+    }
+    assert reports.len() == 2 && reports[1].target == "demo.inner"
+    assert impact_decode_reports(batch, [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]).is_err()
+    assert impact_decode_reports(batch.replace("true", "false"), expected).is_err()
+    assert impact_decode_reports(batch.replace("\"count\":2", "\"count\":3"), expected).is_err()
+    let missing = batch.replace("]}", "],\"missing\":[\"demo.inner\"]}")
+    assert impact_decode_reports(missing, expected).is_err()
+    let mismatch = batch.replace("demo.inner", "demo.other")
+    assert impact_decode_reports(mismatch, expected).is_err()
+}
+
+test "impact real traversal separates tests, production, modules and entry points" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        impact_fixture(root)?
+        let report = match impact_fixture_report(root, "demo.helper", 0) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert report.schema_version == 1 && report.command == "impact"
+        assert report.target.name == "demo.helper" && report.target.file == "main.blood"
+        assert report.target.module == "." && !report.target.entry_point
+        assert report.target.signature.contains("fn helper(x: i64) -> i64")
+        assert report.count == 6 && report.callers.len() == 6
+        assert report.scope.production_callers == 2 && report.scope.test_callers == 4
+        assert report.scope.limit == IMPACT_DEFAULT_LIMIT
+        assert report.scope.max_depth == 2
+        assert !report.scope.truncated && report.scope.complete && !report.scope.tests_executed
+        assert report.scope.modules.len() == 2 && report.scope.modules[0] == "." && report.scope.modules[1] == "util"
+        assert report.scope.entry_points.len() == 1 && report.scope.entry_points[0] == "demo.main"
+        let direct_test = report.callers[0]
+        assert direct_test.name == "demo.helper direct" && direct_test.test_only && direct_test.kind == "test"
+        let main = report.callers[1]
+        assert main.name == "demo.main" && main.entry_point && !main.test_only
+        assert main.signature.contains("pub fn main()")
+        let helper = report.callers[3]
+        assert helper.name == "demo.test_helper" && helper.test_only && helper.kind == "fn"
+        assert helper.file == "demo_tests.blood" && helper.module == "."
+        let util = report.callers[4]
+        assert util.name == "util.extra.call_helper" && !util.test_only && util.module == "util"
+        assert util.signature == "pub fn call_helper(x: i64) -> i64"
+        let transitive = report.callers[5]
+        assert transitive.name == "demo.helper via test helper" && transitive.depth == 2 && transitive.test_only
+    }
+}
+
+test "impact signatures keep ownership, failures and effects" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact-sig")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        impact_fixture(root)?
+        let report = match impact_fixture_report(root, "demo.secret", 0) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert report.target.signature.contains("move v: Vec<u8>")
+        assert report.target.signature.contains("fails { std.Malformed }")
+        assert report.count == 1 && report.callers[0].test_only
+        assert report.scope.production_callers == 0
+    }
+}
+
+test "impact limit is a boundary and reports truncation honestly" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact-limit")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        impact_fixture(root)?
+        let one = match impact_fixture_report(root, "demo.helper", 1) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert one.count == 1 && one.scope.limit == 1 && one.scope.truncated && !one.scope.complete
+        assert one.callers[0].name == "demo.helper direct"
+        let exact = match impact_fixture_report(root, "demo.helper", 6) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert exact.count == 6 && !exact.scope.truncated && exact.scope.complete
+        let high = match impact_fixture_report(root, "demo.helper", 1000) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert high.count == 6 && !high.scope.truncated
+    }
+}
+
+test "impact missing and ambiguous symbols are errors" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact-error")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        impact_fixture(root)?
+        let missing = impact_fixture_report(root, "demo.nope", 0)
+        assert missing.is_err()
+        let ambiguous = impact_fixture_report(root, "helper", 0)
+        assert ambiguous.is_err()
+    }
+}
+
+test "impact entry discovery reads workspace members" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact-ws")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.write_text("$root/workspace.blood", r#"Workspace { members: ["app", "lib"] }"#)?
+        std.sys.Fs.make_dir_all("$root/app")?
+        std.sys.Fs.make_dir_all("$root/lib")?
+        std.sys.write_text("$root/app/package.blood", r#"Package { name: "app", entry: "app.main" }"#)?
+        std.sys.write_text("$root/lib/package.blood", r#"Package { name: "lib" }"#)?
+        let entries = match impact_entry_names(root) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert entries.len() == 1 && entries[0] == "app.main"
+    }
+}
+
+test "impact human rendering states scope and truncation without running tests" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-impact-human")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        impact_fixture(root)?
+        let opts = Cli { command: "impact", target: "demo.helper", root: root.clone(), limit: 2 }
+        let text = match impact_run(opts) {
+            .Err(e) => { assert false; return },
+            .Ok(v) => v,
+        }
+        assert text.contains("Impact: demo.helper")
+        assert text.contains("Scope: 2 caller(s), 1 production, 1 test")
+        assert text.contains("complete false")
+        assert text.contains("Truncated: caller limit reached")
+        assert text.contains("tests executed: no")
+        assert !text.contains("must not run")
+    }
+}
+priv fn impact_test_definition(name: str, file: str, sig: str) -> Definition {
+    Definition {
+        name: name.clone(), file: file.clone(), module: ".", sig: sig.clone(),
+        kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+}
+
+test "impact short targets include compiler-discovered test helpers in ambiguity" {
+    let graph = ImpactGraph {
+        outline: [impact_test_definition("demo.helper", "main.blood", "fn helper()")],
+        skipped: 0,
+    }
+    let tests = [ImpactNamedDefinition { name: "testonly.helper", file: "helper_tests.blood" }]
+    let ambiguous = impact_resolve(graph, tests, "helper")
+    assert ambiguous is .Err(e) && e.contains("testonly.helper (helper_tests.blood)")
+    let unique = impact_resolve(graph, [], "helper")
+    assert unique is .Ok((name, _)) && name == "demo.helper"
+    let qualified = impact_resolve(graph, tests, "demo.helper")
+    assert qualified is .Ok((name, _)) && name == "demo.helper"
+}
+
+test "impact expansion uses file-qualified private operands and file identity" {
+    let def = impact_test_definition("demo.hidden", "main.blood", "priv fn hidden()")
+    let direct = impact_query_for(.Some(def), "main.blood", "demo.hidden", "")
+    assert direct.operand == "main.blood:demo.hidden" && direct.name == "demo.hidden"
+    let bound = impact_query_for(.None, "lib.blood", "demo.hidden", "~priv:lib.blood:demo.hidden")
+    assert bound.operand == "lib.blood:demo.hidden"
+    let plain = impact_query_for(.None, "main.blood", "demo.public", "demo.public")
+    assert plain.operand == "demo.public"
+
+    let state = ImpactState { limit: 10 }
+    let next: Vec<ImpactQuery> = []
+    let a = ImpactCaller { name: "demo.same", file: "a.blood", kind: "fn" }
+    let b = ImpactCaller { name: "demo.same", file: "b.blood", kind: "fn" }
+    let qa = ImpactQuery { operand: "a.blood:demo.same", name: "demo.same" }
+    let qb = ImpactQuery { operand: "b.blood:demo.same", name: "demo.same" }
+    impact_record_caller(mut state, move a, true, qa, mut next)
+    impact_record_caller(mut state, move b, true, qb, mut next)
+    assert next.len() == 2 && state.visited.len() == 2
+}
+
+test "impact direct admission stops before expanding once the limit is reached" {
+    let state = ImpactState { limit: 1 }
+    let next: Vec<ImpactQuery> = []
+    let report = ImpactCallerReport {
+        target: "demo.target", mode: "direct", edges: "calls", count: 3,
+        callers: [
+            ImpactDirectCaller { name: "demo.a", file: "a.blood", kind: "fn", depth: 1, line: 1, binding: "demo.a" },
+            ImpactDirectCaller { name: "demo.b", file: "b.blood", kind: "fn", depth: 1, line: 1, binding: "demo.b" },
+            ImpactDirectCaller { name: "demo.c", file: "c.blood", kind: "fn", depth: 1, line: 1, binding: "demo.c" },
+        ],
+    }
+    impact_collect_report(ImpactGraph { outline: [], skipped: 0 }, ImpactIndex {}, mut state, report, mut next)
+    assert state.truncated && state.callers.len() == 1
+    assert next.len() == 1 && next[0].operand == "demo.a"
+}

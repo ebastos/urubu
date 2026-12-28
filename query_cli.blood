@@ -1,0 +1,26 @@
+namespace urubu
+
+// Query commands share target/limit operands and stay out of the general
+// scan option validator and command dispatcher.
+fn query_cli_command(mut opts: Cli, words: Vec<str>) -> str {
+    if opts.command == "impact" { return impact_cli_command(mut opts, words) }
+    "unknown query command: ${opts.command}"
+}
+
+fn query_cli_problem(opts: Cli) -> str {
+    if opts.command == "impact" { return impact_cli_problem(opts) }
+    if opts.limit != 0 { return "--limit applies only to impact" }
+    ""
+}
+
+fn query_content(opts: Cli, config_path: str) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    impact_run(opts)
+}
+
+priv fn command_select_problem(opts: Cli) -> str {
+    let query = query_cli_problem(opts)
+    if query != "" { return query }
+    if opts.command == "review" { return review_select_problem(opts.select) }
+    family_select_problem(opts.command, opts.select)
+}
