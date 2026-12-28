@@ -274,3 +274,17 @@ test "comparison: H002 skips untracked copies and excludes both inventories" {
         assert out.len() == 1 && out[0].path == "x.blood" && out[0].actual == 1
     }
 }
+
+test "comparison: only compiler-backed regressions request historical compiler reports" {
+    assert !compiler_history_requested([])
+    assert !compiler_history_requested(["H002"])
+    assert !compiler_history_requested(["H010", "H015", "H016", "H017"])
+    assert compiler_history_requested(["H001"])
+    assert compiler_history_requested(["H003"])
+    assert compiler_history_requested(["H008"])
+    assert compiler_history_requested(["H009"])
+    assert compiler_history_requested(["H011"])
+    assert compiler_history_requested(["H012"])
+    assert compiler_history_requested(["H013"])
+    assert compiler_history_requested(["H014"])
+}

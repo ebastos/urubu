@@ -4,6 +4,11 @@ fn contract_test_definition(path: str, name: str, kind: str, sig: str) -> Contra
     ContractDefinition { path: path.clone(), name: name.clone(), kind: kind.clone(), sig: sig.clone() }
 }
 
+fn contract_test_compiler_definition(path: str, name: str, sig: str) -> Definition {
+    Definition { name: name.clone(), file: path.clone(), module: ".", sig: sig.clone(), kind: "fn",
+        cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false }
+}
+
 fn contract_test_signature(sig: str) -> ContractSignature {
     match contract_signature(sig) {
         .Ok(parsed) => parsed,
@@ -283,4 +288,44 @@ test "contract H017: a new package compares against no prior authority" {
     let unrestricted = contract_manifest_delta(.None, all)
     assert unrestricted.caps_all && !unrestricted.test_caps_all
     assert contract_manifest_count(unrestricted) == 1
+}
+
+test "contract comparison: H012 uses captured graph definitions without a compiler query" {
+  provide { std.sys.MemFs, std.sys.Process.Test } {
+    let old = CompilerGraph { definitions: [
+        contract_test_compiler_definition("a.blood", "demo.f", "pub fn f(x: i64) -> i64")
+    ] }
+    let new = CompilerGraph { definitions: [
+        contract_test_compiler_definition("a.blood", "demo.f", "pub fn f(mut x: i64) -> i64")
+    ] }
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let scope = ComparisonScope {}
+    scope.tracked.insert("a.blood")
+    let out: Vec<Finding> = []
+    let problem = compare_contracts(".", ".", scope, policy, ["H012"],
+        mut new, mut old, mut out)
+    assert problem == ""
+    assert out.len() == 1 && out[0].rule == "H012" && out[0].symbol == "demo.f"
+    assert out[0].actual == 1 && out[0].limit == 0
+  }
+}
+
+test "contract comparison: H017 needs manifests but no compiler evidence" {
+  provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/old")?
+    std.sys.Fs.make_dir_all("/now")?
+    std.sys.write_text("/old/package.blood", "Package { name: \"demo\", caps: [.Fs] }")?
+    std.sys.write_text("/now/package.blood", "Package { name: \"demo\", caps: [.Fs, .Env], test_caps: [.Process] }")?
+    let scope = ComparisonScope {}
+    scope.tracked.insert("package.blood")
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {}
+    let previous = CompilerGraph {}
+    let out: Vec<Finding> = []
+    let problem = compare_contracts("/now", "/old", scope, policy, ["H017"],
+        mut current, mut previous, mut out)
+    assert problem == ""
+    assert out.len() == 1 && out[0].rule == "H017" && out[0].symbol == "demo"
+    assert out[0].actual == 2 && out[0].limit == 0
+  }
 }

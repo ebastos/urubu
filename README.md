@@ -194,11 +194,13 @@ capability semantics. Use the same policy for both sides. Stage new files to
 include them.
 
 Urubu reads one Git tree into a private temporary directory without
-checking it out or running the target application. H001, H003, H008, H009 and
-the contract checks request frozen compiler reports using an isolated
-historical store. H002 alone reads historical tokens without typechecking
-them. Contract checks also validate manifest evidence and skip ambiguous
-symbols instead of guessing. See [comparison
+checking it out or running the target application. H001, H003, H008, H009,
+H011 and H012-H014 share frozen compiler reports captured once for the
+current tree and once for the historical tree, using an isolated historical
+store. H002 alone reads historical tokens without typechecking them. H017
+reads tracked manifests only and does not request a historical compiler.
+Contract checks also validate manifest evidence and skip ambiguous symbols
+instead of guessing. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
 

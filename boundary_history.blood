@@ -135,10 +135,10 @@ fn compare_boundary_history(previous: CompilerGraph, current: CompilerGraph, pol
 fn compare_boundary_history_if_selected(rules: Vec<str>, previous: CompilerGraph,
     current: CompilerGraph, current_findings: [Finding], policy: Policy, mut out: Vec<Finding>) {
     if !rules.contains("H011") { return }
-    let graph = if current.deps.is_empty() && current.cycles.is_empty() {
-        h011_graph_from_findings(current_findings)
-    } else {
-        current
+    if !current.deps.is_empty() || !current.cycles.is_empty() {
+        compare_boundary_history(previous, current, policy, mut out)
+        return
     }
+    let graph = h011_graph_from_findings(current_findings)
     compare_boundary_history(previous, graph, policy, mut out)
 }

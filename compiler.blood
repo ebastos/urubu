@@ -84,13 +84,9 @@ struct CompilerMode {
     dependencies: bool = false,
 }
 
-/// For an exclusively created snapshot root only, never a live checkout.
-pub fn collect_previous(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let evidence = CompilerGraph {}
-    collect_previous_graph(root, mut findings, mut evidence)
-}
-
-/// Historical counterpart that also retains the validated graph.
+/// Historical counterpart of the current scan. For an exclusively created
+/// snapshot root only, never a live checkout. Retains the same validated
+/// outline definitions and graph evidence as the current scan.
 pub fn collect_previous_graph(root: str, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     compiler_collect(root, CompilerMode { previous: true }, mut findings, mut evidence)
@@ -101,7 +97,8 @@ pub fn collect_selected(root: str, policy: Policy, family: str, compare: bool, m
     collect_selected_graph(root, policy, family, compare, mut findings, mut evidence)
 }
 
-/// Current compiler inventory plus the validated graph used by H011.
+/// Current compiler inventory plus the validated graph and outline definitions
+/// shared by historical comparisons.
 pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: bool,
     mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let dead_rules = family == "" || family == "D"
@@ -139,18 +136,6 @@ fn compiler_reports(root: str, mode: CompilerMode) -> Result<(str, str), str>
     let lint = compiler_query(root, ["lint", "--dead"], mode)?
     if !lint_usable(lint) { return .Err(compiler_error("lint", lint)) }
     .Ok((graph.stdout, lint.stdout))
-}
-
-/// One validated compiler inventory. Contract comparisons use this for both
-/// revisions so a missing or partial report can never look clean.
-fn compiler_inventory(root: str, mode: CompilerMode) -> Result<(Outline, Reachability), str>
-    needs { std.sys.Process } fails { std.sys.IoError } {
-    let reports = compiler_reports(root, mode)?
-    let (graph, lint) = match reports {
-        .Ok(pair) => pair,
-        .Err(reason) => return .Err(reason),
-    }
-    validated_reports(graph, lint)
 }
 
 priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
@@ -204,27 +189,24 @@ fn decode_reports_graph(root: str, graph: str, lint: str, mode: CompilerMode,
         .Err(problem) => return problem,
         .Ok(reports) => reports,
     }
-    capture_graph(outline, mut evidence)
     analyze_outline(root, outline, mut findings)
     analyze_reachability(root, dead, mut findings)
     if mode.previous {
         previous_inventory(root, outline.outline, mut findings)
+        capture_graph(mut outline, mut evidence)
         return ""
     }
-    analyze_current(root, outline, dead, mode, mut findings)
+    let issue = analyze_current(root, outline, dead, mode, mut findings)
+    capture_graph(mut outline, mut evidence)
+    issue
 }
 
-priv fn capture_graph(outline: Outline, mut evidence: CompilerGraph) {
-    evidence.deps.clear()
-    for edge in outline.deps {
-        evidence.deps.push(ModuleEdge { from: edge.from.clone(), to: edge.to.clone(), count: edge.count })
-    }
-    evidence.cycles.clear()
-    for group in outline.cycles {
-        let members: Vec<str> = []
-        for name in group { members.push(name.clone()) }
-        evidence.cycles.push(move members)
-    }
+// Move the validated outline into the graph once. Callers pass the same
+// reports to findings analysis, so this is the only retained copy.
+priv fn capture_graph(mut outline: Outline, mut evidence: CompilerGraph) {
+    evidence.deps = std.mem.take(mut outline.deps)
+    evidence.cycles = std.mem.take(mut outline.cycles)
+    evidence.definitions = std.mem.take(mut outline.outline)
 }
 
 priv fn previous_inventory(root: str, defs: [Definition], mut findings: Vec<Finding>) needs { std.sys.Fs } {

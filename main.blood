@@ -127,11 +127,11 @@ priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
-    cli_history(opts, policy, tree, comparisons, config_path, mut raw, current_graph)
+    cli_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
 }
 
 priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, current_graph: CompilerGraph) -> str
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let comparing = !comparisons.is_empty()
     if cli_churn(opts, policy) {
@@ -144,16 +144,11 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
         if growth != "" { return growth }
     }
     if !comparing { return "" }
-    if comparisons.contains("H011") {
-        if config_path == std.path.join(opts.root, "urubu.json") {
-            compare_history_graph(opts.root, tree, policy, comparisons, current_graph, mut raw)
-        } else {
-            compare_history_graph_config(opts.root, tree, policy, comparisons, config_path, current_graph, mut raw)
-        }
-    } else if config_path == std.path.join(opts.root, "urubu.json") {
-        compare_history(opts.root, tree, policy, comparisons, mut raw)
+    if config_path == std.path.join(opts.root, "urubu.json") {
+        compare_history_graph(opts.root, tree, policy, comparisons, mut current_graph, mut raw)
     } else {
-        compare_history_config(opts.root, tree, policy, comparisons, config_path, mut raw)
+        compare_history_graph_config(opts.root, tree, policy, comparisons, config_path,
+            mut current_graph, mut raw)
     }
 }
 
@@ -218,16 +213,11 @@ priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fi
     let current_graph = CompilerGraph {}
     let problem = collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
-    let compared = if rules.contains("H011") {
-        if config_path == std.path.join(opts.root, "urubu.json") {
-            compare_review_graph(opts.root, tree, policy, rules, current_graph, mut raw)
-        } else {
-            compare_review_graph_config(opts.root, tree, policy, rules, config_path, current_graph, mut raw)
-        }
-    } else if config_path == std.path.join(opts.root, "urubu.json") {
-        compare_review(opts.root, tree, policy, rules, mut raw)
+    let compared = if config_path == std.path.join(opts.root, "urubu.json") {
+        compare_review_graph(opts.root, tree, policy, rules, mut current_graph, mut raw)
     } else {
-        compare_review_config(opts.root, tree, policy, rules, config_path, mut raw)
+        compare_review_graph_config(opts.root, tree, policy, rules, config_path,
+            mut current_graph, mut raw)
     }
     if compared != "" { return .Err(compared) }
     raw.retain { f => rules.contains(f.rule) }

@@ -17,8 +17,12 @@ struct ContractIndex {
     ambiguous: Set<str> = Set.new()
 }
 
+fn contract_definition_rules_selected(rules: Vec<str>) -> bool {
+    rules.contains("H012") || rules.contains("H013") || rules.contains("H014")
+}
+
 fn contract_rules_selected(rules: Vec<str>) -> bool {
-    rules.contains("H012") || rules.contains("H013") || rules.contains("H014") || rules.contains("H017")
+    contract_definition_rules_selected(rules) || rules.contains("H017")
 }
 
 fn contract_symbol_key(name: str, kind: str) -> str {
@@ -34,28 +38,6 @@ fn contract_api_kind(kind: str) -> bool {
 
 fn contract_definition(d: Definition) -> ContractDefinition {
     ContractDefinition { path: d.file.clone(), name: d.name.clone(), kind: d.kind.clone(), sig: d.sig.clone() }
-}
-
-fn contract_compiler_definitions(root: str, historical: bool) -> Result<Vec<ContractDefinition>, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let options = CompilerMode { previous: historical, compare: !historical }
-    let mode = match resolved_compiler_mode(options) {
-        .Ok(resolved) => resolved,
-        .Err(reason) => return .Err(reason.clone()),
-    }
-    try {
-        let reports = compiler_inventory(root, mode)?
-        let (outline, dead) = match reports {
-            .Ok(found) => found,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        let _ = dead
-        let definitions: Vec<ContractDefinition> = []
-        for d in outline.outline { definitions.push(contract_definition(d)) }
-        .Ok(move definitions)
-    } catch {
-        std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
-    }
 }
 
 fn contract_index(definitions: Vec<ContractDefinition>, symbols: bool) -> ContractIndex {
@@ -256,15 +238,21 @@ fn contract_manifest_inventory(root: str, paths: Vec<str>, scope: ComparisonScop
     ""
 }
 
-priv fn contract_inventory(root: str, historical: bool, manifests: bool, manifest_paths: Vec<str>,
-    scope: ComparisonScope) -> Result<ContractInventory, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let definitions = match contract_compiler_definitions(root, historical) {
-        .Ok(found) => found,
-        .Err(reason) => return .Err(reason.clone()),
-    }
-    let inventory = ContractInventory { definitions: move definitions }
+priv fn contract_graph_definitions(mut graph: CompilerGraph, needed: bool) -> Vec<Definition> {
+    if !needed { return [] }
+    std.mem.take(mut graph.definitions)
+}
+
+// Contract evidence comes from the compiler reports already validated by the
+// scan, not a second live or historical compiler invocation.
+priv fn contract_inventory(root: str, move definitions: Vec<Definition>, manifests: bool,
+    manifest_paths: Vec<str>, scope: ComparisonScope, current: bool) -> Result<ContractInventory, str>
+    needs { std.sys.Fs } {
+    let converted: Vec<ContractDefinition> = []
+    for d in definitions { converted.push(contract_definition(d)) }
+    let inventory = ContractInventory { definitions: move converted }
     if !manifests { return .Ok(move inventory) }
-    let problem = contract_manifest_inventory(root, manifest_paths, scope, !historical, mut inventory)
+    let problem = contract_manifest_inventory(root, manifest_paths, scope, current, mut inventory)
     if !problem.is_empty() { return .Err(move problem) }
     .Ok(move inventory)
 }
@@ -290,17 +278,25 @@ fn contract_h017(paths: Vec<str>, old: ContractInventory, new: ContractInventory
     }
 }
 
-/// Compare both compiler-validated inventories. All candidates are matched
-/// conservatively: ambiguous keys are skipped rather than guessed.
+/// Compare both inventories captured by the validated scans. H012-H014 use
+/// outline definitions; H017 only reads manifests and never needs compiler
+/// evidence. All candidates are matched conservatively: ambiguous keys are
+/// skipped rather than guessed.
 fn compare_contracts(root: str, previous_root: str, scope: ComparisonScope, policy: Policy,
-    rules: Vec<str>, mut out: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    rules: Vec<str>, mut current_graph: CompilerGraph, mut previous_graph: CompilerGraph,
+    mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let wants_definitions = contract_definition_rules_selected(rules)
     let wants_manifests = rules.contains("H017")
     let manifest_paths = if wants_manifests { contract_manifest_paths(scope, policy) } else { [] }
-    let before = match contract_inventory(previous_root, true, wants_manifests, manifest_paths, scope) {
+    let current_definitions = contract_graph_definitions(mut current_graph, wants_definitions)
+    let previous_definitions = contract_graph_definitions(mut previous_graph, wants_definitions)
+    let before = match contract_inventory(previous_root, move previous_definitions,
+        wants_manifests, manifest_paths, scope, false) {
         .Ok(inventory) => inventory,
         .Err(reason) => return "historical contract evidence unavailable: $reason",
     }
-    let after = match contract_inventory(root, false, wants_manifests, manifest_paths, scope) {
+    let after = match contract_inventory(root, move current_definitions,
+        wants_manifests, manifest_paths, scope, true) {
         .Ok(inventory) => inventory,
         .Err(reason) => return "current contract evidence unavailable: $reason",
     }

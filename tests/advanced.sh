@@ -472,6 +472,16 @@ contracts() {
     expect 2 diff "$bad" "$app" --select H012,H013,H014,H017 --fail-on never
     expect 2 check "$app" --select H012 --fail-on never
 
+    # H017 reads manifests only, so broken historical source is irrelevant.
+    expect 1 diff "$bad" "$app" --select H017 --fail-on info
+    findings H017
+    # Standalone H012 and the default review share the same captured
+    # current/historical compiler evidence.
+    expect 1 review "$app" --base "$before" --select H012 --fail-on info
+    findings H012 H012
+    expect 1 review "$app" --base "$before" --fail-on info
+    findings H012 H012 H013 H013 H014 H014 H017
+
     # Ordinary diff does not request historical contract analysis.
     expect 0 diff "$before" "$app" --fail-on never
     node -e '

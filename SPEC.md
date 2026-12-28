@@ -68,7 +68,7 @@ and real evidence. A missing fact is not zero.
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
 | H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
-| H012–H014, H017 | Compare compiler-validated revisions for public signature changes, widened needs/fails sets, removed public API and added manifest capabilities; skip ambiguous identities and non-widening edits. |
+| H012–H014, H017 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API and added manifest capabilities; share compiler reports and skip ambiguous identities and non-widening edits. H017 needs manifests only. |
 | H015 | Compare inline suppressions and effective policy so deliberate weakening is visible even when new exclusions would hide it. |
 
 ## Policy and regression tests

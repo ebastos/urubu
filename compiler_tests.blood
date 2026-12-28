@@ -15,6 +15,21 @@ test "compiler: malformed, partial and skipped reports never pass cleanly" {
     }
 }
 
+test "compiler: validated outline definitions are retained for comparisons" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let graph = "{\"outline\":[{\"name\":\"demo.f\",\"file\":\"a.blood\",\"module\":\"demo\",\"kind\":\"fn\",\"sig\":\"pub fn f()\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+        let out: Vec<Finding> = []
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
+        assert evidence.definitions.len() == 1
+        assert evidence.definitions[0].name == "demo.f"
+        assert evidence.definitions[0].sig == "pub fn f()"
+        let invalid = CompilerGraph {}
+        assert decode_reports_graph(".", "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut invalid) != ""
+        assert invalid.definitions.is_empty()
+    }
+}
+
 test "compiler: cycles, measured definitions and single-callee wrappers" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
         let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"

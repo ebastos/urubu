@@ -9,11 +9,14 @@ struct ModuleEdge {
     count: u64,
 }
 
-/// Validated graph evidence retained for historical comparison. Modules are
-/// project-relative names from the same compiler outline used by A001/A005.
+/// Validated compiler evidence retained for historical comparison. Modules
+/// are project-relative names from the same outline used by A001/A005.
+/// Definitions carry the outline rows needed by contract comparisons so a
+/// scan's validated reports are collected once and shared by every rule.
 pub struct CompilerGraph {
     pub deps: Vec<ModuleEdge> = [],
     pub cycles: Vec<Vec<str>> = [],
+    pub definitions: Vec<Definition> = [],
 }
 
 @derive(Eq, Hash)

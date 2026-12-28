@@ -7,18 +7,22 @@ these IDs. Selecting the `H` family alone does not build a historical tree.
 
 ## Evidence and safety
 
-Both inventories come from `blood --json map --outline --deps --limit` and
-`blood --json lint --dead`, validated with the same rules as H001/H003:
-nonzero compiler failures, skipped definitions, truncated dependency graphs,
-missing fields and inconsistent dead counts fail the comparison. A failed
-contract comparison is exit 2, never a clean result.
+For H012-H014, both inventories come from `blood --json map --outline --deps
+--limit` and `blood --json lint --dead`, validated with the same rules as
+H001/H003: nonzero compiler failures, skipped definitions, truncated
+dependency graphs, missing fields and inconsistent dead counts fail the
+comparison. These are the same reports captured once for the current scan and
+once for the historical tree, shared with the other compiler-backed checks;
+they are not collected again for contract rules. H017 needs no compiler
+report. A failed contract comparison is exit 2, never a clean result.
 
 Historical source comes from the same private Git snapshot and isolated
 compiler store as the other comparison checks. Urubu does not check out the
-revision, run the target, or trust compiler terminal text. H017 additionally
-reads tracked `package.blood` files from both snapshots. Manifest syntax is
-validated by the compiler and by a top-level field parser; nested `Dep.caps`
-and workspace grants are not interpreted.
+revision, run the target, or trust compiler terminal text. H017 reads tracked
+`package.blood` files from both snapshots without requiring a historical
+compiler. Manifest syntax is checked by a top-level field parser, and by the
+compiler when a compiler report is collected for another rule; nested
+`Dep.caps` and workspace grants are not interpreted.
 
 The v1 Finding shape is unchanged. `actual` is the number of reported
 signature changes, added set entries or added capability groups, and `limit`

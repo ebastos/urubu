@@ -163,10 +163,11 @@ same-name file move cannot. H009 uses the C001 maximum and has no independent
 max setting; its severity can be configured. H011 uses compiler module names,
 canonicalizes cycle membership and never reports absolute or parent-traversing
 paths. H010 and H016 use the same source inventory as H002; H016 is an
-informational heuristic. H012/H013/H014 require validated compiler inventories
-on both sides; H017 also reads both manifests. These checks do not infer
-semantic equivalence. See [contract checks](contracts.md) for matching,
-capability and precondition details.
+informational heuristic. H012/H013/H014 reuse the validated compiler
+inventories captured once for the scan and once for the historical tree;
+H017 reads both manifests without requiring compiler evidence. These checks
+do not infer semantic equivalence. See [contract checks](contracts.md) for
+matching, capability and precondition details.
 
 H015 audits deliberate exceptions rather than source quality. It reports new
 reasoned `urubu:ignore` directives, rules changed to `off`, lower effective
@@ -196,10 +197,10 @@ Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest
 and an 8 MiB Git listing. H002 alone does not validate historical types.
 H011 retains only graph data from reports that passed the same validation as
 ordinary findings; skipped or malformed reports are an analysis error.
-Contract checks require valid compiler reports for both revisions, including
-H017's manifest comparison; H012-H014 do not infer semantics from failed or
-partial evidence. Unsupported evidence is an analysis error, not a clean
-result.
+H012-H014 require valid compiler reports for both revisions and share the
+same validated reports as the scan; H017 requires only the two manifests.
+H012-H014 do not infer semantics from failed or partial evidence. Unsupported
+evidence is an analysis error, not a clean result.
 
 ### Review command
 
