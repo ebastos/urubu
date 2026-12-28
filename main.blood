@@ -7,10 +7,11 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
        urubu stats|report [PATH] [OPTIONS]
        urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
-       urubu review [PATH] [--base REV] [--staged] [--save FILE]
-       urubu verify FILE [PATH]
+       urubu review [PATH] [--base REV] [--staged | --save FILE]
+       urubu verify FILE [PATH] [--format human|json]
        urubu impact SYMBOL [PATH] [--format human|json] [--limit N]
-       urubu similar SYMBOL [PATH] | similar --changed-since REV [PATH]
+       urubu similar SYMBOL [PATH] [--format human|json]
+       urubu similar --changed-since REV [PATH] [--format human|json]
        urubu init [PATH] | doctor | rules | explain RULE
 
   --format human|json|json-v2|grouped|markdown|sarif|html
@@ -26,7 +27,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
-  --save FILE           Save a new review snapshot for verify (review only)
+  --save FILE           Save a working-tree review snapshot for verify (review only)
   --limit N             Grouped result bound (0: all); impact/similar (200/100, max 1000)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
