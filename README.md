@@ -159,7 +159,7 @@ actually got worse, request historical checks explicitly:
 
 ```sh
 ./urubu diff HEAD~1 --compare
-./urubu diff HEAD~1 --select H001,H002,H003,H008,H009 --fail-on warning
+./urubu diff HEAD~1 --select H001,H002,H003,H008,H009,H011 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
@@ -182,6 +182,12 @@ paths and compiler-qualified symbols, skips existing names, same-name moves
 and ambiguous symbols, and has no independent `max` setting. H001 handles
 matched functions while H009 handles only new functions. Missing historical
 compiler evidence is an error, not a clean result.
+
+H011 compares the validated compiler module graph with the historical graph
+under the current policy. It reports newly introduced forbidden dependencies
+and newly introduced dependency cycles, canonicalizes cycle membership and
+reports project-relative module names. Existing edges/cycles and excluded
+endpoints are not findings. See [boundary history](docs/boundary-history.md).
 
 `urubu review [PATH] [--base REV]` is the focused historical-regression
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a

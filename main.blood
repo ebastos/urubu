@@ -19,7 +19,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008,H009 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008,H009,H011 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
   --no-color            Plain text (default)
@@ -84,12 +84,12 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
 }
 
 priv fn indirect_regression(rule: str) -> bool {
-    rule == "H003" || rule == "H008"
+    rule == "H003" || rule == "H008" || rule == "H011"
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
-    // Removing the last caller can make a definition dead or test-only in
-    // an unchanged file.
+    // Removing a caller or changing an architectural edge can implicate an
+    // unchanged file/module; H011 reports the graph change, not a diff hunk.
     if indirect_regression(f.rule) { return true }
     if paths.contains(f.path) { return true }
     if f.rule == "A001" {
@@ -105,16 +105,22 @@ priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
     opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, mut raw: Vec<Finding>) -> str
+priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let compiler = collect_selected(opts.root, policy, cli_family(opts.command), !comparisons.is_empty(), mut raw)
+    let compiler = if comparisons.is_empty() {
+        collect_selected(opts.root, policy, cli_family(opts.command), false, mut raw)
+    } else {
+        collect_selected_graph(opts.root, policy, cli_family(opts.command), true, mut raw, mut current_graph)
+    }
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
-    cli_history(opts, policy, tree, comparisons, mut raw)
+    cli_history(opts, policy, tree, comparisons, mut raw, current_graph)
 }
 
-priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, mut raw: Vec<Finding>) -> str
+priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+    mut raw: Vec<Finding>, current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let comparing = !comparisons.is_empty()
     if cli_churn(opts, policy) {
@@ -128,7 +134,11 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
         if growth != "" { return growth }
     }
     if !comparing { return "" }
-    compare_history(opts.root, tree, policy, comparisons, mut raw)
+    if comparisons.contains("H011") {
+        compare_history_graph(opts.root, tree, policy, comparisons, current_graph, mut raw)
+    } else {
+        compare_history(opts.root, tree, policy, comparisons, mut raw)
+    }
 }
 
 priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { std.sys.Fs }
@@ -164,7 +174,8 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
     }
     let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
-    let problem = cli_analyze(opts, policy, tree, comparisons, mut raw)
+    let current_graph = CompilerGraph {}
+    let problem = cli_analyze(opts, policy, tree, comparisons, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
     let family = cli_family(opts.command)
     if family != "" || opts.revision != "" {
@@ -186,9 +197,14 @@ priv fn cli_review(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str>
         .Ok(oid) => oid,
     }
     let raw: Vec<Finding> = []
-    let problem = collect_selected(opts.root, policy, "H", true, mut raw)
+    let current_graph = CompilerGraph {}
+    let problem = collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
-    let compared = compare_review(opts.root, tree, policy, rules, mut raw)
+    let compared = if rules.contains("H011") {
+        compare_review_graph(opts.root, tree, policy, rules, current_graph, mut raw)
+    } else {
+        compare_review(opts.root, tree, policy, rules, mut raw)
+    }
     if compared != "" { return .Err(compared) }
     raw.retain { f => rules.contains(f.rule) }
     .Ok(suppress_findings(opts.root, raw))

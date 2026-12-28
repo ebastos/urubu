@@ -86,16 +86,30 @@ struct CompilerMode {
 
 /// For an exclusively created snapshot root only, never a live checkout.
 pub fn collect_previous(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compiler_collect(root, CompilerMode { previous: true }, mut findings)
+    let evidence = CompilerGraph {}
+    collect_previous_graph(root, mut findings, mut evidence)
+}
+
+/// Historical counterpart that also retains the validated graph.
+pub fn collect_previous_graph(root: str, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compiler_collect(root, CompilerMode { previous: true }, mut findings, mut evidence)
 }
 
 pub fn collect_selected(root: str, policy: Policy, family: str, compare: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let evidence = CompilerGraph {}
+    collect_selected_graph(root, policy, family, compare, mut findings, mut evidence)
+}
+
+/// Current compiler inventory plus the validated graph used by H011.
+pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: bool,
+    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let dead_rules = family == "" || family == "D"
     compiler_collect(root, CompilerMode {
         compare: compare,
         chains: dead_rules && matches_rule(policy, "D003"),
         dependencies: dead_rules && matches_rule(policy, "D006"),
-    }, mut findings)
+    }, mut findings, mut evidence)
 }
 
 /// Blood lint exits 1 when it reports findings; that run is usable only
@@ -105,7 +119,7 @@ priv fn lint_usable(lint: std.sys.Output) -> bool {
     lint.status is .Code { code: 1 } && lint.stdout.contains("\"schema_version\"")
 }
 
-priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let mode = options.clone()
     if mode.compare || mode.previous {
         mode.executable = std.sys.which("blood", .BinaryOnly) ?? return "cannot locate blood on PATH"
@@ -118,7 +132,11 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
         if !(graph.status is .Code { code: 0 }) { return compiler_error("map", graph) }
         let lint = compiler_query(root, ["lint", "--dead"], mode)?
         if !lint_usable(lint) { return compiler_error("lint", lint) }
-        decode_reports(root, graph.stdout, lint.stdout, mode, mut findings)
+        if mode.compare || mode.previous {
+            decode_reports_graph(root, graph.stdout, lint.stdout, mode, mut findings, mut evidence)
+        } else {
+            decode_reports(root, graph.stdout, lint.stdout, mode, mut findings)
+        }
     } catch {
         std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",
     }
@@ -143,10 +161,18 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
 }
 
 fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let evidence = CompilerGraph {}
+    decode_reports_graph(root, graph, lint, mode, mut findings, mut evidence)
+}
+
+/// Keep only graph data that passed the same report validation as findings.
+fn decode_reports_graph(root: str, graph: str, lint: str, mode: CompilerMode,
+    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process } {
     let (outline, dead) = match validated_reports(graph, lint) {
         .Err(problem) => return problem,
         .Ok(reports) => reports,
     }
+    capture_graph(outline, mut evidence)
     analyze_outline(root, outline, mut findings)
     analyze_reachability(root, dead, mut findings)
     if mode.previous {
@@ -154,6 +180,19 @@ fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut find
         return ""
     }
     analyze_current(root, outline, dead, mode, mut findings)
+}
+
+priv fn capture_graph(outline: Outline, mut evidence: CompilerGraph) {
+    evidence.deps.clear()
+    for edge in outline.deps {
+        evidence.deps.push(ModuleEdge { from: edge.from.clone(), to: edge.to.clone(), count: edge.count })
+    }
+    evidence.cycles.clear()
+    for group in outline.cycles {
+        let members: Vec<str> = []
+        for name in group { members.push(name.clone()) }
+        evidence.cycles.push(move members)
+    }
 }
 
 priv fn previous_inventory(root: str, defs: [Definition], mut findings: Vec<Finding>) needs { std.sys.Fs } {

@@ -3,7 +3,7 @@ namespace urubu
 /// Historical regression IDs supported by diff --compare and review.
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
-    let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009"]
+    let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H011"]
     ids
 }
 
@@ -11,16 +11,24 @@ priv fn definition_history_requested(rules: Vec<str>) -> bool {
     rules.contains("H001") || rules.contains("H003") || rules.contains("H008")
 }
 
-// Compiler history is shared by definition regressions and H009. Keeping the
-// collection and dispatch here bounds compare_snapshot's decision count.
-priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
-    scope: ComparisonScope, current: Vec<Finding>, mut changes: Vec<Finding>) -> str
+priv fn compiler_history_evidence(previous_root: str, graph: bool,
+    mut previous: Vec<Finding>, mut evidence: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if graph { return collect_previous_graph(previous_root, mut previous, mut evidence) }
+    collect_previous(previous_root, mut previous)
+}
+
+// Compiler history is shared by definition regressions, H009 and H011.
+// Keeping collection and dispatch here bounds compare_snapshot's decisions.
+priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
+    scope: ComparisonScope, current: Vec<Finding>, mut previous_graph: CompilerGraph,
+    mut changes: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let definitions = definition_history_requested(rules)
     let added = rules.contains("H009")
-    if !definitions && !added { return "" }
+    let graph = rules.contains("H011")
+    if !definitions && !added && !graph { return "" }
     let previous: Vec<Finding> = []
-    let issue = collect_previous(previous_root, mut previous)
+    let issue = compiler_history_evidence(previous_root, graph, mut previous, mut previous_graph)
     if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
     if definitions { compare_definitions(root, previous, current, scope, policy, rules, mut changes) }
     if added { compare_added_complexity(previous, current, scope, policy, mut changes) }
@@ -28,12 +36,16 @@ priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, 
 }
 
 priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
-    scope: ComparisonScope, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    scope: ComparisonScope, current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let identity = comparison_identity(root, previous_root, scope)
     if !identity.is_empty() { return identity }
     let changes: Vec<Finding> = []
-    let issue = compare_compiler_history(root, previous_root, policy, rules, scope, findings, mut changes)
+    let previous_graph = CompilerGraph {}
+    let issue = compare_compiler_history(root, previous_root, policy, rules, scope, findings,
+        mut previous_graph, mut changes)
     if !issue.is_empty() { return issue }
+    compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
     if rules.contains("H002") {
         let groups = ComparisonClones {}
         let old = comparison_inventory(previous_root, true, scope, policy, mut groups)
@@ -50,7 +62,8 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
 /// Use one disposable historical tree, never a worktree checkout. Every
 /// collector returns a diagnostic instead of exiting across the cleanup path.
 fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, include_untracked: bool,
-    mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() { return "" }
     if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
     let scope = ComparisonScope {}
@@ -64,7 +77,7 @@ fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, i
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
         .Ok(snap) => {
-            let issue = compare_snapshot(root, snap.root, policy, rules, scope, mut findings)
+            let issue = compare_snapshot(root, snap.root, policy, rules, scope, current_graph, mut findings)
             let cleanup = snapshot_close(move snap)
             if cleanup.is_empty() { return issue }
             if issue.is_empty() { return cleanup }
@@ -73,13 +86,26 @@ fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, i
     }
 }
 
+/// Compare against a graph captured from the already validated current scan.
+pub fn compare_history_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,
+    current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, policy, rules, false, current_graph, mut findings)
+}
+
 pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
     -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, policy, rules, false, mut findings)
+    compare_history_mode(root, tree, policy, rules, false, CompilerGraph {}, mut findings)
 }
 
 /// Review additionally compares nonignored untracked Blood source files.
+pub fn compare_review_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,
+    current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, policy, rules, true, current_graph, mut findings)
+}
+
 pub fn compare_review(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
     -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, policy, rules, true, mut findings)
+    compare_review_graph(root, tree, policy, rules, CompilerGraph {}, mut findings)
 }

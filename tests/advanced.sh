@@ -145,6 +145,49 @@ history_rules() {
     test "$(git -C "$app" write-tree)" = "$(git -C "$app" rev-parse "$after^{tree}")"
 }
 
+boundary_history() {
+    local app="$tmp/boundary history" base current
+    mkdir -p "$app/app/src" "$app/lib/src"
+    git init -q "$app"
+    cp "$fixtures/workspace.txt" "$app/workspace.blood"
+    cp "$fixtures/app.txt" "$app/app/package.blood"
+    cp "$fixtures/lib.txt" "$app/lib/package.blood"
+    cp "$fixtures/helper.txt" "$app/lib/src/lib.blood"
+    cp "$fixtures/unused.txt" "$app/app/src/main.blood"
+    git -C "$app" add .
+    base=$(snapshot "$app")
+    cp "$fixtures/used.txt" "$app/app/src/main.blood"
+    printf '%s\n' '{"architecture":{"boundaries":[{"from":"app/src","forbid":["lib/src"]}]}}' >"$app/urubu.json"
+
+    # The new cross-module edge is visible to both ordinary diff and review.
+    expect 1 diff "$base" "$app" --select H011
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.deepEqual(doc.findings.map(f => [f.rule, f.path, f.symbol, f.actual, f.severity]),
+            [["H011", "app/src", "app/src -> lib/src", 1, "error"]]);
+    ' <"$tmp/out"
+    expect 1 review "$app" --base "$base" --select H011
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => [f.rule, f.path, f.symbol]),
+            [["H011", "app/src", "app/src -> lib/src"]]);
+    ' <"$tmp/out"
+
+    # An edge already present in the base is not a regression.
+    git -C "$app" add app/src/main.blood urubu.json
+    current=$(snapshot "$app")
+    expect 0 diff "$current" "$app" --select H011 --fail-on warning
+    findings
+    # Exclusions apply to the dependency endpoints.
+    printf '%s\n' '{"project":{"exclude":["app/src"]},"architecture":{"boundaries":[{"from":"app/src","forbid":["lib/src"]}]}}' >"$app/urubu.json"
+    expect 0 diff "$base" "$app" --select H011 --fail-on warning
+    findings
+    expect 2 check "$app" --select H011 --fail-on never
+}
+
 added_complexity() {
     local app="$tmp/new function complexity" before
     mkdir "$app"
@@ -342,7 +385,7 @@ EOF
     expect 2 review "$app" --base A..B
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity; fi
+if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
@@ -351,6 +394,7 @@ for area in "$@"; do
         history) history_rules ;;
         review) review_regressions; review_untracked_clones; review_policy_and_errors ;;
         added-complexity) added_complexity ;;
+        boundaries) boundary_history ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

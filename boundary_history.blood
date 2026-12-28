@@ -1,0 +1,144 @@
+namespace urubu
+
+/// Canonical cycle identity: distinct module names in stable order. Blood may
+/// report the same members in another order between compiler runs.
+fn canonical_cycle(group: [str]) -> Vec<str> {
+    let members: Vec<str> = []
+    for name in group {
+        if name.is_empty() || members.contains(name) { continue }
+        members.push(name.clone())
+    }
+    members.sort()
+    members
+}
+
+/// Length-prefixed keys keep module names containing separators unambiguous.
+priv fn h011_key(parts: [str]) -> str {
+    let key = ""
+    for part in parts { key.push("${part.len()}:$part") }
+    key
+}
+
+priv fn h011_absolute(name: str) -> bool {
+    name.starts_with("/") || name.starts_with("\\") || (name.len() > 1 && name.byte(1) == ':')
+}
+
+priv fn h011_parent(name: str) -> bool {
+    name == ".." || name.starts_with("../") || name.starts_with("..\\") ||
+        name.contains("/../") || name.contains("\\..\\") ||
+        name.ends_with("/..") || name.ends_with("\\..")
+}
+
+/// Compiler module names are project-relative. Never report an absolute or
+/// parent-traversing path even if a malformed collector supplied one.
+priv fn h011_relative(name: str) -> bool {
+    !name.is_empty() && !h011_absolute(name) && !h011_parent(name)
+}
+
+priv fn h011_allowed(policy: Policy, name: str) -> bool {
+    h011_relative(name) && !excluded(policy, name)
+}
+
+priv fn h011_previous_edges(graph: CompilerGraph) -> Set<str> {
+    let keys = Set.new<str>()
+    for edge in graph.deps {
+        if edge.count == 0 || edge.from == edge.to { continue }
+        if !h011_relative(edge.from) || !h011_relative(edge.to) { continue }
+        let _ = keys.insert(h011_key([edge.from.clone(), edge.to.clone()]))
+    }
+    keys
+}
+
+priv fn h011_previous_cycles(graph: CompilerGraph) -> Set<str> {
+    let keys = Set.new<str>()
+    for group in graph.cycles {
+        let members = canonical_cycle(group)
+        if members.len() < 2 { continue }
+        let valid = for name in members {
+            if !h011_relative(name) { break false }
+        } else { true }
+        if valid { let _ = keys.insert(h011_key(members)) }
+    }
+    keys
+}
+
+priv fn h011_new_forbidden_edge(edge: ModuleEdge, previous: Set<str>, policy: Policy,
+    mut seen: Set<str>, mut out: Vec<Finding>) {
+    if edge.count == 0 || edge.from == edge.to { return }
+    if !h011_allowed(policy, edge.from) || !h011_allowed(policy, edge.to) { return }
+    if !forbidden(policy, edge.from, edge.to) { return }
+    let key = h011_key([edge.from.clone(), edge.to.clone()])
+    if previous.contains(key) || !seen.insert(key) { return }
+    out.push(h011_forbidden_edge_finding(edge))
+}
+
+priv fn h011_forbidden_edge_finding(edge: ModuleEdge) -> Finding {
+    Finding {
+        rule: "H011", path: edge.from.clone(), line: 0, column: 0,
+        symbol: "${edge.from} -> ${edge.to}",
+        message: "Newly introduced forbidden dependency on ${edge.to}; invert or remove the dependency",
+        severity: "error", actual: edge.count, limit: 0,
+    }
+}
+
+priv fn h011_new_cycle(group: [str], previous: Set<str>, policy: Policy,
+    mut seen: Set<str>, mut out: Vec<Finding>) {
+    let members = canonical_cycle(group)
+    if members.len() < 2 { return }
+    let key = h011_key(members)
+    if previous.contains(key) || !seen.insert(key) { return }
+    for name in members {
+        if !h011_allowed(policy, name) { return }
+    }
+    let names = std.text.join(members, ", ")
+    out.push(Finding {
+        rule: "H011", path: members[0].clone(), line: 0, column: 0,
+        symbol: names.clone(), message: "Newly introduced dependency cycle: $names",
+        severity: "warning", actual: 0, limit: 0,
+    })
+}
+
+/// Recover graph evidence from a raw current findings array for callers of
+/// the original comparison entry point. The CLI passes the captured graph
+/// directly, avoiding any loss through formatted finding fields.
+fn h011_graph_from_findings(findings: [Finding]) -> CompilerGraph {
+    let graph = CompilerGraph {}
+    for f in findings {
+        if f.rule == "A005" {
+            graph.deps.push(ModuleEdge { from: f.symbol.clone(), to: f.message.clone(), count: f.actual })
+        } else if f.rule == "A001" {
+            graph.cycles.push(f.symbol.split(", "))
+        }
+    }
+    graph
+}
+
+/// H011 compares validated old and new graphs under the current policy. An
+/// existing edge or canonical cycle is not new, even when its reference count
+/// changed. Exclusions apply to every endpoint or cycle member.
+fn compare_boundary_history(previous: CompilerGraph, current: CompilerGraph, policy: Policy,
+    mut out: Vec<Finding>) {
+    let old_edges = h011_previous_edges(previous)
+    let old_cycles = h011_previous_cycles(previous)
+    let seen_edges = Set.new<str>()
+    let seen_cycles = Set.new<str>()
+    for edge in current.deps {
+        h011_new_forbidden_edge(edge, old_edges, policy, mut seen_edges, mut out)
+    }
+    for group in current.cycles {
+        h011_new_cycle(group, old_cycles, policy, mut seen_cycles, mut out)
+    }
+}
+/// Dispatch used by compare_snapshot so H011 does not add to its decisions.
+/// Callers that pass a captured current graph avoid formatted-field parsing;
+/// the fallback keeps the general comparison entry point usable.
+fn compare_boundary_history_if_selected(rules: Vec<str>, previous: CompilerGraph,
+    current: CompilerGraph, current_findings: [Finding], policy: Policy, mut out: Vec<Finding>) {
+    if !rules.contains("H011") { return }
+    let graph = if current.deps.is_empty() && current.cycles.is_empty() {
+        h011_graph_from_findings(current_findings)
+    } else {
+        current
+    }
+    compare_boundary_history(previous, graph, policy, mut out)
+}

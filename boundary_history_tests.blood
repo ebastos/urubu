@@ -1,0 +1,146 @@
+namespace urubu
+
+const H011_TEST_LINT_REPORT: str = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
+
+priv fn h011_test_edge(from: str, to: str, count: u64) -> ModuleEdge {
+    ModuleEdge { from: from.clone(), to: to.clone(), count: count }
+}
+
+priv fn h011_test_finding(rule: str, path: str, symbol: str) -> Finding {
+    Finding { rule: rule.clone(), path: path.clone(), line: 0, column: 0, symbol: symbol.clone(),
+        message: "", severity: "warning", actual: 0, limit: 0 }
+}
+
+test "boundary history: canonical cycles ignore compiler order and duplicate members" {
+    let members = canonical_cycle(["db", "app", "db", "net", "app"])
+    assert std.text.join(members, ",") == "app,db,net"
+    assert canonical_cycle([]).is_empty()
+    assert std.text.join(canonical_cycle(["solo"]), ",") == "solo"
+}
+
+test "boundary history: graph evidence comes only from validated compiler reports" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let graph = "{\"outline\":[],\"cycles\":[[\"b\",\"a\"]],\"skipped\":0,\"deps\":[{\"from\":\"a\",\"to\":\"b\",\"count\":2}]}"
+        let out: Vec<Finding> = []
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", graph, H011_TEST_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
+        assert evidence.deps.len() == 1 && evidence.deps[0].from == "a"
+        assert evidence.cycles.len() == 1 && std.text.join(evidence.cycles[0], ",") == "b,a"
+        let invalid = CompilerGraph {}
+        assert decode_reports_graph(".", "{}", H011_TEST_LINT_REPORT, CompilerMode {}, mut out, mut invalid) != ""
+        assert invalid.deps.is_empty() && invalid.cycles.is_empty()
+        let skipped = CompilerGraph {}
+        let partial = graph.replace("\"skipped\":0", "\"skipped\":1")
+        assert decode_reports_graph(".", partial, H011_TEST_LINT_REPORT, CompilerMode {}, mut out, mut skipped) != ""
+        assert skipped.deps.is_empty() && skipped.cycles.is_empty()
+    }
+}
+
+test "boundary history: only a new forbidden edge is reported" {
+    let config = "{\"architecture\":{\"boundaries\":[{\"from\":\"app\",\"forbid\":[\"db\",\"net\"]}]}}"
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph {
+        deps: [h011_test_edge("app", "db", 1), h011_test_edge("app", "net", 0)],
+        cycles: [],
+    }
+    let current = CompilerGraph {
+        deps: [h011_test_edge("app", "db", 9), h011_test_edge("app", "net", 2),
+            h011_test_edge("app", "net", 3), h011_test_edge("app", "ui", 1),
+            h011_test_edge("app", "app", 4)],
+        cycles: [],
+    }
+    let out: Vec<Finding> = []
+    compare_boundary_history(previous, current, policy, mut out)
+    assert out.len() == 1
+    assert out[0].rule == "H011" && out[0].path == "app" && out[0].symbol == "app -> net"
+    assert out[0].message.contains("forbidden dependency") && out[0].severity == "error"
+    assert out[0].actual == 2 && out[0].limit == 0
+}
+
+test "boundary history: exclusions cover both dependency endpoints and duplicate edges" {
+    let config = "{\"project\":{\"exclude\":[\"legacy/**\"]},\"architecture\":{\"boundaries\":[{\"from\":\"*\",\"forbid\":[\"*\"]}]}}"
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {
+        deps: [h011_test_edge("legacy/a", "db", 1), h011_test_edge("app", "legacy/b", 1),
+            h011_test_edge("app", "db", 1), h011_test_edge("app", "db", 8)],
+        cycles: [],
+    }
+    let out: Vec<Finding> = []
+    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert out.len() == 1 && out[0].symbol == "app -> db"
+}
+
+test "boundary history: canonical new cycle is reported once, not an old reorder or singleton" {
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph { deps: [], cycles: [["db", "app"]] }
+    let current = CompilerGraph {
+        deps: [],
+        cycles: [["app", "db"], ["net", "db", "app"], ["app", "net", "db"], ["solo"]],
+    }
+    let out: Vec<Finding> = []
+    compare_boundary_history(previous, current, policy, mut out)
+    assert out.len() == 1
+    assert out[0].rule == "H011" && out[0].path == "app"
+    assert out[0].symbol == "app, db, net"
+    assert out[0].message.contains("dependency cycle") && out[0].severity == "warning"
+    assert out[0].actual == 0 && out[0].limit == 0
+}
+
+test "boundary history: exclusions apply to every cycle member" {
+    let config = "{\"project\":{\"exclude\":[\"legacy/**\"]}}"
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {
+        deps: [],
+        cycles: [["legacy/x", "app"], ["app", "db"], ["app", "db"]],
+    }
+    let out: Vec<Finding> = []
+    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert out.len() == 1 && out[0].symbol == "app, db"
+}
+
+test "boundary history: absolute and parent-traversing modules are not evidence" {
+    let config = "{\"architecture\":{\"boundaries\":[{\"from\":\"*\",\"forbid\":[\"*\"]}]}}"
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {
+        deps: [h011_test_edge("/tmp/app", "db", 1), h011_test_edge("app", "/tmp/db", 1),
+            h011_test_edge("../app", "db", 1), h011_test_edge("app", "db", 1)],
+        cycles: [["/tmp/a", "b"], ["a", "../b"], ["b", "a"], ["a", "b"]],
+    }
+    let out: Vec<Finding> = []
+    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert out.len() == 2
+    assert out[0].rule == "H011" && out[0].symbol == "app -> db"
+    assert out[1].rule == "H011" && out[1].symbol == "a, b"
+}
+
+test "boundary history: fallback graph uses validated A001 and A005 findings" {
+    let first = h011_test_finding("A005", "app", "app")
+    first.message = "db"
+    first.actual = 4
+    let second = h011_test_finding("A005", "app", "app")
+    second.message = "db"
+    second.actual = 8
+    let cycle = h011_test_finding("A001", "b", "b, a")
+    let graph = h011_graph_from_findings([first, cycle, second])
+    assert graph.deps.len() == 2 && graph.deps[0].from == "app" && graph.deps[0].to == "db"
+    assert graph.deps[0].count == 4 && graph.deps[1].count == 8
+    assert graph.cycles.len() == 1 && std.text.join(graph.cycles[0], ",") == "b,a"
+}
+
+test "boundary history: H011 needs a revision, is selectable and has no threshold" {
+    assert known_rule("H011")
+    for selection in ["H011", "h011"] {
+        assert parse_cli(["check", "--select", selection.clone()]).is_err()
+    }
+    let .Ok(opts) = parse_cli(["diff", "HEAD", "--select", "H011"]) else { assert false; return }
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: opts.select.clone() }) else { assert false; return }
+    let .Ok(ids) = comparison_rules(opts, policy) else { assert false; return }
+    assert ids.len() == 1 && ids[0] == "H011"
+    assert parse_policy("{\"rules\":{\"H011\":{\"max\":1}}}", PolicyOptions {}).is_err()
+}
+
+test "boundary history: unchanged module paths stay in comparison scope" {
+    let changed: Set<str> = Set.new()
+    assert cli_in_scope(h011_test_finding("H011", "unchanged", "app -> db"), changed)
+    assert cli_in_scope(h011_test_finding("H011", "unchanged", "app, db"), changed)
+}

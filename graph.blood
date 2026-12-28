@@ -9,6 +9,13 @@ struct ModuleEdge {
     count: u64,
 }
 
+/// Validated graph evidence retained for historical comparison. Modules are
+/// project-relative names from the same compiler outline used by A001/A005.
+pub struct CompilerGraph {
+    pub deps: Vec<ModuleEdge> = [],
+    pub cycles: Vec<Vec<str>> = [],
+}
+
 @derive(Eq, Hash)
 priv struct ModulePair {
     origin: str,
