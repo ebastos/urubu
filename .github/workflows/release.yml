@@ -92,7 +92,13 @@ jobs:
           # Same layout as scripts/package.sh: executable, docs and agent skill.
           mkdir -p "$stage/docs" "$stage/.agents/skills/urubu" dist
           blood build --release -o "$stage/urubu${ext}"
-          cp README.md SPEC.md CHANGELOG.md "$stage/"
+          version_output="$("$stage/urubu${ext}" --version)"
+          version_output="${version_output%$'\r'}"
+          if [ "$version_output" != "urubu ${TAG#v}" ]; then
+            echo "::error::expected 'urubu ${TAG#v}', got '$version_output'"
+            exit 1
+          fi
+          cp README.md SPEC.md CHANGELOG.md LICENSE.md SECURITY.md "$stage/"
           # Same guide set as scripts/package.sh: every docs/*.md except the
           # internal advanced-plan.md note.
           find docs -maxdepth 1 -type f -name '*.md' ! -name 'advanced-plan.md' \
@@ -102,7 +108,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             7z a -tzip "$GITHUB_WORKSPACE/dist/${name}.zip" "$name" >/dev/null
           else
-            tar -czf "$GITHUB_WORKSPACE/dist/${name}.tar.gz" "$name"
+            COPYFILE_DISABLE=1 tar -czf "$GITHUB_WORKSPACE/dist/${name}.tar.gz" "$name"
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

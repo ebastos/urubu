@@ -33,7 +33,7 @@ mkdir -p "$stage/$name/docs"
 mkdir -p "$stage/$name/.agents/skills/urubu"
 cp .agents/skills/urubu/SKILL.md "$stage/$name/.agents/skills/urubu/"
 blood build --release -o "$stage/$name/urubu"
-cp README.md SPEC.md CHANGELOG.md "$stage/$name/"
+cp README.md SPEC.md CHANGELOG.md LICENSE.md SECURITY.md "$stage/$name/"
 # Ship every supported guide; advanced-plan.md is an internal planning note.
 find docs -maxdepth 1 -type f -name '*.md' ! -name 'advanced-plan.md' \
     -exec cp {} "$stage/$name/docs/" \;

@@ -322,7 +322,8 @@ and limitations. [SPEC.md](SPEC.md) records the design contract.
 From a source checkout, run `scripts/package.sh` to build a native release
 archive and SHA-256 checksum under `dist/`. Pass a new directory to prepare
 a second build of the same version. Nothing is installed or published.
-The archive contains the executable and documents, not the Blood compiler.
+The archive includes the executable, CLI guides, agent skill, MIT license
+and security policy. Install the Blood compiler separately.
 With Blood on PATH, extract the archive, run `./urubu doctor` in its directory,
 then pass an explicit project root to `./urubu check`.
 
