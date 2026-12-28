@@ -3,8 +3,28 @@ namespace urubu
 /// Historical regression IDs supported by diff --compare and review.
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
-    let ids: Vec<str> = ["H001", "H002", "H003", "H008"]
+    let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009"]
     ids
+}
+
+priv fn definition_history_requested(rules: Vec<str>) -> bool {
+    rules.contains("H001") || rules.contains("H003") || rules.contains("H008")
+}
+
+// Compiler history is shared by definition regressions and H009. Keeping the
+// collection and dispatch here bounds compare_snapshot's decision count.
+priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
+    scope: ComparisonScope, current: Vec<Finding>, mut changes: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let definitions = definition_history_requested(rules)
+    let added = rules.contains("H009")
+    if !definitions && !added { return "" }
+    let previous: Vec<Finding> = []
+    let issue = collect_previous(previous_root, mut previous)
+    if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
+    if definitions { compare_definitions(root, previous, current, scope, policy, rules, mut changes) }
+    if added { compare_added_complexity(previous, current, scope, policy, mut changes) }
+    ""
 }
 
 priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
@@ -12,12 +32,8 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
     let identity = comparison_identity(root, previous_root, scope)
     if !identity.is_empty() { return identity }
     let changes: Vec<Finding> = []
-    if rules.contains("H001") || rules.contains("H003") || rules.contains("H008") {
-        let previous: Vec<Finding> = []
-        let issue = collect_previous(previous_root, mut previous)
-        if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
-        compare_definitions(root, previous, findings, scope, policy, rules, mut changes)
-    }
+    let issue = compare_compiler_history(root, previous_root, policy, rules, scope, findings, mut changes)
+    if !issue.is_empty() { return issue }
     if rules.contains("H002") {
         let groups = ComparisonClones {}
         let old = comparison_inventory(previous_root, true, scope, policy, mut groups)

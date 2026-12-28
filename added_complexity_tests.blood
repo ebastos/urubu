@@ -1,0 +1,115 @@
+namespace urubu
+
+priv fn added_fact(rule: str, path: str, name: str, value: u64, limit: u64) -> Finding {
+    Finding {
+        rule: rule.clone(), path: path.clone(), line: 12, column: 3,
+        symbol: name.clone(), message: "measurement", severity: "warning",
+        actual: value, limit: limit,
+    }
+}
+
+priv fn new_scope(paths: [str]) -> ComparisonScope {
+    let scope = ComparisonScope {}
+    for path in paths { let _ = scope.tracked.insert(path.clone()) }
+    scope
+}
+
+test "added complexity: H009 uses the C001 threshold and equality passes" {
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let scope = new_scope(["new.blood"])
+    let prior: Vec<Finding> = []
+    let current: Vec<Finding> = [added_fact("C001", "new.blood", "demo.added", 10, 10)]
+    let out: Vec<Finding> = []
+    compare_added_complexity(prior, current, scope, policy, mut out)
+    assert out.is_empty()
+    let over: Vec<Finding> = [added_fact("C001", "new.blood", "demo.added", 11, 10)]
+    compare_added_complexity(prior, over, scope, policy, mut out)
+    assert out.len() == 1 && out[0].rule == "H009"
+    assert out[0].actual == 11 && out[0].limit == 10 && out[0].line == 12
+    assert out[0].path == "new.blood" && out[0].symbol == "demo.added"
+    assert out[0].message.contains("exceeds the C001 limit 10")
+
+    let config = r#"{"rules":{"C001":{"max":5}}}"#
+    let .Ok(configured) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let boundary: Vec<Finding> = [added_fact("C001", "new.blood", "demo.added", 5, 10)]
+    let above: Vec<Finding> = [added_fact("C001", "new.blood", "demo.added", 6, 10)]
+    out.clear()
+    compare_added_complexity(prior, boundary, scope, configured, mut out)
+    assert out.is_empty()
+    compare_added_complexity(prior, above, scope, configured, mut out)
+    assert out.len() == 1 && out[0].actual == 6 && out[0].limit == 5
+
+    let severity_config = r#"{"rules":{"C001":{"max":5},"H009":"error"}}"#
+    let .Ok(severity_policy) = parse_policy(severity_config, PolicyOptions {}) else { assert false; return }
+    out.clear()
+    compare_added_complexity(prior, above, scope, severity_policy, mut out)
+    let .Ok(kept) = filter_findings(severity_policy, out, "") else { assert false; return }
+    assert kept.len() == 1 && kept[0].severity == "error" && kept[0].limit == 5
+}
+
+test "added complexity: H009 skips existing functions and same-name moves" {
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let scope = new_scope(["new.blood"])
+    let prior: Vec<Finding> = [
+        added_fact("C001", "old.blood", "demo.existing", 8, 10),
+        added_fact("previous-definition", "old.blood", "demo.type", 0, 0),
+        added_fact("previous-definition", "old.blood", "demo.moved", 1, 0),
+    ]
+    let current: Vec<Finding> = [
+        added_fact("C001", "new.blood", "demo.existing", 20, 10),
+        added_fact("C001", "new.blood", "demo.type", 20, 10),
+        added_fact("C001", "new.blood", "demo.moved", 20, 10),
+        added_fact("C001", "new.blood", "demo.added", 20, 10),
+    ]
+    let out: Vec<Finding> = []
+    compare_added_complexity(prior, current, scope, policy, mut out)
+    assert out.len() == 1 && out[0].symbol == "demo.added"
+
+    let renamed_scope = new_scope(["new.blood"])
+    renamed_scope.renames.insert("old.blood", "new.blood")
+    let moved: Vec<Finding> = [added_fact("C001", "new.blood", "demo.moved", 20, 10)]
+    out.clear()
+    compare_added_complexity(prior, moved, renamed_scope, policy, mut out)
+    assert out.is_empty()
+}
+
+test "added complexity: H009 omits ambiguous and out-of-scope candidates" {
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let scope = new_scope(["a.blood", "b.blood", "excluded.blood"])
+    let prior: Vec<Finding> = [added_fact("previous-definition", "old.blood", "demo.known", 1, 0)]
+    let current: Vec<Finding> = [
+        added_fact("C001", "a.blood", "demo.dup", 20, 10),
+        added_fact("C001", "a.blood", "demo.dup", 20, 10),
+        added_fact("C001", "a.blood", "demo.shared", 20, 10),
+        added_fact("C001", "b.blood", "demo.shared", 20, 10),
+        added_fact("C001", "a.blood", "demo.known", 20, 10),
+        added_fact("C001", "untracked.blood", "demo.untracked", 20, 10),
+        added_fact("C002", "a.blood", "demo.source", 20, 10),
+    ]
+    let out: Vec<Finding> = []
+    compare_added_complexity(prior, current, scope, policy, mut out)
+    assert out.is_empty()
+
+    let config = r#"{"project":{"exclude":["excluded.blood"]}}"#
+    let .Ok(excluding) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let excluded: Vec<Finding> = [added_fact("C001", "excluded.blood", "demo.excluded", 20, 10)]
+    compare_added_complexity(prior, excluded, scope, excluding, mut out)
+    assert out.is_empty()
+}
+
+test "added complexity: H009 selection and malformed threshold configuration" {
+    assert parse_cli(["check", "--select", "H009"]).is_err()
+    assert parse_cli(["diff", "--select", "H009"]).is_err()
+    let .Ok(opts) = parse_cli(["diff", "HEAD", "--select", "H009", "--format", "json"]) else {
+        assert false
+        return
+    }
+    let .Ok(policy) = parse_policy("", PolicyOptions { select: opts.select.clone() }) else {
+        assert false
+        return
+    }
+    let .Ok(rules) = comparison_rules(opts, policy) else { assert false; return }
+    assert rules.len() == 1 && rules[0] == "H009"
+    let malformed = r#"{"rules":{"H009":{"max":2}}}"#
+    assert parse_policy(malformed, PolicyOptions {}).is_err()
+}

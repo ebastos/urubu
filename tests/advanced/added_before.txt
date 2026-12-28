@@ -1,0 +1,9 @@
+namespace fixture
+
+fn existing(x: i64) -> i64 { x }
+
+fn boundary(x: i64) -> i64 { x }
+
+pub fn main() {
+    if existing(1) > 0 { return }
+}

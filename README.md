@@ -159,7 +159,7 @@ actually got worse, request historical checks explicitly:
 
 ```sh
 ./urubu diff HEAD~1 --compare
-./urubu diff HEAD~1 --select H001,H002,H003,H008 --fail-on warning
+./urubu diff HEAD~1 --select H001,H002,H003,H008,H009 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
@@ -170,11 +170,18 @@ removed elsewhere. Use the same policy for both sides. Stage new files to
 include them.
 
 Urubu reads one Git tree into a private temporary directory without
-checking it out or running the target application. H001, H003 and H008
+checking it out or running the target application. H001, H003, H008 and H009
 request frozen compiler reports using an isolated historical store. H002 alone
 reads historical tokens without typechecking them. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
+
+H009 reports a newly added function whose compiler cyclomatic complexity is
+greater than the configured C001 maximum; equality passes. It uses tracked
+paths and compiler-qualified symbols, skips existing names, same-name moves
+and ambiguous symbols, and has no independent `max` setting. H001 handles
+matched functions while H009 handles only new functions. Missing historical
+compiler evidence is an error, not a clean result.
 
 `urubu review [PATH] [--base REV]` is the focused historical-regression
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a

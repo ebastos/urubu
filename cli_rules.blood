@@ -44,6 +44,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split.")
     rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API.")
     rules.insert("H008", "Production-reachable definition is now reachable only from tests. Check for a removed production caller. Requires explicit selection and a revision.")
+    rules.insert("H009", "New function cyclomatic complexity exceeds the configured C001 limit. Skip matched names, same-name moves and ambiguous symbols. Requires explicit selection and a revision.")
     rules
 }
 

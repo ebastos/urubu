@@ -1,0 +1,66 @@
+namespace urubu
+
+// Historical C001 rows are measurements for every function, while
+// previous-definition rows also cover non-function declarations. Either kind
+// of evidence is enough to avoid calling an existing name a new function.
+// Symbols are compiler-qualified and path-independent here: a matching
+// symbol at any historical path is enough to reject a same-name move.
+priv fn added_prior(previous: Vec<Finding>, policy: Policy) -> Set<str> {
+    let symbols = Set.new<str>()
+    for f in previous {
+        if f.rule != "C001" && f.rule != "previous-definition" { continue }
+        if f.path.is_empty() || f.symbol.is_empty() || excluded(policy, f.path) { continue }
+        let _ = symbols.insert(f.symbol.clone())
+    }
+    symbols
+}
+
+priv fn current_c001(f: Finding, scope: ComparisonScope, policy: Policy) -> bool {
+    f.rule == "C001" && !f.path.is_empty() && !f.symbol.is_empty() &&
+        scope.tracked.contains(f.path) && !excluded(policy, f.path)
+}
+
+// A repeated qualified name in the current inventory is not trustworthy
+// evidence of a new function. The same applies to a name seen at another
+// historical path: it may be a same-name move rather than a new function.
+priv fn mark_current(f: Finding, mut symbols: Set<str>, mut ambiguous: Set<str>) {
+    if !symbols.insert(f.symbol.clone()) { let _ = ambiguous.insert(f.symbol.clone()) }
+}
+
+priv fn added_complexity_finding(f: Finding, scope: ComparisonScope, policy: Policy,
+    prior: Set<str>, ambiguous: Set<str>, mut out: Vec<Finding>) {
+    if !current_c001(f, scope, policy) || ambiguous.contains(f.symbol) || prior.contains(f.symbol) { return }
+    if f.limit == 0 { return }
+    let limit = rule_maximum(policy, "C001", f.limit)
+    if limit == 0 || f.actual <= limit { return }
+    let finding = Finding {
+        rule: "H009",
+        path: f.path.clone(),
+        line: f.line,
+        column: f.column,
+        symbol: f.symbol.clone(),
+        message: "New function cyclomatic complexity ${f.actual} exceeds the C001 limit $limit; extract independent decisions.",
+        severity: "warning",
+        actual: f.actual,
+        limit: limit,
+    }
+    out.push(move finding)
+}
+
+/// H009 is deliberately conservative: a C001 row is a candidate only when
+/// no historical compiler/definition row has the same qualified symbol and
+/// no duplicate current symbol exists. The symbol set spans historical
+/// paths, so same-name moves are excluded rather than treated as new.
+/// Existing functions remain the responsibility of H001.
+priv fn compare_added_complexity(previous: Vec<Finding>, current: Vec<Finding>,
+    scope: ComparisonScope, policy: Policy, mut out: Vec<Finding>) {
+    let prior = added_prior(previous, policy)
+    let symbols = Set.new<str>()
+    let ambiguous = Set.new<str>()
+    for f in current {
+        if current_c001(f, scope, policy) { mark_current(f, mut symbols, mut ambiguous) }
+    }
+    for f in current {
+        added_complexity_finding(f, scope, policy, prior, ambiguous, mut out)
+    }
+}

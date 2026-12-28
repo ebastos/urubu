@@ -145,6 +145,53 @@ history_rules() {
     test "$(git -C "$app" write-tree)" = "$(git -C "$app" rev-parse "$after^{tree}")"
 }
 
+added_complexity() {
+    local app="$tmp/new function complexity" before
+    mkdir "$app"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+    git init -q "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp "$fixtures/added_before.txt" "$app/main.blood"
+    git -C "$app" add package.blood main.blood
+    before=$(snapshot "$app")
+    cp "$fixtures/added_after.txt" "$app/main.blood"
+    git -C "$app" add main.blood
+    printf '%s\n' '{"rules":{"C001":{"max":2}}}' >"$tmp/c001-two.json"
+    printf '%s\n' '{"rules":{"C001":{"max":3}}}' >"$tmp/c001-three.json"
+    printf '%s\n' '{"rules":{"H009":{"max":2}}}' >"$tmp/h009-bad.json"
+
+    expect 1 diff "$before" "$app" --config "$tmp/c001-two.json" --select H009 --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.deepEqual(doc.findings.map(f => f.rule), ["H009"]);
+        const f = doc.findings[0];
+        assert.deepEqual([f.path, f.symbol, f.actual, f.limit], ["main.blood", "fixture.added", 3, 2]);
+        assert.match(f.message, /C001 limit 2/);
+    ' <"$tmp/out"
+
+    # The existing function still uses H001; the new one is not lost or
+    # reported as ordinary growth.
+    expect 1 diff "$before" "$app" --config "$tmp/c001-two.json" --select H001,H009 --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => f.rule).sort(), ["H001", "H009"]);
+        const h001 = doc.findings.find(f => f.rule === "H001");
+        const h009 = doc.findings.find(f => f.rule === "H009");
+        assert.deepEqual([h001.symbol, h001.actual, h001.limit], ["fixture.existing", 4, 3]);
+        assert.deepEqual([h009.symbol, h009.actual, h009.limit], ["fixture.added", 3, 2]);
+    ' <"$tmp/out"
+
+    # Equality passes: added has complexity 3, exactly the C001 maximum.
+    expect 0 diff "$before" "$app" --config "$tmp/c001-three.json" --select H009 --fail-on warning
+    findings
+    expect 2 check "$app" --select H009 --fail-on never
+    expect 2 diff "$before" "$app" --config "$tmp/h009-bad.json" --select H009 --fail-on never
+    cmp "$fixtures/added_after.txt" "$app/main.blood"
+}
+
 review_regressions() {
     local app="$tmp/review regressions" base
     mkdir "$app"
@@ -295,7 +342,7 @@ EOF
     expect 2 review "$app" --base A..B
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history review; fi
+if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
@@ -303,6 +350,7 @@ for area in "$@"; do
         source) source_rules ;;
         history) history_rules ;;
         review) review_regressions; review_untracked_clones; review_policy_and_errors ;;
+        added-complexity) added_complexity ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

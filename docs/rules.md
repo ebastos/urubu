@@ -1,6 +1,6 @@
 # Urubu 0.2.4 rule guide
 
-`urubu rules` lists the 42 implemented checks. Numeric limits below are
+`urubu rules` lists the 43 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -117,17 +117,23 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H006 | Net growth exceeds 100 physical lines. | Current tracked file compared with one revision, with rename detection. |
 | H007 | Net growth exceeds five explicitly public declarations. | Lexical pub fn, struct, enum, const, type, trait and effect declarations. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
+| H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
 
 Use `hotspots` for churn and `diff REV` for growth. A normal check does not
-require Git. Use `diff REV --compare` or explicitly select H001, H002, H003 or H008
-with a revision. H002 measures max(group size minus one, zero), not a count
+require Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008
+or H009 with a revision. H002 measures max(group size minus one, zero), not a count
 of R001 messages. H001 skips added and ambiguous symbols rather than assuming
 zero prior complexity. H008 requires a prior outline definition in an explicit
 executable and absence from both the old dead and test-only inventories; a
 prior test-only or dead definition is not a production-reachability
 regression. H003 and H008 can report a definition in an unchanged file when
-its last production caller is removed elsewhere. These checks do not infer
-semantic equivalence.
+its last production caller is removed elsewhere. H009 complements H001:
+equality with the C001 limit passes, and only functions absent from the
+historical definition inventory are candidates. A qualified name is
+path-scoped, so a rename to a new symbol can look new even though a same-name
+file move cannot. H009 uses the C001 maximum and has no independent max
+setting; its severity can be configured. These checks do not infer semantic
+equivalence.
 
 ### Comparison limits
 
@@ -148,7 +154,7 @@ Unsupported evidence is an analysis error, not a clean result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003/H008 family as `diff --compare`) against one base
+rules (the same H001-H003/H008/H009 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
