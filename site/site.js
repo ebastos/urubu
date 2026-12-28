@@ -1,6 +1,5 @@
 (() => {
   const scan = window.URUBU_SCAN;
-  if (!scan) return;
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -89,13 +88,15 @@
     familyReadout.textContent = `${findings.length} findings from urubu check. Select a family.`;
   }
 
-  familyTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      familyScan = tab.dataset.familyScan;
-      familyTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-      showFamilies();
+  if (scan) {
+    familyTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        familyScan = tab.dataset.familyScan;
+        familyTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        showFamilies();
+      });
     });
-  });
+  }
 
   const histRoot = $("#c001-chart");
   const histReadout = $("#c001-readout");
@@ -131,13 +132,15 @@
     histReadout.textContent = `${findings.length} C001 measurements. ${over} above 10. Peak ${peak}. Select a bucket.`;
   }
 
-  histTabs.forEach((tab) => {
-    tab.addEventListener("click", () => {
-      histScan = tab.dataset.c001Scan;
-      histTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
-      showHist();
+  if (scan) {
+    histTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        histScan = tab.dataset.c001Scan;
+        histTabs.forEach((t) => t.setAttribute("aria-selected", String(t === tab)));
+        showHist();
+      });
     });
-  });
+  }
 
   const topRoot = $("#top-chart");
   const topReadout = $("#top-readout");
@@ -221,7 +224,9 @@
     });
   });
 
-  showFamilies();
-  showHist();
-  showTop();
+  if (scan) {
+    showFamilies();
+    showHist();
+    showTop();
+  }
 })();
