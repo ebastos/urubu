@@ -93,7 +93,10 @@ jobs:
           mkdir -p "$stage/docs" "$stage/.agents/skills/urubu" dist
           blood build --release -o "$stage/urubu${ext}"
           cp README.md SPEC.md CHANGELOG.md "$stage/"
-          cp docs/rules.md "$stage/docs/"
+          # Same guide set as scripts/package.sh: every docs/*.md except the
+          # internal advanced-plan.md note.
+          find docs -maxdepth 1 -type f -name '*.md' ! -name 'advanced-plan.md' \
+            -exec cp {} "$stage/docs/" \;
           cp .agents/skills/urubu/SKILL.md "$stage/.agents/skills/urubu/"
           cd "$RUNNER_TEMP/stage"
           if [ "$RUNNER_OS" = Windows ]; then

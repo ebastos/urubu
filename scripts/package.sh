@@ -34,7 +34,9 @@ mkdir -p "$stage/$name/.agents/skills/urubu"
 cp .agents/skills/urubu/SKILL.md "$stage/$name/.agents/skills/urubu/"
 blood build --release -o "$stage/$name/urubu"
 cp README.md SPEC.md CHANGELOG.md "$stage/$name/"
-cp docs/rules.md "$stage/$name/docs/"
+# Ship every supported guide; advanced-plan.md is an internal planning note.
+find docs -maxdepth 1 -type f -name '*.md' ! -name 'advanced-plan.md' \
+    -exec cp {} "$stage/$name/docs/" \;
 cd "$stage"
 COPYFILE_DISABLE=1 tar -czf "$archive" "$name"
 if command -v sha256sum >/dev/null; then
