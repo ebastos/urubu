@@ -144,3 +144,20 @@ manifests, package locks and Blood lint configuration are reconstructed.
 Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest
 and an 8 MiB Git listing. H002 alone does not validate historical types.
 Unsupported evidence is an analysis error, not a clean result.
+
+### Review command
+
+`urubu review [PATH] [--base REV]` runs only the enabled historical regression
+rules (the same H001-H003/H008 family as `diff --compare`) against one base
+revision, defaulting to `HEAD`. It has a warning gate by default and never
+includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
+and policy exclusions narrow the plan; an empty plan is an error, not a clean
+review. `--fail-on` overrides the warning gate, and `--base` is valid only for
+this command.
+
+Review compares tracked files plus nonignored untracked Blood source files.
+The untracked set comes from Git's `--others --exclude-standard` listing and
+is intersected with Urubu's ordinary lexical inventory, so ignored files,
+symlinks, manifests, hidden paths and build output are not analyzed. Ordinary
+`diff` and `check --changed-since` retain their tracked-only scope. Review
+never stages files and does not run the target application.

@@ -1,5 +1,12 @@
 namespace urubu
 
+/// Historical regression IDs supported by diff --compare and review.
+/// Keep this list in one place so later regression rules extend both commands.
+pub fn historical_ids() -> Vec<str> {
+    let ids: Vec<str> = ["H001", "H002", "H003", "H008"]
+    ids
+}
+
 priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
     scope: ComparisonScope, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let identity = comparison_identity(root, previous_root, scope)
@@ -26,13 +33,17 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
 
 /// Use one disposable historical tree, never a worktree checkout. Every
 /// collector returns a diagnostic instead of exiting across the cleanup path.
-pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
-    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, include_untracked: bool,
+    mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() { return "" }
     if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
     let scope = ComparisonScope {}
     let problem = comparison_scope(root, tree, mut scope)
     if !problem.is_empty() { return problem }
+    if include_untracked {
+        let extra = comparison_untracked(root, policy, mut scope)
+        if !extra.is_empty() { return extra }
+    }
     comparison_exclusions(policy, mut scope)
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
@@ -44,4 +55,15 @@ pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mu
             "$issue; $cleanup"
         },
     }
+}
+
+pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
+    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, policy, rules, false, mut findings)
+}
+
+/// Review additionally compares nonignored untracked Blood source files.
+pub fn compare_review(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
+    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, policy, rules, true, mut findings)
 }

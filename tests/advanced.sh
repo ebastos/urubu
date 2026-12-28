@@ -145,13 +145,164 @@ history_rules() {
     test "$(git -C "$app" write-tree)" = "$(git -C "$app" rev-parse "$after^{tree}")"
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history; fi
+review_regressions() {
+    local app="$tmp/review regressions" base
+    mkdir "$app"
+    git init -q "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp tests/advanced/before.txt "$app/main.blood"
+    cp tests/advanced/stable.txt "$app/stable.blood"
+    cp tests/advanced/tested_tests.txt "$app/tested_tests.blood"
+    git -C "$app" add package.blood main.blood stable.blood tested_tests.blood
+    base=$(snapshot "$app")
+    cp tests/advanced/after.txt "$app/main.blood"
+    cat >"$app/orphan.blood" <<'EOF'
+namespace fixture
+
+priv fn orphan() -> i64 { 1 }
+EOF
+    cat >"$app/ignored.blood" <<'EOF'
+namespace fixture
+
+priv fn ignored_orphan() -> i64 { 2 }
+EOF
+    printf 'ignored.blood\n' >"$app/.gitignore"
+
+    # Review includes a new untracked file and an unchanged file whose last
+    # caller disappeared. The ignored untracked file stays out of scope.
+    expect 1 review "$app" --base "$base" --select H003
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.equal(doc.count, doc.findings.length);
+        assert.deepEqual(doc.findings.map(f => f.rule), ["H003", "H003"]);
+        assert.deepEqual(doc.findings.map(f => f.path), ["orphan.blood", "stable.blood"]);
+        assert.match(doc.findings[0].symbol, /(^|\.)orphan$/);
+        assert.match(doc.findings[0].message, /New definition/);
+        assert.match(doc.findings[1].symbol, /(^|\.)formerly_live$/);
+        assert.match(doc.findings[1].message, /Previously reachable/);
+    ' <"$tmp/out"
+
+    # H008 uses the shared historical list too; the review default gate is
+    # warning, so all four historical warnings block.
+    expect 1 review "$app" --base "$base" --select H001,H002,H003,H008 --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => f.rule).sort(),
+            ["H001", "H002", "H003", "H003", "H008"]);
+        const one = rule => doc.findings.find(f => f.rule === rule);
+        assert.match(one("H001").symbol, /(^|\.)decisions$/);
+        assert.deepEqual([one("H001").actual, one("H001").limit], [4, 3]);
+        assert.deepEqual([one("H002").path, one("H002").actual], ["main.blood", 1]);
+        assert.deepEqual([one("H008").path, one("H008").symbol, one("H008").severity],
+            ["stable.blood", "fixture.tested_live", "warning"]);
+        assert.deepEqual(doc.findings.filter(f => f.rule === "H003").map(f => f.path).sort(),
+            ["orphan.blood", "stable.blood"]);
+    ' <"$tmp/out"
+
+    # Ordinary diff keeps its historical scope: untracked files stay out.
+    expect 1 diff "$base" "$app" --select H003
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => f.path), ["stable.blood"]);
+    ' <"$tmp/out"
+}
+
+review_untracked_clones() {
+    local app="$tmp/review clones" base
+    mkdir "$app"
+    git init -q "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp tests/main.txt "$app/main.blood"
+    cp tests/advanced/stable.txt "$app/stable.blood"
+    git -C "$app" add package.blood main.blood stable.blood
+    base=$(snapshot "$app")
+    cat >"$app/extra.blood" <<'EOF'
+namespace fixture
+
+fn extra(x: i64) -> i64 {
+    let y = x * 2
+    y = y + 3
+    y = y * x
+    y = y - 5
+    y = y + x
+    y = y * 2
+    y = y - x
+    y = y + 7
+    y = y * 3
+    y = y + x
+    y
+}
+EOF
+    sed 's/fn extra(/fn ignored_extra(/' "$app/extra.blood" >"$app/ignored.blood"
+    printf 'ignored.blood\n' >"$app/.gitignore"
+
+    # H002 is a warning, so review's default gate must be warning. The
+    # nonignored untracked copy counts, the ignored copy does not.
+    expect 1 review "$app" --base "$base" --select H002
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.equal(doc.findings.length, 1);
+        assert.deepEqual([doc.findings[0].rule, doc.findings[0].path, doc.findings[0].actual],
+            ["H002", "extra.blood", 1]);
+        assert.equal(doc.findings[0].severity, "warning");
+    ' <"$tmp/out"
+    expect 0 review "$app" --base "$base" --select H002 --fail-on error
+    printf 'ignored.blood\nextra.blood\n' >"$app/.gitignore"
+    expect 0 review "$app" --base "$base" --select H002
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings, []);
+    ' <"$tmp/out"
+}
+
+review_policy_and_errors() {
+    local app="$tmp/review policy" base
+    mkdir "$app"
+    git init -q "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp tests/main.txt "$app/main.blood"
+    cp tests/advanced/stable.txt "$app/stable.blood"
+    git -C "$app" add package.blood main.blood stable.blood
+    base=$(snapshot "$app")
+    cat >"$app/orphan.blood" <<'EOF'
+namespace fixture
+
+priv fn orphan() -> i64 { 1 }
+EOF
+    printf '%s\n' '{"rules":{"H003":"off"}}' >"$app/urubu.json"
+    expect 0 review "$app" --base "$base"
+    printf '%s\n' '{"project":{"exclude":["orphan.blood"]}}' >"$app/urubu.json"
+    expect 0 review "$app" --base "$base"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings, []);
+    ' <"$tmp/out"
+    # A review with no enabled historical rule is an analysis/configuration
+    # error, not a clean result. Explicitly selecting an off rule is too.
+    printf '%s\n' '{"rules":{"H":"off"}}' >"$app/urubu.json"
+    expect 2 review "$app" --base "$base"
+    printf '%s\n' '{"rules":{"H003":"off"}}' >"$app/urubu.json"
+    expect 2 review "$app" --base "$base" --ignore H
+    expect 2 review "$app" --base missing-ref
+    expect 2 review "$app" --base A..B
+}
+
+if (( $# == 0 )); then set -- reachability dependencies source history review; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
         dependencies) dependencies ;;
         source) source_rules ;;
         history) history_rules ;;
+        review) review_regressions; review_untracked_clones; review_policy_and_errors ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

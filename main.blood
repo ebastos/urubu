@@ -7,6 +7,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
        urubu stats|report [PATH] [OPTIONS]
        urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
+       urubu review [PATH] [--base REV]
        urubu init [PATH] | doctor | rules | explain RULE
 
   --format human|json|markdown|sarif|html
@@ -19,6 +20,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
   --compare             Compare H001-H003,H008 against REV (or --select exact IDs)
+  --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
   --no-color            Plain text (default)
   --help, -h            Show this help
@@ -171,6 +173,27 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
     .Ok(suppress_findings(opts.root, raw))
 }
 
+// Review is a dedicated historical-regression scan: ordinary findings and
+// growth metrics never enter the report, and the base defaults to HEAD.
+priv fn cli_review(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let rules = review_rules(policy)
+    if rules.is_empty() {
+        return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
+    }
+    let tree = match history_tree(opts.root, opts.revision, true) {
+        .Err(e) => return .Err(e),
+        .Ok(oid) => oid,
+    }
+    let raw: Vec<Finding> = []
+    let problem = collect_selected(opts.root, policy, "H", true, mut raw)
+    if problem != "" { return .Err(problem) }
+    let compared = compare_review(opts.root, tree, policy, rules, mut raw)
+    if compared != "" { return .Err(compared) }
+    raw.retain { f => rules.contains(f.rule) }
+    .Ok(suppress_findings(opts.root, raw))
+}
+
 // Write a new baseline to stdout ("-"), the chosen file or the default
 // urubu-baseline.json beside the scan root. Never overwrites a file.
 priv fn cli_write_baseline(opts: Cli, findings: Vec<Finding>) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
@@ -209,7 +232,8 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
         baseline = std.sys.Fs.read_text(opts.baseline)?
         if baseline.trim().is_empty() { return cli_error("empty baseline: ${opts.baseline}") }
     }
-    match cli_scope(opts, policy) {
+    let selected = if opts.command == "review" { cli_review(opts, policy) } else { cli_scope(opts, policy) }
+    match selected {
         .Err(e) => cli_error(e),
         .Ok(ready) => cli_report(opts, policy, ready, baseline)?,
     }

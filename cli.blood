@@ -12,8 +12,10 @@ struct Cli {
     config: str = "",
     baseline: str = "",
     revision: str = "",
+    base: str = "",
     compare: bool = false,
     quiet: bool = false,
+    gate_explicit: bool = false,
 }
 
 fn cli_option(mut opts: Cli, key: str, value: str) -> str {
@@ -24,10 +26,14 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
         "--select" => opts.select = value.clone(),
         "--ignore" => opts.ignore = value.clone(),
         "--severity" => opts.severity = value.clone(),
-        "--fail-on" => opts.gate = value.clone(),
+        "--fail-on" => {
+            opts.gate = value.clone()
+            opts.gate_explicit = true
+        },
         "--config" => opts.config = value.clone(),
         "--baseline" => opts.baseline = value.clone(),
         "--changed-since" => opts.revision = value.clone(),
+        "--base" => opts.base = value.clone(),
         _ => return "unknown option: $key",
     }
     ""
@@ -134,6 +140,10 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
             }
         },
         "explain" => if words.len() != 2 { return "expected explain RULE" },
+        "review" => {
+            if opts.revision != "" { return "review uses --base REV, not --changed-since" }
+            opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }
+        },
         "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
         "hotspots" | "stats" | "report" | "init" => {},
         "doctor" | "rules" | "help" | "version" => {
@@ -151,6 +161,21 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     ""
 }
 
+// Review runs only the explicitly supported historical regression IDs.
+priv fn review_select_problem(select: str) -> str {
+    if select.is_empty() { return "" }
+    let known = historical_ids()
+    for prefix in select.split(",") {
+        let id = std.text.ascii_upper_str(prefix.trim())
+        if id == "*" { continue }
+        let found = for rule in known.view_of() {
+            if rule.starts_with(id) { break true }
+        } else { false }
+        if !found { return "$id is outside the review family" }
+    }
+    ""
+}
+
 // A family command (dead, complexity, ...) only accepts selectors inside
 // its own rule family. Other commands accept any selection.
 priv fn family_select_problem(command: str, select: str) -> str {
@@ -164,11 +189,12 @@ priv fn family_select_problem(command: str, select: str) -> str {
 }
 
 priv fn validate_command(opts: Cli) -> str {
+    if opts.command != "review" && opts.base != "" { return "--base applies only to review" }
     if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
         return "expected one Git revision, not an option or range"
     }
     if opts.root == "" { return "empty path or rule" }
-    let outside = family_select_problem(opts.command, opts.select)
+    let outside = if opts.command == "review" { review_select_problem(opts.select) } else { family_select_problem(opts.command, opts.select) }
     if outside != "" { return outside }
     if opts.command == "stats" && opts.baseline != "" { return "--baseline applies to findings, not stats" }
     let problem = validate_comparison(opts)
@@ -176,30 +202,19 @@ priv fn validate_command(opts: Cli) -> str {
     check_destination(opts)
 }
 
-// Historical rules that require an immutable revision and old evidence.
-// H004/H005 are churn metrics and H006/H007 growth metrics; selecting the H
-// family alone must not request a historical compiler build.
-fn historical_rule_ids() -> Vec<str> {
-    let ids: Vec<str> = []
-    for id in ["H001", "H002", "H003", "H008"] { ids.push(id.clone()) }
-    ids
-}
-
-priv fn historical_rule(id: str) -> bool {
-    historical_rule_ids().contains(id)
-}
-
 // Selecting a family, including H or *, must not implicitly request an old scan.
 priv fn comparison_ids(opts: Cli) -> Vec<str> {
     let ids: Vec<str> = []
+    let historical = historical_ids()
     for token in opts.select.split(",") {
         let id = std.text.ascii_upper_str(token.trim())
-        if historical_rule(id) { ids.push(move id) }
+        if historical.contains(id) { ids.push(move id) }
     }
     ids
 }
 
 priv fn validate_comparison(opts: Cli) -> str {
+    if opts.command == "review" { return "" }
     let requested = comparison_ids(opts)
     if !opts.compare && requested.is_empty() { return "" }
     if opts.revision == "" { return "historical comparison requires --changed-since REV or diff REV" }
@@ -212,15 +227,25 @@ priv fn validate_comparison(opts: Cli) -> str {
 priv fn comparison_rules(opts: Cli, policy: Policy) -> Result<Vec<str>, str> {
     let requested = comparison_ids(opts)
     let rules: Vec<str> = []
-    for id in historical_rule_ids() {
+    for id in historical_ids() {
         if (opts.compare || requested.contains(id)) && matches_rule(policy, id) {
             rules.push(id.clone())
         }
     }
     if rules.is_empty() && (opts.compare || !requested.is_empty()) {
-        return .Err("historical comparison requires at least one enabled rule from H001, H002, H003, H008")
+        return .Err("historical comparison requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
     }
     .Ok(move rules)
+}
+
+// Review always plans its full enabled regression set; an explicit --select
+// narrows it through policy rather than requiring --compare.
+priv fn review_rules(policy: Policy) -> Vec<str> {
+    let rules: Vec<str> = []
+    for id in historical_ids() {
+        if matches_rule(policy, id) { rules.push(id.clone()) }
+    }
+    rules
 }
 
 fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
@@ -235,6 +260,7 @@ fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
     if !gates.contains(opts.gate) { return .Err("invalid --fail-on: ${opts.gate}") }
     let problem = cli_command(mut opts, words)
     if problem != "" { return .Err(problem) }
+    if opts.command == "review" && !opts.gate_explicit { opts.gate = "warning" }
     let error = validate_command(opts)
     if error != "" { return .Err(error) }
     .Ok(opts)

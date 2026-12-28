@@ -79,6 +79,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV, plus growth metrics. Equivalent to `check --changed-since REV`. |
 | `diff REV [PATH] --compare` | Also compare complexity, exact duplication and reachability with the old tree. |
+| `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Run a scan with the same gates and format options as check. |
 | `init [PATH]` | Create a minimal urubu.json without replacing an existing file. |
@@ -174,6 +175,14 @@ request frozen compiler reports using an isolated historical store. H002 alone
 reads historical tokens without typechecking them. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
+
+`urubu review [PATH] [--base REV]` is the focused historical-regression
+command. It defaults to `HEAD`, runs only enabled regression rules, and uses a
+warning gate unless `--fail-on` is explicit. Unlike ordinary `diff`, review
+also analyzes nonignored untracked Blood source files. Ignored files, hidden
+paths, symlinks, manifests and build output remain excluded. Review reports
+only historical findings, never ordinary findings or growth metrics, and
+exits 2 when the base cannot be resolved or no historical rule is enabled.
 
 Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. For automation
 use `--format json`: the v1 object has schema_version, count and findings.
