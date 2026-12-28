@@ -4,6 +4,25 @@
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
+## Opt-in findings
+
+M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in:
+they produce findings only when named by `--select` (an ID or family prefix),
+given a non-`off` `rules` entry in `urubu.json`, or requested by a focused
+family command. `--ignore` wins over all three. An explicit selection still
+overrides a configured `off`, matching the behavior of other rules. Focused
+commands request their family's opt-in rules unless configured off or
+ignored; `--select` narrows the request.
+
+M002, M003, H004, H006 and H007 are measurement rules. Stats retains their
+measurements even when their findings are not enabled. M002 and M003 are
+always collected. H004/H005 churn is collected for `hotspots` without a
+revision, or when H004 or H005 is selected or configured; H006/H007 growth
+is collected when a revision is supplied and the command is `stats`, or
+when either rule is requested.
+Other opt-in rules appear in stats only when selected or enabled. Stats
+rows are measurements, not violations, and never reach the findings gate.
+
 ## Reachability
 
 | Rule | Evidence | Response |
@@ -89,14 +108,14 @@ to a module that both layers may import.
 
 | Rule | Trigger |
 | --- | --- |
-| M001 | Compiler wrapper candidate with exactly one callee. |
-| M002 | File exceeds 500 physical lines. |
-| M003 | Module exceeds 100 compiler definitions. |
+| M001 | Compiler wrapper candidate with exactly one callee. Opt-in. |
+| M002 | File exceeds 500 physical lines. Opt-in finding; measurement remains in stats. |
+| M003 | Module exceeds 100 compiler definitions. Opt-in finding; measurement remains in stats. |
 | M004 | More than 50 outline signatures beginning with explicit pub. Modules with no such signature have no M004 stats row. |
-| M005 | Explicit private numeric helper, one caller, zero callees, complexity one and a single expression with one to three arithmetic operations. |
-| M006 | More than 12 tiny non-public functions and at least 75% of functions are tiny non-public helpers. Tiny means 1 to 12 body tokens, no branches, at most three body lines. |
-| M007 | Consecutive standalone comments resembling statements, including an assignment. Documentation and fenced examples are skipped. |
-| M008 | Uppercase TODO or FIXME word inside a comment. |
+| M005 | Explicit private numeric helper, one caller, zero callees, complexity one and a single expression with one to three arithmetic operations. Opt-in. |
+| M006 | More than 12 tiny non-public functions and at least 75% of functions are tiny non-public helpers. Tiny means 1 to 12 body tokens, no branches, at most three body lines. Opt-in. |
+| M007 | Consecutive standalone comments resembling statements, including an assignment. Documentation and fenced examples are skipped. Opt-in. |
+| M008 | Uppercase TODO or FIXME word inside a comment. Opt-in. |
 | M009 | An if contains only another if, neither has an else and both guards are simple. Consider combining parenthesized predicates with short-circuit AND. |
 
 Inspect whether a wrapper protects an API boundary and whether small helpers
@@ -112,18 +131,19 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H001 | Complexity increases by more than three points. | Matched file and qualified function, including detected Git renames. The maximum applies to the increase, not final complexity. |
 | H002 | A whole-body exact clone group gains redundant copies. | Compare tracked source inventories at the R001 threshold. Count added copies once per group, even when a new copy sorts first. |
 | H003 | Newly unreachable executable definition. | Compare compiler reachability against the old tree, including tracked definitions in unchanged files. |
-| H004 | More than 10 touches to the same tracked path. | Last 100 non-merge commits in scope, without following renames. |
+| H004 | More than 10 touches to the same tracked path. Opt-in finding; measurement remains in stats. | Last 100 non-merge commits in scope, without following renames. |
 | H005 | Touches times peak current function complexity exceeds 100. | Same history, when a compiler metric is available. |
-| H006 | Net growth exceeds 100 physical lines. | Current tracked file compared with one revision, with rename detection. |
-| H007 | Net growth exceeds five explicitly public declarations. | Lexical pub fn, struct, enum, const, type, trait and effect declarations. |
+| H006 | Net growth exceeds 100 physical lines. Opt-in finding; measurement remains in stats. | Current tracked file compared with one revision, with rename detection. |
+| H007 | Net growth exceeds five explicitly public declarations. Opt-in finding; measurement remains in stats. | Lexical pub fn, struct, enum, const, type, trait and effect declarations. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
 | H011 | Newly introduced forbidden dependency or dependency cycle under the same policy. | Compare validated old/current compiler module graphs. Existing edges or canonical cycles are not new; exclusions apply to every endpoint/member. |
 | H010 | A normalized clone group gains redundant copies beyond exact H002 growth. | Compare the H002 source inventory; identifiers are numbered by first use, exact growth is subtracted, and ambiguous identities are skipped. |
 | H016 | Previously identical routines now differ but retain at least 70% five-token Dice similarity. | Informational. Bounded matching with concrete related locations; ambiguous identities are skipped. |
 
-Use `hotspots` for churn and `diff REV` for growth. A normal check does not
-require Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
+Use `hotspots` for churn and `diff REV --select H006,H007` for growth
+findings, or enable them in configuration. A normal check does not require
+Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
 H009, H010, H011 or H016 with a revision. H002 measures max(group size minus one, zero), not a count
 of R001 messages. H001 skips added and ambiguous symbols rather than assuming
 zero prior complexity. H008 requires a prior outline definition in an explicit

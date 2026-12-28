@@ -73,6 +73,12 @@ name a rule and provide a reason. Fingerprint by rule, relative file and
 stable symbol or source context, not absolute line number. An unchanged
 issue moving down a file stays suppressed; a worsening metric resurfaces.
 
+M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in
+findings, enabled by `--select`, a non-off `rules` entry, or a focused family
+command. Stats retains measurements for M002, M003, H004, H006 and H007 even
+when those findings are not enabled; churn and growth still require their
+normal requests.
+
 Test zero findings, threshold equality, cross-file clones, library vs. binary,
 malformed compiler data, paths containing spaces, invalid configuration,
 escaping and failing CI gates. Check repeatability across runs. Exercise

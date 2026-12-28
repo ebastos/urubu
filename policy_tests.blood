@@ -5,6 +5,61 @@ priv fn policy_fixture(actual: u64, line: u64) -> Finding {
         severity: "warning", line, column: 1, actual, limit: 10 }
 }
 
+priv fn rule_fixture(rule: str, actual: u64, limit: u64) -> Finding {
+    Finding { rule: rule.clone(), path: "src/a file.blood", symbol: "example", message: rule.clone(),
+        severity: "warning", line: 1, column: 1, actual, limit }
+}
+
+test "policy: opt-in rules require selection or non-off config" {
+    let ids = ["M001", "M002", "M003", "M005", "M006", "M007", "M008", "H004", "H006", "H007"]
+    let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    for id in ids {
+        assert opt_in_rule(id)
+        assert !matches_rule(defaults, id)
+        assert !rule_requested(defaults, id)
+        let .Ok(selected) = parse_policy("", PolicyOptions { select: id.clone() }) else { assert false; return }
+        assert matches_rule(selected, id) && rule_requested(selected, id)
+        let config = "{\"rules\":{\"$id\":\"warning\"}}"
+        let .Ok(configured) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+        assert matches_rule(configured, id) && rule_requested(configured, id)
+    }
+    for id in ["C001", "M004", "M009", "H005"] { assert matches_rule(defaults, id) }
+    let .Ok(max_only) = parse_policy("{\"rules\":{\"M002\":{\"max\":600}}}", PolicyOptions {}) else { assert false; return }
+    assert matches_rule(max_only, "M002")
+    let .Ok(off) = parse_policy("{\"rules\":{\"M002\":\"off\"}}", PolicyOptions {}) else { assert false; return }
+    assert !matches_rule(off, "M002") && !rule_requested(off, "M002")
+    let .Ok(ignored) = parse_policy("", PolicyOptions { select: "M002", ignore: "M002" }) else { assert false; return }
+    assert !matches_rule(ignored, "M002")
+    let .Ok(focused) = parse_policy("", PolicyOptions { focus: "M" }) else { assert false; return }
+    assert matches_rule(focused, "M008") && !matches_rule(focused, "H004")
+    let .Ok(focused_off) = parse_policy("{\"rules\":{\"M008\":\"off\"}}", PolicyOptions { focus: "M" }) else { assert false; return }
+    assert !matches_rule(focused_off, "M008") && matches_rule(focused_off, "M002")
+}
+
+test "policy: stats retain opt-in measurements without enabling their findings" {
+    let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let rows: Vec<Finding> = [
+        rule_fixture("M001", 0, 0), rule_fixture("M002", 600, 500), rule_fixture("M003", 120, 100),
+        rule_fixture("M005", 0, 0), rule_fixture("M006", 20, 12), rule_fixture("M007", 0, 0),
+        rule_fixture("M008", 0, 0), rule_fixture("H004", 12, 10), rule_fixture("H006", 120, 100),
+        rule_fixture("H007", 6, 5), rule_fixture("M004", 60, 50),
+    ]
+    let stats = filter_metrics(p, rows)
+    assert stats.len() == 6
+    for id in ["M002", "M003", "M004", "H004", "H006", "H007"] {
+        assert stats.filter { f => f.rule == id }.len() == 1
+    }
+    assert stats.filter { f => f.rule == "M006" }.is_empty()
+    let .Ok(findings) = filter_findings(p, rows, "") else { assert false; return }
+    assert findings.len() == 1 && findings[0].rule == "M004"
+    let .Ok(off) = parse_policy("{\"rules\":{\"M002\":\"off\",\"H004\":\"off\"}}", PolicyOptions {}) else { assert false; return }
+    let retained = filter_metrics(off, rows)
+    assert retained.filter { f => f.rule == "M002" || f.rule == "H004" }.is_empty()
+    let .Ok(selected) = parse_policy("", PolicyOptions { select: "M006" }) else { assert false; return }
+    let m006 = filter_metrics(selected, rows)
+    assert m006.len() == 1 && m006[0].rule == "M006"
+}
+
 test "policy: config threshold replaces default, equality passes, stats retain measurements" {
     let config = "{\"rules\":{\"C001\":{\"max\":5,\"severity\":\"error\"},\"D002\":\"off\"}}"
     let .Ok(p) = parse_policy(config, PolicyOptions { severity: "error" }) else { assert false; return }
@@ -223,7 +278,7 @@ test "policy: no architecture violation until a configured boundary is crossed" 
 }
 
 test "policy: file-level improvements stay suppressed when counts change the message" {
-    let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let .Ok(p) = parse_policy("", PolicyOptions { select: "H004" }) else { assert false; return }
     let metric = policy_fixture(20, 0)
     metric.symbol = ""
     metric.rule = "H004"

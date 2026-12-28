@@ -27,32 +27,50 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("A005", "Forbidden module dependency. Respect configured architecture boundaries.")
     rules.insert("A006", "Acyclic dependency chain > 6 modules. Review excessive layering.")
     rules.insert("A007", "Isolated module in a multi-module application. Check application wiring.")
-    rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value.")
-    rules.insert("M002", "File length > 500 lines. Split by responsibility.")
-    rules.insert("M003", "Module size > 100 definitions. Consider a separate module.")
+    rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value. Opt-in.")
+    rules.insert("M002", "File length > 500 lines. Split by responsibility. Opt-in; measurement remains in stats.")
+    rules.insert("M003", "Module size > 100 definitions. Consider a separate module. Opt-in; measurement remains in stats.")
     rules.insert("M004", "Module with > 50 explicitly public declarations. Review the API surface.")
-    rules.insert("M005", "Small private expression helper with one caller. Check whether its name clarifies the expression.")
-    rules.insert("M006", "More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation.")
-    rules.insert("M007", "Consecutive commented-out statements. Remove stale code or mark as an example.")
-    rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work.")
+    rules.insert("M005", "Small private expression helper with one caller. Check whether its name clarifies the expression. Opt-in.")
+    rules.insert("M006", "More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation. Opt-in.")
+    rules.insert("M007", "Consecutive commented-out statements. Remove stale code or mark as an example. Opt-in.")
+    rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work. Opt-in.")
     rules.insert("M009", "An if contains only another if, without else branches or bindings. Consider combining their conditions.")
     rules.insert("H001", "Complexity increased by > 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.")
     rules.insert("H002", "An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.")
     rules.insert("H003", "Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.")
-    rules.insert("H004", "File touched > 10 times in the last 100 non-merge commits. Review churn.")
+    rules.insert("H004", "File touched > 10 times in the last 100 non-merge commits. Review churn. Opt-in; measurement remains in stats.")
     rules.insert("H005", "Touches times peak cyclomatic complexity > 100. Prioritize simplification.")
-    rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split.")
-    rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API.")
+    rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split. Opt-in; measurement remains in stats.")
+    rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API. Opt-in; measurement remains in stats.")
     rules.insert("H008", "Production-reachable definition is now reachable only from tests. Check for a removed production caller. Requires explicit selection and a revision.")
     rules.insert("H009", "New function cyclomatic complexity exceeds the configured C001 limit. Skip matched names, same-name moves and ambiguous symbols. Requires explicit selection and a revision.")
     rules.insert("H010", "Identifier-normalized clone group gained redundant copies beyond exact H002 growth. Check for shared logic. Requires explicit selection and a revision.")
-    rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Requires explicit selection and a revision.")
     rules.insert("H011", "Newly introduced forbidden dependency or dependency cycle. Compare architecture graphs. Requires explicit selection and a revision.")
+    rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Requires explicit selection and a revision.")
     rules
 }
 
 pub fn known_rule(id: str) -> bool {
     cli_rules().contains(id)
+}
+
+/// Rules that stay out of findings unless explicitly selected or enabled in
+/// configuration. Their measurements may still be retained by stats.
+pub fn opt_in_rule(id: str) -> bool {
+    match id {
+        "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
+        "H004" | "H006" | "H007" => true,
+        _ => false,
+    }
+}
+
+/// Opt-in rules whose measurements remain in stats without being enabled.
+pub fn retained_measurement(id: str) -> bool {
+    match id {
+        "M002" | "M003" | "H004" | "H006" | "H007" => true,
+        _ => false,
+    }
 }
 
 /// Only measurements emitted with a configurable upper limit accept a max.

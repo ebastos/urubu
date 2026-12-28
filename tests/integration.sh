@@ -99,6 +99,19 @@ json D001
 printf '%s\n' '{"rules":{"H006":{"max":1}}}' >"$tmp/growth.json"
 expect 1 diff "$before" "$app" --config "$tmp/growth.json" --select H006 --fail-on warning --format json
 json H006
+# Growth findings are opt-in, but stats keeps their measurements for a revision.
+expect 0 diff "$before" "$app" --format json --fail-on never
+node -e '
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const rules = doc.findings.map(f => f.rule);
+    require("node:assert")(!rules.includes("H006") && !rules.includes("H007"));
+' <"$tmp/out"
+expect 0 stats "$app" --changed-since "$before" --format json
+node -e '
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const rules = doc.findings.map(f => f.rule);
+    require("node:assert")(rules.includes("H006") && !rules.includes("H007"));
+' <"$tmp/out"
 expect 0 diff "$after" "$app" --select D001 --format json
 json
 expect 0 baseline create "$app" --output "$tmp/baseline.json"
@@ -122,4 +135,61 @@ cmp "$tmp/original.html" "$tmp/report file.html"
 for src in main package dead; do
     cmp "tests/$src.txt" "$app/$src.blood"
 done
+
+# Opt-in findings stay out of the default report; stats retains M002/M003.
+optin="$tmp/opt in"
+mkdir "$optin"
+cp tests/package.txt "$optin/package.blood"
+{
+    printf '%s\n' 'namespace fixture' '// TODO: remove' 'pub fn main() {}'
+    for _ in $(seq 1 510); do printf '%s\n' '// padding'; done
+} >"$optin/main.blood"
+expect 0 check "$optin" --format json --fail-on never
+json
+expect 1 check "$optin" --select M002,M008 --format json --fail-on info
+json M002 M008
+# Focused family commands request their family's opt-in rules.
+expect 1 smells "$optin" --format json --fail-on info
+json M002 M008
+printf '%s\n' '{"rules":{"M008":"warning"}}' >"$tmp/optin.json"
+expect 1 check "$optin" --config "$tmp/optin.json" --format json --fail-on info
+json M008
+expect 0 stats "$optin" --format json
+node -e '
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const rules = doc.findings.map(f => f.rule);
+    require("node:assert")(rules.includes("M002") && rules.includes("M003"));
+    require("node:assert")(!rules.includes("M008") && !rules.includes("M006"));
+' <"$tmp/out"
+
+# Focused hotspots requests H004; stats can retain the same churn measurement.
+churn="$tmp/churn"
+mkdir "$churn"
+cp tests/package.txt "$churn/package.blood"
+printf '%s\n' 'namespace fixture' 'pub fn main() {}' >"$churn/main.blood"
+git -C "$churn" init -q
+git -C "$churn" config user.name Fixture
+git -C "$churn" config user.email fixture@example.invalid
+git -C "$churn" add .
+git -C "$churn" commit -qm base
+# A below-limit churn count is still a stats measurement.
+expect 0 stats "$churn" --select H004 --format json
+json H004
+node -e '
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const f = doc.findings.find(f => f.rule === "H004");
+    require("node:assert")(f && f.actual === 1 && f.limit === 10);
+' <"$tmp/out"
+for i in $(seq 1 11); do
+    printf '// touch %s\n' "$i" >>"$churn/main.blood"
+    git -C "$churn" add main.blood
+    git -C "$churn" commit -qm "touch $i"
+done
+expect 1 hotspots "$churn" --format json --fail-on warning
+json H004
+expect 0 stats "$churn" --select H004 --format json
+json H004
+expect 0 check "$churn" --format json --fail-on never
+json
+
 echo "Urubu integration checks passed"

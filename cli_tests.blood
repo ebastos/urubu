@@ -110,6 +110,27 @@ test "CLI comparison selection deduplicates, filters ignored IDs and rejects emp
     assert comparison_rules(all, disabled).is_err()
 }
 
+test "CLI churn and growth collection follow opt-in requests" {
+    let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let check = Cli { command: "check" }
+    let hotspots = Cli { command: "hotspots" }
+    assert !cli_churn(check, defaults) && cli_churn(hotspots, defaults)
+    let .Ok(churn) = parse_policy("", PolicyOptions { select: "H004" }) else { assert false; return }
+    assert cli_churn(check, churn)
+    let .Ok(configured) = parse_policy("{\"rules\":{\"H004\":{\"max\":5}}}", PolicyOptions {}) else { assert false; return }
+    assert cli_churn(check, configured)
+    let .Ok(off) = parse_policy("{\"rules\":{\"H004\":\"off\"}}", PolicyOptions {}) else { assert false; return }
+    assert !cli_churn(check, off)
+
+    let stats = Cli { command: "stats", revision: "HEAD" }
+    let diff = Cli { command: "diff", revision: "HEAD" }
+    assert cli_growth(stats, defaults)
+    assert !cli_growth(diff, defaults)
+    let .Ok(growth) = parse_policy("", PolicyOptions { select: "H006,H007" }) else { assert false; return }
+    assert cli_growth(diff, growth)
+    assert !cli_growth(Cli { command: "smells", revision: "HEAD" }, growth)
+}
+
 test "CLI comparison scopes indirect regressions without leaking ordinary dead code" {
     let changed: Set<str> = Set.new()
     let _ = changed.insert("caller.blood")

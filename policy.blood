@@ -17,6 +17,7 @@ pub struct Policy {
     priv ignored: Vec<str>,
     priv minimum: u64,
     priv boundaries: Vec<Boundary>,
+    priv focus: str,
 }
 
 priv fn policy_rank(name: str) -> u64 {
@@ -174,6 +175,7 @@ pub struct PolicyOptions {
     pub select: str = "",
     pub ignore: str = "",
     pub severity: str = "",
+    pub focus: str = "",
 }
 
 /// Empty inputs denote absent CLI options, not JSON null.
@@ -182,6 +184,7 @@ pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> 
     if minimum == 0 { return .Err("severity must be info, warning or error") }
     let policy = Policy {
         rules: Map.new(), excludes: [], selected: selectors(options.select), ignored: selectors(options.ignore), minimum, boundaries: [],
+        focus: options.focus.clone(),
     }
     if !valid_selection(options.select, policy.selected) { return .Err("invalid rule selection '${options.select}'") }
     if !valid_selection(options.ignore, policy.ignored) { return .Err("invalid ignored rules '${options.ignore}'") }
@@ -204,11 +207,34 @@ pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> 
     .Ok(move policy)
 }
 
+priv fn explicit_rule(policy: Policy, rule: str) -> Option<bool> {
+    if selected_by(policy.ignored, rule) { return .Some(false) }
+    if !policy.selected.is_empty() { return .Some(selected_by(policy.selected, rule)) }
+    if policy.rules.get_view(rule) is .Some(setting) { return .Some(setting.severity != "off") }
+    .None
+}
+
+priv fn focused_rule(policy: Policy, rule: str) -> bool {
+    !policy.focus.is_empty() && rule.starts_with(policy.focus)
+}
+
+/// True when an explicit selection or a non-off configuration requests a rule.
+pub fn rule_requested(policy: Policy, rule: str) -> bool {
+    explicit_rule(policy, rule) ?? false
+}
+
 pub fn matches_rule(policy: Policy, rule: str) -> bool {
-    if selected_by(policy.ignored, rule) { return false }
-    if !policy.selected.is_empty() { return selected_by(policy.selected, rule) }
-    if policy.rules.get_view(rule) is .Some(setting) { return setting.severity != "off" }
-    true
+    if explicit_rule(policy, rule) is .Some(enabled) { return enabled }
+    if focused_rule(policy, rule) { return true }
+    !opt_in_rule(rule)
+}
+
+/// Stats retain measurements for the documented opt-in metric rules. Other
+/// opt-in rules contribute only when explicitly requested.
+pub fn stats_rule(policy: Policy, rule: str) -> bool {
+    if explicit_rule(policy, rule) is .Some(enabled) { return enabled }
+    if focused_rule(policy, rule) { return true }
+    !opt_in_rule(rule) || retained_measurement(rule)
 }
 
 pub fn rule_maximum(policy: Policy, rule: str, fallback: u64) -> u64 {
@@ -241,7 +267,8 @@ priv fn boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bo
 
 priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
     if metrics && f.limit == 0 { return }
-    if !matches_rule(policy, f.rule) || excluded(policy, f.path) { return }
+    let enabled = if metrics { stats_rule(policy, f.rule) } else { matches_rule(policy, f.rule) }
+    if !enabled || excluded(policy, f.path) { return }
     let severity = effective_severity(policy, f)
     let limit = effective_limit(policy, f)
     if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }

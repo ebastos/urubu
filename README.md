@@ -75,9 +75,9 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | --- | --- |
 | `check [PATH]` | All ordinary checks. Running without arguments checks the current directory. |
 | `dead`, `complexity`, `duplicates`, `architecture`, `smells` | Focus on one rule family. |
-| `stats` | Show collected threshold metrics, including nonviolations. Not a quality gate or a complete symbol inventory. |
+| `stats` | Show collected threshold metrics, including nonviolations and retained opt-in measurements. Not a quality gate or a complete symbol inventory. |
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
-| `diff REV [PATH]` | Findings in tracked files changed since REV, plus growth metrics. Equivalent to `check --changed-since REV`. |
+| `diff REV [PATH]` | Findings in tracked files changed since REV. H006/H007 growth findings are opt-in. Equivalent to `check --changed-since REV`. |
 | `diff REV [PATH] --compare` | Also compare complexity, exact duplication and reachability with the old tree. |
 | `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
@@ -120,6 +120,25 @@ severity only: info, warning, error or off. Patterns match path segments;
 `*` stays within a segment, `**` crosses directories and `?` matches one
 byte. Compiler module names are directory paths. Exclusions filter findings
 and source indexing, not the project's compiler dependency graph.
+
+### Opt-in rules
+
+M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are absent
+from findings by default in project-wide commands. Enable them with
+`--select` (an ID or family prefix), a non-`off` entry under `rules`, or by
+running the focused family command. `--ignore` still wins; an explicit
+selection still overrides a configured `off`. Focused commands request
+their family's opt-in rules unless configured off or ignored, and
+`--select` narrows the request: `urubu smells` includes M008, while
+`urubu smells --select M008` reports only M008.
+
+Stats retains measurements for M002, M003, H004, H006 and H007 even when
+their findings are not enabled. M002 and M003 are collected by every scan.
+Churn is collected when requested, for example `urubu stats --select H004`
+or `urubu hotspots --select H004`. Growth needs a revision, for example
+`urubu stats --changed-since HEAD~1`, and then includes H006/H007
+measurements by default. Other opt-in rules contribute to stats only when
+selected or enabled. Stats are measurements, not gate findings.
 
 For a specific exception, place a comment on the target line or immediately
 before the next line of code. Give exact rule IDs and a nonempty reason:

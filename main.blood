@@ -102,7 +102,16 @@ priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
 
 priv fn cli_churn(opts: Cli, policy: Policy) -> bool {
     if opts.command == "hotspots" && opts.revision == "" { return true }
-    opts.select != "" && (matches_rule(policy, "H004") || matches_rule(policy, "H005"))
+    rule_requested(policy, "H004") || rule_requested(policy, "H005")
+}
+
+// Growth is a stats measurement by default; it becomes a finding only when
+// H006/H007 are requested. Other commands use the ordinary finding policy.
+priv fn cli_growth(opts: Cli, policy: Policy) -> bool {
+    let family = cli_family(opts.command)
+    if family != "" && family != "H" { return false }
+    if opts.command == "stats" { return stats_rule(policy, "H006") || stats_rule(policy, "H007") }
+    matches_rule(policy, "H006") || matches_rule(policy, "H007")
 }
 
 priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
@@ -128,8 +137,7 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
         if churn != "" { return churn }
     }
     if tree == "" { return "" }
-    let family = cli_family(opts.command)
-    if (family == "" || family == "H") && (matches_rule(policy, "H006") || matches_rule(policy, "H007")) {
+    if cli_growth(opts, policy) {
         let growth = history(opts.root, tree, comparing, mut raw)
         if growth != "" { return growth }
     }
@@ -150,6 +158,7 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
     }
     let parsed = parse_policy(config, PolicyOptions {
         select: opts.select.clone(), ignore: opts.ignore.clone(), severity: opts.severity.clone(),
+        focus: cli_family(opts.command),
     })
     if parsed.is_err() { return parsed }
     if opts.revision == "" && opts.select != "" {
