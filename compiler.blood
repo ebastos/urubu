@@ -89,8 +89,13 @@ struct CompilerMode {
     dependencies: bool = false,
 }
 
-/// Historical counterpart of the current scan. For an exclusively created
-/// snapshot root only, never a live checkout. Retains the same validated
+/// For an exclusively created snapshot root only, never a live checkout.
+pub fn collect_previous(root: str, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let evidence = CompilerGraph {}
+    compiler_collect(root, CompilerMode { previous: true }, mut findings, mut evidence)
+}
+
+/// Historical counterpart of the current scan. Retains the same validated
 /// outline definitions and graph evidence as the current scan.
 pub fn collect_previous_graph(root: str, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {

@@ -15,6 +15,14 @@ test "compiler: malformed, partial and skipped reports never pass cleanly" {
     }
 }
 
+test "compiler: legacy previous collection fails closed without compiler evidence" {
+    provide { std.sys.MemFs, std.sys.Process.Test, std.sys.Env.Test } {
+        let out: Vec<Finding> = []
+        assert collect_previous("/snapshot", mut out) != ""
+        assert out.is_empty()
+    }
+}
+
 test "compiler: validated outline definitions are retained for comparisons" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
         let graph = "{\"outline\":[{\"name\":\"demo.f\",\"file\":\"a.blood\",\"module\":\"demo\",\"kind\":\"fn\",\"sig\":\"pub fn f()\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"

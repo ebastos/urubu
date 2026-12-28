@@ -125,13 +125,28 @@ priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let compiler = if comparisons.is_empty() {
         collect_selected(opts.root, policy, cli_family(opts.command), false, mut raw)
-    } else {
+    } else if comparison_graph_required(comparisons) {
         collect_selected_graph(opts.root, policy, cli_family(opts.command), true, mut raw, mut current_graph)
+    } else {
+        collect_selected(opts.root, policy, cli_family(opts.command), true, mut raw)
     }
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
     cli_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+}
+
+priv fn cli_compare_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if config_path != std.path.join(opts.root, "urubu.json") {
+        return compare_history_graph_config(opts.root, tree, policy, comparisons, config_path,
+            mut current_graph, mut raw)
+    }
+    if comparison_graph_required(comparisons) {
+        return compare_history_graph(opts.root, tree, policy, comparisons, mut current_graph, mut raw)
+    }
+    compare_history(opts.root, tree, policy, comparisons, mut raw)
 }
 
 priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
@@ -148,12 +163,7 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
         if growth != "" { return growth }
     }
     if !comparing { return "" }
-    if config_path == std.path.join(opts.root, "urubu.json") {
-        compare_history_graph(opts.root, tree, policy, comparisons, mut current_graph, mut raw)
-    } else {
-        compare_history_graph_config(opts.root, tree, policy, comparisons, config_path,
-            mut current_graph, mut raw)
-    }
+    cli_compare_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
 }
 
 priv fn cli_config_text(opts: Cli, config_path: str) -> Result<str, str> needs { std.sys.Fs }

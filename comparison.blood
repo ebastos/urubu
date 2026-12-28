@@ -17,6 +17,12 @@ priv fn compiler_history_requested(rules: Vec<str>) -> bool {
         rules.contains("H011") || contract_definition_rules_selected(rules)
 }
 
+/// Rules that cannot be answered from historical findings alone. H011 needs
+/// both validated module graphs; H012-H014 need captured outline definitions.
+fn comparison_graph_required(rules: Vec<str>) -> bool {
+    rules.contains("H011") || contract_definition_rules_selected(rules)
+}
+
 // One historical compiler query feeds definition regressions, H009, H011 and
 // contract comparisons. Keeping collection and dispatch here bounds
 // compare_snapshot's decisions.
@@ -25,7 +31,11 @@ priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, 
     mut changes: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if !compiler_history_requested(rules) { return "" }
     let previous: Vec<Finding> = []
-    let issue = collect_previous_graph(previous_root, mut previous, mut previous_graph)
+    let issue = if comparison_graph_required(rules) {
+        collect_previous_graph(previous_root, mut previous, mut previous_graph)
+    } else {
+        collect_previous(previous_root, mut previous)
+    }
     if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
     if definition_history_requested(rules) {
         compare_definitions(root, previous, current, scope, policy, rules, mut changes)
@@ -93,6 +103,18 @@ fn compare_history_mode(root: str, tree: str, config_path: str, policy: Policy, 
             "$issue; $cleanup"
         },
     }
+}
+
+/// Legacy comparison entry point. Rules that need validated graph evidence
+/// fail closed here; use compare_history_graph (or the config variant) instead.
+pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
+    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if comparison_graph_required(rules) {
+        return "compare_history requires captured compiler graph evidence for H011-H014; use compare_history_graph"
+    }
+    let current_graph = CompilerGraph {}
+    compare_history_mode(root, tree, std.path.join(root, "urubu.json"), policy, rules, false,
+        mut current_graph, mut findings)
 }
 
 /// Compare against a graph captured from the already validated current scan.
