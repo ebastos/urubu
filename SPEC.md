@@ -25,11 +25,15 @@ No composite quality score. Every diagnostic needs an actionable reason.
 
 `urubu check [PATH]` is the default scan. Focused commands: `dead`,
 `complexity`, `duplicates`, `architecture`, `smells`, `hotspots`, `stats`.
-`report` supports human, JSON, SARIF, Markdown and self-contained HTML;
-`--output PATH` redirects the report. `rules` and `explain ID` describe
-implemented checks. `doctor` verifies dependencies. `init` must not overwrite
-configuration. `baseline create` records existing debt. `diff REF` scopes
-review to changes; changed files alone are not evidence of metric regression.
+`check` supports human, JSON, SARIF, Markdown and self-contained HTML;
+`--output PATH` redirects the report. `report` is a deprecated alias for
+`check`, and Markdown and self-contained HTML are deprecated formats; all
+remain functional during the transition. Prefer human, JSON or SARIF for new
+integrations. The legacy `--no-color` flag remains accepted but is hidden from
+help. `rules` and `explain ID` describe implemented checks. `doctor` verifies
+dependencies. `init` must not overwrite configuration. `baseline create`
+records existing debt. `diff REF` scopes review to changes; changed files
+alone are not evidence of metric regression.
 
 Exit 0: completed below the gate. Exit 1: completed with findings meeting
 the gate. Exit 2: invalid invocation, configuration or analysis failure.

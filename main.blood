@@ -22,7 +22,6 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --compare             Compare H001-H003,H008-H011,H016 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
-  --no-color            Plain text (default)
   --help, -h            Show this help
   --version, -V         Show version
 

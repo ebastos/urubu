@@ -16,6 +16,17 @@ test "CLI defaults and output aliases" {
     assert b.output == "out" && b.root == "a b" && b.format == "json" && b.quiet
 }
 
+test "CLI keeps deprecated report, formats and no-color compatibility" {
+    let .Ok(report) = parse_cli(["report", ".", "--format", "markdown", "--no-color"]) else { assert false; return }
+    assert report.command == "report" && report.format == "markdown"
+    let .Ok(html) = parse_cli(["check", "--format", "html"]) else { assert false; return }
+    assert html.format == "html"
+    let .Ok(plain) = parse_cli(["--no-color", "check"]) else { assert false; return }
+    assert plain.command == "check"
+    assert !usage_text().contains("--no-color")
+    assert usage_text().contains("markdown") && usage_text().contains("html")
+}
+
 test "CLI rejects malformed arguments" {
     assert parse_cli(["check", "--format", "bad"]).is_err()
     assert parse_cli(["diff", "--", "--stat"]).is_err()

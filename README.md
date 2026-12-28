@@ -81,7 +81,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `diff REV [PATH] --compare` | Also compare complexity, exact duplication and reachability with the old tree. |
 | `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
-| `report [PATH]` | Run a scan with the same gates and format options as check. |
+| `report [PATH]` | Deprecated alias for `check`, retained for transition. |
 | `init [PATH]` | Create a minimal urubu.json without replacing an existing file. |
 | `rules`, `explain ID`, `doctor` | List rules, explain one rule or print local tool versions. |
 
@@ -153,7 +153,7 @@ before the next line of code. Give exact rule IDs and a nonempty reason:
 ./urubu baseline create .
 ./urubu check . --baseline urubu-baseline.json --fail-on warning
 ./urubu diff HEAD~1 . --format json
-./urubu report . --format sarif -o findings.sarif --fail-on never
+./urubu check . --format sarif -o findings.sarif --fail-on never
 ```
 
 Exit **0** means below the gate, **1** means findings at or above the gate,
@@ -227,8 +227,12 @@ Project policy, rule selection, inline suppressions and baselines still apply.
 Review never stages files or writes the Git index; use a full `check` when
 untracked files also need ordinary checks.
 
-Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. For automation
-use `--format json`: the v1 object has schema_version, count and findings.
+Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. The
+`report` command is a deprecated alias for `check`; Markdown and standalone
+HTML output are deprecated as well. All three remain available during the
+transition. Prefer human, JSON or SARIF for new integrations. The legacy
+`--no-color` flag is still accepted but is no longer listed in `--help`.
+For automation use `--format json`: the v1 object has schema_version, count and findings.
 Each finding has rule, path, line, column, symbol, message, severity, actual
 and limit. A zero coordinate means unknown. A zero limit means there is no
 configurable threshold. Diagnostics go to stderr. Reports can contain source
