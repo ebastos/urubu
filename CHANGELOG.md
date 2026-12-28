@@ -2,6 +2,27 @@
 
 All notable changes to Urubu are documented here.
 
+## v0.3.0 — 2026-12-28
+
+### Review a change
+- Run `urubu review` to check for regressions against HEAD, including nonignored new Blood files. Use `--base REV` for a branch comparison or `--staged` for the Git index alone. Warnings and errors trigger the default review gate.
+- Save a review with `urubu review --save FILE` before editing. Run `urubu verify FILE` afterwards to see which findings improved, disappeared, stayed the same, appeared or worsened. Verification pins the base tree and rejects changes to policy, baseline, coverage or suppressions.
+- Use `urubu impact SYMBOL` to trace callers, tests and entry points. Find related implementations with `urubu similar SYMBOL` or `urubu similar --changed-since REV`.
+- Group related findings with `--format grouped` or `--format json-v2`. These two scan formats accept `--limit N` to bound the output while keeping the gate based on all findings. The existing `--format json` contract remains available.
+
+### Ten new history checks
+- H008–H011 detect lost production reachability, complex new functions, normalized copies, and new forbidden dependencies or cycles.
+- H012–H014 flag public signature changes, wider effect or failure requirements, and removed public APIs.
+- H015 reports new suppressions and weaker policy. H016 flags divergence between previously identical bodies. H017 reports new package capabilities.
+
+### Defaults and compatibility
+- Project-wide scans now omit M001–M003, M005–M008, H004, H006 and H007 by default. Request them through `--select`, project configuration or focused family commands. `stats` retains M002 and M003 measurements, H004 when churn is requested, and H006 and H007 when comparing revisions.
+- The `report` alias and Markdown and HTML formats are deprecated and still supported. Use `check` for ordinary scans and `review` for regressions.
+- Historical checks reuse validated compiler reports and bound Git batch writes for large trees.
+
+### Distribution
+- Release archives include the CLI guides, updated agent skill, MIT license and security policy. The website now documents review and verification with refreshed scan results.
+
 ## v0.2.4 — 2026-12-27
 
 ### Added
