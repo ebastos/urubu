@@ -23,6 +23,14 @@ fn contract_cap_name(ts: [SourceToken], start: u64, end: u64) -> Option<str> {
     .Some(".${ts[start + 1].value}")
 }
 
+priv fn contract_cap_add(ts: [SourceToken], start: u64, end: u64, manifest: str,
+    mut caps: Set<str>) -> Result<(), str> {
+    if start == end { return .Ok(()) }
+    let name = contract_cap_name(ts, start, end) ?? return .Err("invalid capability in $manifest")
+    let _ = caps.insert(name)
+    .Ok(())
+}
+
 /// Parse a `[.A, .B]` capability list. Returns the set and the index after
 /// the closing bracket; malformed or computed values are evidence errors.
 fn contract_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Set<str>, u64), str> {
@@ -34,17 +42,11 @@ fn contract_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Se
     while i < ts.len() {
         let value = ts[i].value.clone()
         if value == "]" {
-            if i > start {
-                let name = contract_cap_name(ts, start, i) ?? return .Err("invalid capability in $manifest")
-                let _ = caps.insert(name)
-            }
+            contract_cap_add(ts, start, i, manifest, mut caps)?
             return .Ok((move caps, i + 1))
         }
         if value == "," {
-            if i > start {
-                let name = contract_cap_name(ts, start, i) ?? return .Err("invalid capability in $manifest")
-                let _ = caps.insert(name)
-            }
+            contract_cap_add(ts, start, i, manifest, mut caps)?
             start = i + 1
         } else if value == "[" || value == "{" {
             return .Err("unsupported capability expression in $manifest")
@@ -54,15 +56,35 @@ fn contract_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Se
     .Err("unterminated capability list in $manifest")
 }
 
-/// Read only top-level Package fields. Nested Dep.caps/grants are not part
-/// of H017.
-fn contract_manifest_caps(dir: str, manifest: str, text: str) -> Result<ManifestCaps, str> {
-    let ts = source_scan(text).tokens
+priv fn contract_manifest_header(ts: [SourceToken], manifest: str) -> Result<(), str> {
     if ts.len() < 2 || ts[0].value != "Package" || ts[1].value != "{" {
         return .Err("unsupported package manifest: $manifest")
     }
-    let pkg = dep_package(dir, text) ?? return .Err("unsupported package identity: $manifest")
-    let parsed = ManifestCaps { name: pkg.name.clone() }
+    .Ok(())
+}
+
+priv fn contract_manifest_field_at(ts: [SourceToken], at: u64, depth: u64) -> bool {
+    if depth != 1 || at + 1 >= ts.len() { return false }
+    let value = ts[at].value.clone()
+    (value == "caps" || value == "test_caps") && ts[at + 1].value == ":"
+}
+
+priv fn contract_manifest_cap_field(ts: [SourceToken], at: u64, manifest: str,
+    mut parsed: ManifestCaps, mut caps_seen: bool, mut test_seen: bool) -> Result<u64, str> {
+    let value = ts[at].value.clone()
+    let is_caps = value == "caps"
+    let seen = if is_caps { caps_seen } else { test_seen }
+    if seen { return .Err("duplicate $value in $manifest") }
+    if is_caps { caps_seen = true } else { test_seen = true }
+    let (names, next) = match contract_cap_list(ts, at + 1, manifest) {
+        .Ok(result) => result,
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    if is_caps { parsed.caps = move names } else { parsed.test_caps = move names }
+    .Ok(next)
+}
+
+priv fn contract_manifest_scan(ts: [SourceToken], manifest: str, mut parsed: ManifestCaps) -> Result<(), str> {
     let depth: u64 = 1
     let caps_seen = false
     let test_seen = false
@@ -77,24 +99,28 @@ fn contract_manifest_caps(dir: str, manifest: str, text: str) -> Result<Manifest
             if depth == 0 { break }
             continue
         }
-        if depth == 1 && (value == "caps" || value == "test_caps") &&
-            i + 1 < ts.len() && ts[i + 1].value == ":" {
-            let is_caps = value == "caps"
-            if (is_caps && caps_seen) || (!is_caps && test_seen) {
-                return .Err("duplicate $value in $manifest")
-            }
-            if is_caps { caps_seen = true } else { test_seen = true }
-            let (names, next) = match contract_cap_list(ts.view_of(), i + 1, manifest) {
-                .Ok(result) => result,
+        if contract_manifest_field_at(ts, i, depth) {
+            let next = match contract_manifest_cap_field(ts, i, manifest, mut parsed, mut caps_seen, mut test_seen) {
+                .Ok(next) => next,
                 .Err(reason) => return .Err(reason.clone()),
             }
-            if is_caps { parsed.caps = move names } else { parsed.test_caps = move names }
             i = next
             continue
         }
         i += 1
     }
     parsed.caps_all = !caps_seen
+    .Ok(())
+}
+
+/// Read only top-level Package fields. Nested Dep.caps/grants are not part
+/// of H017.
+fn contract_manifest_caps(dir: str, manifest: str, text: str) -> Result<ManifestCaps, str> {
+    let ts = source_scan(text).tokens
+    contract_manifest_header(ts.view_of(), manifest)?
+    let pkg = dep_package(dir, text) ?? return .Err("unsupported package identity: $manifest")
+    let parsed = ManifestCaps { name: pkg.name.clone() }
+    contract_manifest_scan(ts.view_of(), manifest, mut parsed)?
     .Ok(move parsed)
 }
 
@@ -104,13 +130,21 @@ fn contract_set_union(left: Set<str>, right: Set<str>) -> Set<str> {
     out
 }
 
+priv fn contract_manifest_previous(old: Option<ManifestCaps>) -> ManifestCaps {
+    match old {
+        .Some(prior) => prior.clone(),
+        .None => ManifestCaps {},
+    }
+}
+
 /// Effective production/test authority. Omitting caps is unrestricted and
 /// therefore cannot gain capabilities. Omitted test_caps adds nothing.
 fn contract_manifest_delta(old: Option<ManifestCaps>, new: ManifestCaps) -> ManifestDelta {
     let delta = ManifestDelta {}
-    let old_all = old is .Some(prior) && prior.caps_all
-    let old_caps = if old is .Some(prior) { prior.caps.clone() } else { Set.new<str>() }
-    let old_test = if old is .Some(prior) { prior.test_caps.clone() } else { Set.new<str>() }
+    let previous = contract_manifest_previous(old)
+    let old_all = previous.caps_all
+    let old_caps = previous.caps.clone()
+    let old_test = previous.test_caps.clone()
 
     if !old_all {
         if new.caps_all {

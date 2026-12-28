@@ -132,6 +132,16 @@ fn contract_h012(old: ContractIndex, new: ContractIndex, root: str,
     ""
 }
 
+priv fn contract_h013_message(needs: Vec<str>, fails: Vec<str>) -> str {
+    if !needs.is_empty() && !fails.is_empty() {
+        "Needs and fails sets widened: needs ${std.text.join(needs, ", ")}; fails ${std.text.join(fails, ", ")}."
+    } else if !needs.is_empty() {
+        "Needs set widened: ${std.text.join(needs, ", ")}."
+    } else {
+        "Fails set widened: ${std.text.join(fails, ", ")}."
+    }
+}
+
 fn contract_h013(old: ContractIndex, new: ContractIndex, root: str,
     mut lines: Map<str, Map<str, u64>>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
     for key in old.values.keys_view() {
@@ -150,13 +160,7 @@ fn contract_h013(old: ContractIndex, new: ContractIndex, root: str,
         let fails = contract_widened(prior_sig.fails, current_sig.fails)
         if needs.is_empty() && fails.is_empty() { continue }
         let added = needs.len() + fails.len()
-        let message = if !needs.is_empty() && !fails.is_empty() {
-            "Needs and fails sets widened: needs ${std.text.join(needs, ", ")}; fails ${std.text.join(fails, ", ")}."
-        } else if !needs.is_empty() {
-            "Needs set widened: ${std.text.join(needs, ", ")}."
-        } else {
-            "Fails set widened: ${std.text.join(fails, ", ")}."
-        }
+        let message = contract_h013_message(needs, fails)
         out.push(Finding {
             rule: "H013",
             path: after.path.clone(),
