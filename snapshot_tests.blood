@@ -140,6 +140,25 @@ fn snapshot_test_git(dir: str, args: [str]) -> str needs { std.sys.Process, std.
     out.stdout.trim()
 }
 
+fn snapshot_test_generated_body(i: u64) -> str {
+    "namespace generated\nfn f$i() -> u64 { $i }\n"
+}
+
+fn snapshot_test_generated_blobs(repo: str, source_dir: str, count: u64, dest: str) -> Vec<SnapshotFile>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.Fs.make_dir_all(source_dir)?
+    let files: Vec<SnapshotFile> = []
+    for i in 0..count {
+        let body = snapshot_test_generated_body(i)
+        let source = "$source_dir/blob-$i"
+        std.sys.write_text(source, body)?
+        let oid = snapshot_test_git(repo, ["hash-object", "-w", source])?
+        files.push(SnapshotFile { path: "$dest/f$i.blood", oid: move oid, size: body.len() })
+    }
+    files
+}
+
 test "snapshot isolates a package subtree and removes source and store" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("snapshot-test")?
@@ -273,5 +292,28 @@ test "snapshot_fill_batch extracts multiple blobs and rejects invalid, missing o
         ]
         assert snapshot_fill_batch(path, "$path/bad", bad_batch, packages) == "unsafe or unsupported historical manifest: package.blood"
         assert !std.sys.Fs.exists("$path/bad/later.blood")?
+    }
+}
+
+test "snapshot_fill_batch crosses the bounded subprocess boundary" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("snapshot-batch-boundary")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let repo = "$path/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        let _ = snapshot_test_git(repo, ["init", "-q"])?
+        let count = SNAPSHOT_BATCH_OIDS + 2
+        let files = snapshot_test_generated_blobs(repo, "$path/blob-source", count, "generated")?
+        assert files.len() == count
+        let packages = Set.new<str>()
+        assert snapshot_fill_batch(repo, "$path/exact", files[0..SNAPSHOT_BATCH_OIDS], packages).is_empty()
+        assert snapshot_fill_batch(repo, "$path/out", files.view_of(), packages).is_empty()
+        for i in 0..files.len() {
+            let expected = snapshot_test_generated_body(i)
+            assert std.sys.Fs.read_text("$path/out/${files[i].path}")? == expected
+        }
+        assert std.sys.Fs.read_text("$path/exact/generated/f${SNAPSHOT_BATCH_OIDS - 1}.blood")?
+            == snapshot_test_generated_body(SNAPSHOT_BATCH_OIDS - 1)
     }
 }

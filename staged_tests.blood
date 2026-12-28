@@ -169,3 +169,47 @@ test "staged rename scope uses bounded Git reads and records index renames" {
         assert scope.renames.lookup("old.blood") == .Some("new.blood")
     }
 }
+
+test "staged inventory and snapshot cross bounded cat-file batches" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("staged-batch-boundary")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = std.r#test.TempDir.path(dir)
+        let root = "$path/repo"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.write_text("$root/package.blood", "Package { name: \"app\", src: \".\" }\n")?
+        let generated = SNAPSHOT_BATCH_OIDS + 1
+        for i in 0..generated {
+            std.sys.write_text("$root/f$i.blood", snapshot_test_generated_body(i))?
+        }
+        let _ = snapshot_test_git(root, ["init", "-q"])?
+        let _ = snapshot_test_git(root, ["add", "."])?
+        let index = match staged_inventory(root) {
+            .Ok(v) => v,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        assert index.files.len() == generated + 1
+        let sizes = match staged_sizes(root, index.files.view_of()) {
+            .Ok(v) => v,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        assert sizes.len() == index.files.len()
+        for i in 0..index.files.len() {
+            let rel = index.files[i].path.clone()
+            let expected = std.sys.Fs.read_text("$root/$rel")?
+            assert sizes[i] == expected.len()
+            assert index.files[i].size == expected.len()
+        }
+        let snap = match staged_open(root, index.files.view_of()) {
+            .Ok(s) => s,
+            .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
+        }
+        let staged_root = snap.root.clone()
+        defer { let _ = snapshot_close(move snap) }
+        for i in 0..index.files.len() {
+            let rel = index.files[i].path.clone()
+            let expected = std.sys.Fs.read_text("$root/$rel")?
+            assert std.sys.Fs.read_text("$staged_root/$rel")? == expected
+        }
+    }
+}

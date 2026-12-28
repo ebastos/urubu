@@ -52,7 +52,9 @@ fn staged_input(path: str) -> Result<bool, str> {
 }
 
 // cat-file --batch-check supplies the sizes needed by the shared blob reader.
-// Keep the process bounded and verify every response before reading content.
+// Keep each request below the pipe-sized deadlock window and verify every
+// response before reading content. Responses are still validated as one
+// ordered inventory so chunking cannot weaken the original checks.
 fn staged_parse_sizes(text: str, files: [SnapshotFile]) -> Result<Vec<u64>, str> {
     if !text.is_empty() && !text.ends_with("\n") { return .Err("invalid Git index metadata") }
     let sizes: Vec<u64> = []
@@ -71,22 +73,17 @@ fn staged_parse_sizes(text: str, files: [SnapshotFile]) -> Result<Vec<u64>, str>
     .Ok(move sizes)
 }
 
-fn staged_sizes(root: str, files: [SnapshotFile]) -> Result<Vec<u64>, str> needs { std.sys.Process } {
-    if files.is_empty() { return .Ok([]) }
+// One bounded cat-file --batch-check request. cap is the unused portion of
+// the whole-inventory metadata budget, not a per-batch allowance.
+priv fn staged_sizes_chunk(root: str, files: [SnapshotFile], cap: u64) -> Result<str, str>
+    needs { std.sys.Process } {
     let cmd = snapshot_git_cmd(root, ["cat-file", "--batch-check"])
     let child = (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok()
         ?? return .Err("cannot read staged Git index")
-    let input = std.bytes.Bytes.with_capacity(files.len() * 65)
-    for file in files {
-        input.push_str(file.oid)
-        input.push_byte('\n')
-    }
-    if (try child.write_all(input.view_of())).is_err() {
+    if !snapshot_batch_feed(mut child, files) {
         std.sys.IoChild.abort(move child)
         return .Err("cannot read staged Git index")
     }
-    child.close_stdin()
-    let cap = files.len() * 128 + 1024
     let buf = std.bytes.Bytes.with_capacity(65536)
     loop {
         let n = match (try child.read_stdout_some(mut buf)).ok() {
@@ -105,6 +102,24 @@ fn staged_sizes(root: str, files: [SnapshotFile]) -> Result<Vec<u64>, str> needs
     let exit = (try std.sys.IoChild.close_exit(move child)).ok()
     if !(exit is .Some(.Code { code: 0 })) { return .Err("cannot read staged Git index") }
     let text = (try buf.into_str()).ok() ?? return .Err("invalid Git index metadata")
+    .Ok(move text)
+}
+
+fn staged_sizes(root: str, files: [SnapshotFile]) -> Result<Vec<u64>, str> needs { std.sys.Process } {
+    if files.is_empty() { return .Ok([]) }
+    let cap = files.len() * 128 + 1024
+    let out = std.bytes.Bytes.with_capacity(cap)
+    let at: u64 = 0
+    while at < files.len() {
+        let end = std.num.min(at + SNAPSHOT_BATCH_OIDS, files.len())
+        let chunk = match staged_sizes_chunk(root, files[at..end], cap - out.len()) {
+            .Err(e) => return .Err(e),
+            .Ok(text) => text,
+        }
+        out.push_str(chunk)
+        at = end
+    }
+    let text = (try out.into_str()).ok() ?? return .Err("invalid Git index metadata")
     staged_parse_sizes(text, files)
 }
 

@@ -1,5 +1,10 @@
 namespace urubu
 
+// Keep each cat-file request below the pipe-sized deadlock window. The
+// largest accepted OID is 64 bytes, so 48 newline-terminated OIDs stay under
+// 4096 bytes even for SHA-256 repositories.
+const SNAPSHOT_BATCH_OIDS: u64 = 48
+
 linear struct Snapshot {
     root: str,
     store: str,
@@ -310,9 +315,8 @@ priv fn snapshot_batch_finish(move child: std.sys.IoChild, mut buf: std.bytes.By
     ""
 }
 
-priv fn snapshot_fill_batch(root: str, dest: str, files: [SnapshotFile], packages: Set<str>) -> str
-    needs { std.sys.Fs, std.sys.Process } {
-    if files.is_empty() { return "" }
+priv fn snapshot_fill_batch_chunk(root: str, dest: str, files: [SnapshotFile], packages: Set<str>,
+    mut dirs: Set<str>) -> str needs { std.sys.Fs, std.sys.Process } {
     let cmd = snapshot_git_cmd(root, ["cat-file", "--batch", "--buffer"])
     let child = (try std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())).ok()
         ?? return "cannot read historical blob: ${files[0].path}"
@@ -321,7 +325,6 @@ priv fn snapshot_fill_batch(root: str, dest: str, files: [SnapshotFile], package
         return "cannot read historical blob: ${files[0].path}"
     }
     let buf = std.bytes.Bytes.with_capacity(65536)
-    let dirs = Set.new<str>()
     let pos: u64 = 0
     for file in files {
         let text = match snapshot_batch_record(mut child, mut buf, mut pos, file) {
@@ -332,6 +335,20 @@ priv fn snapshot_fill_batch(root: str, dest: str, files: [SnapshotFile], package
         if !problem.is_empty() { std.sys.IoChild.abort(move child); return problem }
     }
     snapshot_batch_finish(move child, mut buf, pos, files[files.len() - 1].path)
+}
+
+priv fn snapshot_fill_batch(root: str, dest: str, files: [SnapshotFile], packages: Set<str>) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    if files.is_empty() { return "" }
+    let dirs = Set.new<str>()
+    let at: u64 = 0
+    while at < files.len() {
+        let end = std.num.min(at + SNAPSHOT_BATCH_OIDS, files.len())
+        let problem = snapshot_fill_batch_chunk(root, dest, files[at..end], packages, mut dirs)
+        if !problem.is_empty() { return problem }
+        at = end
+    }
+    ""
 }
 
 priv fn snapshot_validate_blob(file: SnapshotFile, text: str, packages: Set<str>) -> str {
