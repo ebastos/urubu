@@ -78,7 +78,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `stats` | Show collected threshold metrics, including nonviolations and retained opt-in measurements. Not a quality gate or a complete symbol inventory. |
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV. H006/H007 growth findings are opt-in. Equivalent to `check --changed-since REV`. |
-| `diff REV [PATH] --compare` | Also compare complexity, duplication, dead code and historical contract changes with the old tree. |
+| `diff REV [PATH] --compare` | Also compare complexity, duplication, dead code, contract and policy changes with the old tree. |
 | `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Deprecated alias for `check`, retained for transition. |
@@ -267,10 +267,10 @@ To restore Git's default hook lookup, run `git config --local --unset core.hooks
 
 Run `bash tests/integration.sh` and `bash tests/advanced.sh` with Bash, Git,
 Node and Blood on PATH. They check disposable projects, including invalid code,
-output safety, threshold equality, Git comparisons, contract regressions and
-machine-readable reports. Use [the rule guide](docs/rules.md) and [historical
-contract checks](docs/contracts.md) for implemented behavior and limitations.
-[SPEC.md](SPEC.md) records the design contract.
+output safety, threshold equality, Git comparisons, contract regressions,
+policy history and machine-readable reports. Use [the rule guide](docs/rules.md)
+and [historical contract checks](docs/contracts.md) for implemented behavior
+and limitations. [SPEC.md](SPEC.md) records the design contract.
 
 From a source checkout, run `scripts/package.sh` to build a native release
 archive and SHA-256 checksum under `dist/`. Pass a new directory to prepare
@@ -283,3 +283,18 @@ Pushing a `vX.Y.Z` tag that matches the `package.blood` version runs
 `.github/workflows/release.yml`. It checks and tests the package, then builds
 the same archive layout natively for Linux (x86_64, arm64), macOS (arm64) and
 Windows (x86_64). It publishes them with `SHA256SUMS.txt` as a GitHub release.
+
+## Policy history (H015)
+
+`diff REV --compare` includes H015 policy-history checks, and
+`diff REV --select H015` runs only that audit. H015 reports newly added
+reasoned `urubu:ignore` directives and policy changes that disable checks,
+lower effective severity, raise effective limits, add exclusions or remove
+architecture boundaries. Inline directives are read from lexer comments, not
+strings; moving the same suppression within one function is not a new
+exception. The historical source inventory ignores the new exclusions, so a
+new exclusion cannot hide the finding about itself. H015 is a warning, needs a
+revision, and still honours selection, severity, baselines and `--fail-on`.
+
+See [docs/policy-history.md](docs/policy-history.md) for exact matching,
+configuration comparisons and limitations.

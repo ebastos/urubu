@@ -4,7 +4,7 @@ namespace urubu
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
     let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
-        "H012", "H013", "H014", "H016", "H017"]
+        "H012", "H013", "H014", "H015", "H016", "H017"]
     ids
 }
 
@@ -36,7 +36,20 @@ priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, 
     ""
 }
 
-priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
+priv fn compare_contract_policy_history(root: str, previous_root: str, config_path: str,
+    scope: ComparisonScope, policy: Policy, rules: Vec<str>, mut changes: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if contract_rules_selected(rules) {
+        let problem = compare_contracts(root, previous_root, scope, policy, rules, mut changes)
+        if !problem.is_empty() { return problem }
+    }
+    if rules.contains("H015") {
+        return policy_history_compare(root, previous_root, config_path, scope, mut changes)
+    }
+    ""
+}
+
+priv fn compare_snapshot(root: str, previous_root: str, config_path: str, policy: Policy, rules: Vec<str>,
     scope: ComparisonScope, current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let identity = comparison_identity(root, previous_root, scope)
@@ -49,18 +62,17 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
     compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
     let clones = compare_clone_history(root, previous_root, scope, policy, rules, mut changes)
     if !clones.is_empty() { return clones }
-    if contract_rules_selected(rules) {
-        let problem = compare_contracts(root, previous_root, scope, policy, rules, mut changes)
-        if !problem.is_empty() { return problem }
-    }
+    let extra = compare_contract_policy_history(root, previous_root, config_path, scope, policy, rules,
+        mut changes)
+    if !extra.is_empty() { return extra }
     for change in changes { findings.push(change.clone()) }
     ""
 }
 
 /// Use one disposable historical tree, never a worktree checkout. Every
 /// collector returns a diagnostic instead of exiting across the cleanup path.
-fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, include_untracked: bool,
-    current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+fn compare_history_mode(root: str, tree: str, config_path: str, policy: Policy, rules: Vec<str>,
+    include_untracked: bool, current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() { return "" }
     if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
@@ -75,7 +87,7 @@ fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, i
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
         .Ok(snap) => {
-            let issue = compare_snapshot(root, snap.root, policy, rules, scope, current_graph, mut findings)
+            let issue = compare_snapshot(root, snap.root, config_path, policy, rules, scope, current_graph, mut findings)
             let cleanup = snapshot_close(move snap)
             if cleanup.is_empty() { return issue }
             if issue.is_empty() { return cleanup }
@@ -85,25 +97,49 @@ fn compare_history_mode(root: str, tree: str, policy: Policy, rules: Vec<str>, i
 }
 
 /// Compare against a graph captured from the already validated current scan.
+pub fn compare_history_graph_config(root: str, tree: str, policy: Policy, rules: Vec<str>,
+    config_path: str, current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, config_path, policy, rules, false, current_graph, mut findings)
+}
+
 pub fn compare_history_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,
     current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, policy, rules, false, current_graph, mut findings)
+    compare_history_graph_config(root, tree, policy, rules, std.path.join(root, "urubu.json"),
+        current_graph, mut findings)
+}
+
+pub fn compare_history_config(root: str, tree: str, policy: Policy, rules: Vec<str>, config_path: str,
+    mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, config_path, policy, rules, false, CompilerGraph {}, mut findings)
 }
 
 pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
     -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, policy, rules, false, CompilerGraph {}, mut findings)
+    compare_history_config(root, tree, policy, rules, std.path.join(root, "urubu.json"), mut findings)
 }
 
 /// Review additionally compares nonignored untracked Blood source files.
+pub fn compare_review_graph_config(root: str, tree: str, policy: Policy, rules: Vec<str>,
+    config_path: str, current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, config_path, policy, rules, true, current_graph, mut findings)
+}
+
 pub fn compare_review_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,
     current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, policy, rules, true, current_graph, mut findings)
+    compare_review_graph_config(root, tree, policy, rules, std.path.join(root, "urubu.json"),
+        current_graph, mut findings)
+}
+
+pub fn compare_review_config(root: str, tree: str, policy: Policy, rules: Vec<str>, config_path: str,
+    mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    compare_history_mode(root, tree, config_path, policy, rules, true, CompilerGraph {}, mut findings)
 }
 
 pub fn compare_review(root: str, tree: str, policy: Policy, rules: Vec<str>, mut findings: Vec<Finding>)
     -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_review_graph(root, tree, policy, rules, CompilerGraph {}, mut findings)
+    compare_review_config(root, tree, policy, rules, std.path.join(root, "urubu.json"), mut findings)
 }

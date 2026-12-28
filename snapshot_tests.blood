@@ -64,13 +64,13 @@ test "snapshot_entry parses regular inputs, skips others and reports the first p
 }
 
 test "snapshot_input keeps Blood inputs, skips others and refuses case variants" {
-    for path in ["main.blood", "a/package.blood", "workspace.blood", "package.lock", "x/blood-lint.json", "Main.blood"] {
+    for path in ["main.blood", "a/package.blood", "workspace.blood", "package.lock", "x/blood-lint.json", "urubu.json", "Main.blood"] {
         assert snapshot_input(path) == .Ok(true)
     }
     for path in ["foo.txt", "README.md", "a/package.lock.bak", "blood-lint.jsonc"] {
         assert snapshot_input(path) == .Ok(false)
     }
-    for path in ["main.BLOOD", "a/Package.blood", "WORKSPACE.blood", "Package.lock", "Blood-Lint.json"] {
+    for path in ["main.BLOOD", "a/Package.blood", "WORKSPACE.blood", "Package.lock", "Blood-Lint.json", "Urubu.json"] {
         assert snapshot_input(path) == .Err("ambiguous historical input name: $path")
     }
 }

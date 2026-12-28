@@ -1,0 +1,174 @@
+namespace urubu
+
+priv fn policy_history_test_finding(path: str) -> Finding {
+    Finding { rule: "H015", path: path.clone(), line: 0, column: 0, symbol: "test",
+        message: "test", severity: "warning", actual: 1, limit: 0 }
+}
+
+test "policy history: reads rules, exclusions and architecture boundaries" {
+    let text = r#"{"rules":{"C001":{"max":12,"severity":"error"},"M008":"off"},"project":{"exclude":["gen/**","vendor/**"]},"architecture":{"boundaries":[{"from":"app","forbid":["db","net"]}]}}"#
+    let .Ok(config) = policy_history_config(text) else { assert false; return }
+    let c001 = config.document.rules.lookup("C001") ?? PolicyHistoryRule {}
+    assert c001.severity == "error" && c001.maximum == .Some(12u64)
+    let m008 = config.document.rules.lookup("M008") ?? PolicyHistoryRule {}
+    assert m008.severity == "off"
+    assert config.document.excludes.len() == 2
+    assert config.document.boundaries.len() == 2
+    assert config.document.boundaries[0].origin == "app"
+    assert config.document.boundaries[1].target == "net"
+}
+
+test "policy history: malformed or unknown configuration is not a clean comparison" {
+    for text in ["{", "[]", "{\"rules\":{\"NOPE\":\"off\"}}",
+        "{\"rules\":{\"C001\":{\"max\":0}}}", "{\"project\":{\"exclude\":\"gen\"}}"] {
+        assert policy_history_config(text).is_err()
+    }
+}
+
+test "policy history: rule changes detect disabling, lower severity and raised limits" {
+    let old_text = r#"{"rules":{"C001":{"max":10,"severity":"error"},"M008":"warning"}}"#
+    let new_text = r#"{"rules":{"C001":{"max":20,"severity":"warning"},"M008":"off"}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_rule_changes(old, new, "urubu.json", mut out)
+    assert out.len() == 2
+    assert out[0].rule == "H015" && out[0].path == "urubu.json" && out[0].line == 0
+    assert out[0].symbol == "C001"
+    assert out[0].message.contains("severity error -> warning")
+    assert out[0].message.contains("limit 10 -> 20")
+    assert out[1].symbol == "M008" && out[1].message.contains("disabled")
+}
+
+test "policy history: removing an override can relax to a weaker built-in default" {
+    let .Ok(old) = policy_history_config(r#"{"rules":{"C001":{"max":5,"severity":"error"}}}"#) else { assert false; return }
+    let .Ok(new) = policy_history_config("{}") else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_rule_changes(old, new, "urubu.json", mut out)
+    assert out.len() == 1 && out[0].symbol == "C001"
+    assert out[0].message.contains("severity error -> warning")
+    assert out[0].message.contains("limit 5 -> 10")
+}
+
+test "policy history: stronger policy and equivalent rewrites are not reported" {
+    let old_text = r#"{"rules":{"C001":{"max":10,"severity":"warning"},"M008":"off"},"project":{"exclude":["gen/**"]},"architecture":{"boundaries":[{"from":"app","forbid":["db"]}]}}"#
+    let new_text = r#"{"rules":{"C001":{"max":5,"severity":"error"},"M008":"warning"},"project":{"exclude":["gen/**"]},"architecture":{"boundaries":[{"from":"app","forbid":["db"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_rule_changes(old, new, "urubu.json", mut out)
+    policy_history_boundary_changes(old, new, "urubu.json", mut out)
+    let old_paths = Map.new<str, str>()
+    old_paths.insert("gen/a.blood", "gen/a.blood")
+    policy_history_exclude_changes(old, new, old_paths, ["gen/a.blood"], "urubu.json", mut out)
+    assert out.is_empty()
+}
+
+test "policy history: removed boundaries are reported once per forbidden edge" {
+    let old_text = r#"{"architecture":{"boundaries":[{"from":"app","forbid":["db","net"]}]}}"#
+    let new_text = r#"{"architecture":{"boundaries":[{"from":"app","forbid":["db"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_boundary_changes(old, new, "urubu.json", mut out)
+    assert out.len() == 1 && out[0].symbol == "app -> net"
+    assert out[0].message.contains("Removed architecture boundary")
+}
+
+test "policy history: added exclusions report affected paths even though the new policy excludes them" {
+    let old_text = r#"{"project":{"exclude":["vendor/**"]}}"#
+    let new_text = r#"{"project":{"exclude":["vendor/**","gen/**"]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let old_paths = Map.new<str, str>()
+    for path in ["gen/a.blood", "src/a.blood", "vendor/v.blood"] { old_paths.insert(path.clone(), path.clone()) }
+    let out: Vec<Finding> = []
+    policy_history_exclude_changes(old, new, old_paths, ["gen/a.blood", "src/a.blood", "vendor/v.blood"],
+        "urubu.json", mut out)
+    assert out.len() == 1 && out[0].path == "gen/a.blood"
+    assert out[0].symbol == "project.exclude"
+}
+
+test "policy history: an exclusion pattern with no matching source is still visible" {
+    let .Ok(old) = policy_history_config(r#"{"project":{"exclude":["vendor/**"]}}"#) else { assert false; return }
+    let .Ok(new) = policy_history_config(r#"{"project":{"exclude":["vendor/**","future/**"]}}"#) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_exclude_changes(old, new, Map.new<str, str>(), ["src/a.blood"], "urubu.json", mut out)
+    assert out.len() == 1 && out[0].path == "urubu.json" && out[0].symbol == "future/**"
+}
+
+test "policy history: inline suppressions use lexer comments and stable target context" {
+    let old = "fn a() -> i64 { 1 }\nfn b() -> i64 { 2 }\n"
+    let added = "// urubu:ignore C001 - reason\nfn a() -> i64 { 1 }\nfn b() -> i64 { 2 }\n"
+    let out: Vec<Finding> = []
+    assert policy_history_inline(old, added, "main.blood", mut out).is_empty()
+    assert out.len() == 1 && out[0].rule == "H015"
+    assert out[0].path == "main.blood" && out[0].line == 2
+    assert out[0].symbol == "C001 fn:a"
+    // Moving the same suppression within the same function is not a new exception.
+    let moved = "fn a() -> i64 {\n    // urubu:ignore C001 - reason\n    1\n}\nfn b() -> i64 { 2 }\n"
+    let stable: Vec<Finding> = []
+    assert policy_history_inline(added, moved, "main.blood", mut stable).is_empty()
+    assert stable.is_empty()
+    // Moving it to a different function is a new exception.
+    let other = "fn a() -> i64 { 1 }\n// urubu:ignore C001 - reason\nfn b() -> i64 { 2 }\n"
+    let changed: Vec<Finding> = []
+    assert policy_history_inline(added, other, "main.blood", mut changed).is_empty()
+    assert changed.len() == 1 && changed[0].symbol == "C001 fn:b"
+}
+
+test "policy history: suppression-like text in strings and comments without reasons do not count" {
+    let old = "fn a() -> i64 { 1 }\n"
+    let string = "let s = \"// urubu:ignore C001 - fake\"\nfn a() -> i64 { 1 }\n"
+    let no_reason = "// urubu:ignore C001\nfn a() -> i64 { 1 }\n"
+    let block = "/* urubu:ignore C001 - fake */\nfn a() -> i64 { 1 }\n"
+    for text in [string, no_reason, block] {
+        let out: Vec<Finding> = []
+        assert policy_history_inline(old, text, "main.blood", mut out).is_empty()
+        assert out.is_empty()
+    }
+}
+
+test "policy history: suppression stays stable when the target line also has a fake directive string" {
+    let old = "fn a(x: i64) -> i64 {\n    // urubu:ignore C001 - reason\n    let s = \"// urubu:ignore C001 - fake\"\n    if s.len() > 0 { return x + 1 }\n    x\n}\n"
+    let new = "fn a(x: i64) -> i64 {\n    // urubu:ignore C001 - reason\n    x + 1\n}\n"
+    let out: Vec<Finding> = []
+    assert policy_history_inline(old, new, "main.blood", mut out).is_empty()
+    assert out.is_empty()
+}
+
+test "policy history: an additional suppression in the same function counts" {
+    let old = "// urubu:ignore C001 - one\nfn a() -> i64 { 1 }\n"
+    let new = "// urubu:ignore C001 - one\nfn a() -> i64 {\n    // urubu:ignore C001 - two\n    1\n}\n"
+    let out: Vec<Finding> = []
+    assert policy_history_inline(old, new, "main.blood", mut out).is_empty()
+    assert out.len() == 1 && out[0].actual == 1
+}
+
+test "policy history: H015 findings bypass new exclusions and inline self-suppression" {
+    let .Ok(p) = parse_policy(r#"{"project":{"exclude":["**"]}}"#, PolicyOptions { select: "H015" }) else { assert false; return }
+    let .Ok(out) = filter_findings(p, [policy_history_test_finding("gen/a.blood")], "") else { assert false; return }
+    assert out.len() == 1
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/src")?
+        std.sys.write_text("/src/a.blood", "// urubu:ignore H015 - hide this audit\nfn f() {}\n")?
+        let f = policy_history_test_finding("src/a.blood")
+        f.line = 2
+        let kept = suppress_findings("/", [f])
+        assert kept.len() == 1
+    }
+}
+
+test "policy history: built-in defaults cover severity and configurable maxima" {
+    assert policy_history_default_severity("D001") == "error"
+    assert policy_history_default_severity("A005") == "error"
+    assert policy_history_default_severity("D002") == "info"
+    assert policy_history_default_severity("A003") == "info"
+    assert policy_history_default_severity("M008") == "info"
+    assert policy_history_default_severity("C001") == "warning"
+    assert policy_history_default_severity("H015") == "warning"
+    assert policy_history_default_maximum("C001") == .Some(10u64)
+    assert policy_history_default_maximum("R001") == .Some(49u64)
+    assert policy_history_default_maximum("H001") == .Some(3u64)
+    assert policy_history_default_maximum("D001") is .None
+}

@@ -96,6 +96,9 @@ pub fn suppress_findings(root: str, findings: Vec<Finding>) -> Vec<Finding> need
     let cache: Map<str, Map<u64, str>> = Map.new()
     let out: Vec<Finding> = []
     for f in findings {
+        // H015 reports the addition of suppressions. A new directive must not
+        // be able to hide its own policy-history finding.
+        if f.rule == "H015" { out.push(f.clone()); continue }
         if f.line > 0 {
             cache_ignores(root, f.path, mut cache)
             if suppressed(cache, f) { continue }

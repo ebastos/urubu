@@ -167,7 +167,9 @@ struct SnapshotFile {
 priv fn snapshot_input(path: str) -> Result<bool, str> {
     let name = std.path.file_name(path) ?? return .Err("invalid historical Git path")
     let lower = std.text.ascii_lower_str(name)
-    if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" { return .Ok(false) }
+    if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" && lower != "urubu.json" {
+        return .Ok(false)
+    }
     if !name.ends_with(".blood") && lower.ends_with(".blood") ||
         (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name {
         return .Err("ambiguous historical input name: $path")

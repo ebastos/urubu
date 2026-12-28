@@ -1,0 +1,466 @@
+namespace urubu
+
+// H015 compares the policy that applied at an earlier tree with the policy
+// applied now. It is an audit of deliberate exceptions, not a judgement that
+// every exception is wrong. Configuration is read from urubu.json in the
+// historical snapshot; source is inventoried independently of the new
+// exclusions so an exception cannot hide its own path.
+
+priv struct PolicyHistoryRule {
+    severity: str = "",
+    maximum: Option<u64> = .None,
+}
+
+priv struct PolicyHistoryBoundary {
+    origin: str,
+    target: str,
+}
+
+priv struct PolicyHistoryDocument {
+    rules: Map<str, PolicyHistoryRule> = Map.new(),
+    excludes: Vec<str> = [],
+    boundaries: Vec<PolicyHistoryBoundary> = [],
+}
+
+priv struct PolicyHistoryConfig {
+    document: PolicyHistoryDocument,
+    policy: Policy,
+}
+
+priv struct PolicyHistorySuppression {
+    rule: str,
+    context: str,
+    line: u64,
+    count: u64,
+}
+
+priv fn policy_history_rank(name: str) -> u64 {
+    match name {
+        "info" => 1,
+        "warning" => 2,
+        "error" => 3,
+        _ => 0,
+    }
+}
+
+priv fn policy_history_default_severity(rule: str) -> str {
+    match rule {
+        "D001" | "A005" => "error",
+        "D002" | "D003" | "D004" | "D005" | "D006" |
+        "A003" | "A007" |
+        "R003" | "R004" | "R005" |
+        "M001" | "M005" | "M006" | "M007" | "M008" | "M009" => "info",
+        _ => "warning",
+    }
+}
+
+priv fn policy_history_default_maximum(rule: str) -> Option<u64> {
+    match rule {
+        "C001" => .Some(10u64),
+        "C002" => .Some(15u64),
+        "C003" => .Some(4u64),
+        "C004" => .Some(60u64),
+        "C005" => .Some(6u64),
+        "C006" => .Some(100u64),
+        "C007" => .Some(8u64),
+        "R001" | "R002" => .Some(49u64),
+        "R005" => .Some(2u64),
+        "A002" => .Some(15u64),
+        "A003" => .Some(25u64),
+        "A004" => .Some(10u64),
+        "A006" => .Some(6u64),
+        "M002" => .Some(500u64),
+        "M003" => .Some(100u64),
+        "M004" => .Some(50u64),
+        "M006" => .Some(12u64),
+        "H001" => .Some(3u64),
+        "H004" => .Some(10u64),
+        "H005" | "H006" => .Some(100u64),
+        "H007" => .Some(5u64),
+        _ => .None,
+    }
+}
+
+priv fn policy_history_rule_value(value: std.json.Value) -> PolicyHistoryRule {
+    let setting = PolicyHistoryRule {}
+    if value is .Str { value: name } {
+        setting.severity = name.clone()
+        return setting
+    }
+    let .Object { keys, values } = value else { return setting }
+    for i in 0..keys.len() {
+        if keys[i] == "severity" {
+            if values[i] is .Str { value: name } { setting.severity = name.clone() }
+        } else if keys[i] == "max" {
+            if values[i] is .Number { value: n } {
+                let limit = std.num.parse_u64(n.text) ?? 0
+                if limit > 0 { setting.maximum = .Some(limit) }
+            }
+        }
+    }
+    setting
+}
+
+priv fn policy_history_rules_value(value: std.json.Value, mut rules: Map<str, PolicyHistoryRule>) {
+    let .Object { keys, values } = value else { return }
+    for i in 0..keys.len() {
+        rules.insert(keys[i].clone(), policy_history_rule_value(values[i]))
+    }
+}
+
+priv fn policy_history_project_value(value: std.json.Value, mut excludes: Vec<str>) {
+    let .Object { keys, values } = value else { return }
+    for i in 0..keys.len() {
+        if keys[i] != "exclude" { continue }
+        let .List { items } = values[i] else { continue }
+        for j in 0..items.len() {
+            if items[j] is .Str { value: glob } { excludes.push(glob.clone()) }
+        }
+    }
+}
+
+priv fn policy_history_architecture_value(value: std.json.Value, mut boundaries: Vec<PolicyHistoryBoundary>) {
+    let .Object { keys, values } = value else { return }
+    for i in 0..keys.len() {
+        if keys[i] != "boundaries" { continue }
+        let .List { items } = values[i] else { continue }
+        for j in 0..items.len() {
+            let .Object { .. } = items[j] else { continue }
+            let .Str { value: origin } = items[j].get("from") ?? .Null else { continue }
+            let .List { items: targets } = items[j].get("forbid") ?? .Null else { continue }
+            for k in 0..targets.len() {
+                if targets[k] is .Str { value: target } {
+                    boundaries.push(PolicyHistoryBoundary { origin: origin.clone(), target: target.clone() })
+                }
+            }
+        }
+    }
+}
+
+// parse_policy is the single source of configuration validity. The generic
+// extraction below only sees a document that has already passed it.
+priv fn policy_history_document(text: str) -> Result<PolicyHistoryDocument, str> {
+    if parse_policy(text, PolicyOptions {}).is_err() { return .Err("invalid policy") }
+    let doc = PolicyHistoryDocument {}
+    if text.is_empty() { return .Ok(move doc) }
+    let value = std.json.decode<std.json.Value>(text) catch {
+        std.json.Bad { .. } => return .Err("invalid configuration JSON"),
+    }
+    let .Object { keys, values } = value else { return .Err("configuration must be an object") }
+    for i in 0..keys.len() {
+        match keys[i] {
+            "rules" => policy_history_rules_value(values[i], mut doc.rules),
+            "project" => policy_history_project_value(values[i], mut doc.excludes),
+            "architecture" => policy_history_architecture_value(values[i], mut doc.boundaries),
+            _ => (),
+        }
+    }
+    .Ok(move doc)
+}
+
+priv fn policy_history_config(text: str) -> Result<PolicyHistoryConfig, str> {
+    let document = match policy_history_document(text) {
+        .Ok(doc) => doc,
+        .Err(reason) => return .Err(move reason),
+    }
+    let policy = match parse_policy(text, PolicyOptions {}) {
+        .Ok(p) => p,
+        .Err(reason) => return .Err(move reason),
+    }
+    .Ok(PolicyHistoryConfig { document: move document, policy: move policy })
+}
+
+priv fn policy_history_effective_severity(rule: str, setting: PolicyHistoryRule) -> str {
+    if setting.severity.is_empty() { return policy_history_default_severity(rule) }
+    setting.severity.clone()
+}
+
+priv fn policy_history_effective_maximum(rule: str, setting: PolicyHistoryRule) -> Option<u64> {
+    if setting.maximum is .Some(limit) { return .Some(limit) }
+    policy_history_default_maximum(rule)
+}
+
+priv fn policy_history_rule_diff(rule: str, before: PolicyHistoryRule, after: PolicyHistoryRule) -> Vec<str> {
+    let changes: Vec<str> = []
+    let old_severity = policy_history_effective_severity(rule, before)
+    let new_severity = policy_history_effective_severity(rule, after)
+    // Enabling a previously disabled rule is stronger regardless of the new
+    // threshold, and a rule that stays off has no effective policy change.
+    if old_severity == "off" { return changes }
+    if new_severity == "off" {
+        changes.push("disabled")
+        return changes
+    }
+    if policy_history_rank(new_severity) < policy_history_rank(old_severity) {
+        changes.push("severity $old_severity -> $new_severity")
+    }
+    let old_max = policy_history_effective_maximum(rule, before)
+    let new_max = policy_history_effective_maximum(rule, after)
+    if old_max is .Some(old_limit) && new_max is .Some(new_limit) && new_limit > old_limit {
+        changes.push("limit $old_limit -> $new_limit")
+    }
+    changes
+}
+
+priv fn policy_history_finding(path: str, line: u64, symbol: str, message: str, actual: u64) -> Finding {
+    Finding { rule: "H015", path: path.clone(), line: line, column: 0, symbol: symbol.clone(),
+        message: message.clone(), severity: "warning", actual: actual, limit: 0 }
+}
+
+priv fn policy_history_rule_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig, path: str,
+    mut out: Vec<Finding>) {
+    let catalogue = cli_rules()
+    for rule in catalogue.keys_view() {
+        let before = old.document.rules.lookup(rule) ?? PolicyHistoryRule {}
+        let after = new.document.rules.lookup(rule) ?? PolicyHistoryRule {}
+        let changes = policy_history_rule_diff(rule, before, after)
+        if changes.is_empty() { continue }
+        let message = "Policy relaxed for $rule: ${std.text.join(changes, "; ")}."
+        out.push(policy_history_finding(path, 0, rule, message, 1))
+    }
+}
+
+priv fn policy_history_boundary_key(boundary: PolicyHistoryBoundary) -> str {
+    "${boundary.origin.len()}:${boundary.origin}${boundary.target}"
+}
+
+priv fn policy_history_boundary_map(boundaries: Vec<PolicyHistoryBoundary>) -> Map<str, PolicyHistoryBoundary> {
+    let out = Map.new<str, PolicyHistoryBoundary>()
+    for boundary in boundaries {
+        out.insert(policy_history_boundary_key(boundary), PolicyHistoryBoundary {
+            origin: boundary.origin.clone(), target: boundary.target.clone(),
+        })
+    }
+    out
+}
+
+priv fn policy_history_boundary_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig, path: str,
+    mut out: Vec<Finding>) {
+    let before = policy_history_boundary_map(old.document.boundaries)
+    let after = policy_history_boundary_map(new.document.boundaries)
+    let keys = before.keys_view().to_vec()
+    keys.sort()
+    for key in keys {
+        if after.contains(key) { continue }
+        let boundary = before.lookup(key) ?? continue
+        let symbol = "${boundary.origin} -> ${boundary.target}"
+        let message = "Removed architecture boundary from '${boundary.origin}' to '${boundary.target}'."
+        out.push(policy_history_finding(path, 0, symbol, message, 1))
+    }
+}
+
+priv fn policy_history_paths(root: str) -> Result<Vec<str>, str> needs { std.sys.Fs } {
+    let policy = match parse_policy("", PolicyOptions {}) {
+        .Ok(p) => p,
+        .Err(_) => return .Err("cannot initialize policy history source inventory"),
+    }
+    let paths: Vec<str> = []
+    let issue = source_files(root, "", policy, mut paths)
+    if !issue.is_empty() { return .Err(move issue) }
+    paths.sort()
+    .Ok(move paths)
+}
+
+priv fn policy_history_old_paths(root: str, scope: ComparisonScope) -> Result<Map<str, str>, str>
+    needs { std.sys.Fs } {
+    let paths = match policy_history_paths(root) {
+        .Ok(list) => list,
+        .Err(reason) => return .Err(move reason),
+    }
+    let mapped = Map.new<str, str>()
+    for path in paths {
+        let current = scope.renames.lookup(path) ?? path.clone()
+        mapped.insert(current, path.clone())
+    }
+    .Ok(move mapped)
+}
+
+priv fn policy_history_read(path: str, label: str) -> Result<str, str> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok() ?? return .Err("cannot read $label")
+    .Ok(move text)
+}
+
+priv fn policy_history_optional(path: str, label: str) -> Result<str, str> needs { std.sys.Fs } {
+    let exists = (try std.sys.Fs.exists(path)).ok() ?? return .Err("cannot inspect $label")
+    if !exists { return .Ok("") }
+    policy_history_read(path, label)
+}
+
+priv fn policy_history_config_path(root: str, config_path: str) -> str {
+    if config_path.is_empty() { return "urubu.json" }
+    let relative = std.path.relative(root, config_path)
+    if relative.is_empty() { "urubu.json" } else { relative }
+}
+
+priv fn policy_history_selectors(csv: str) -> Vec<str> {
+    let rules: Vec<str> = []
+    for token in csv.split(",") {
+        let rule = std.text.ascii_upper_str(token.trim())
+        if !rule.is_empty() { rules.push(move rule) }
+    }
+    rules
+}
+
+priv fn policy_history_suppression_key(rule: str, context: str) -> str {
+    "${rule.len()}:$rule$context"
+}
+
+// Function context makes a suppression stable when its target moves within
+// the same function. Other targets use their token text, not an absolute line.
+priv fn policy_history_contexts(scan: SourceScan, path: str) -> Result<Map<u64, str>, str> {
+    let contexts = Map.new<u64, str>()
+    for token in scan.tokens {
+        let old = contexts.lookup(token.line) ?? ""
+        contexts.insert(token.line, "$old ${token.value}")
+    }
+    let i: u64 = 0
+    while i < scan.tokens.len() {
+        if scan.tokens[i].value == "fn" {
+            if source_header(scan.tokens, i) is .Some(header) {
+                let stats = source_body(scan.tokens, header.open)
+                if stats.end == scan.tokens.len() { return .Err("unclosed function in $path") }
+                let context = "fn:${header.name}"
+                for line in scan.tokens[header.start].line..scan.tokens[stats.end].line + 1 {
+                    contexts.insert(line, context.clone())
+                }
+                i = stats.end
+            }
+        }
+        i += 1
+    }
+    .Ok(move contexts)
+}
+
+priv fn policy_history_suppressions(text: str, path: str) -> Result<Map<str, PolicyHistorySuppression>, str> {
+    let out = Map.new<str, PolicyHistorySuppression>()
+    if !text.contains("urubu:ignore") { return .Ok(move out) }
+    let ignores: Map<u64, str> = Map.new()
+    collect_ignores(text, mut ignores)
+    let contexts = match policy_history_contexts(source_scan(text), path) {
+        .Ok(lines) => lines,
+        .Err(reason) => return .Err(move reason),
+    }
+    for line in ignores.keys_view() {
+        let csv = ignores.lookup(line) ?? continue
+        let context = contexts.lookup(line) ?? "line:"
+        let seen = Set.new<str>()
+        for rule in policy_history_selectors(csv) {
+            if !known_rule(rule) || !seen.insert(rule.clone()) { continue }
+            let key = policy_history_suppression_key(rule, context)
+            let entry = out.lookup(key) ?? PolicyHistorySuppression {
+                rule: rule.clone(), context: context.clone(), line: line, count: 0,
+            }
+            entry.count += 1
+            if line < entry.line { entry.line = line }
+            out.insert(move key, move entry)
+        }
+    }
+    .Ok(move out)
+}
+
+priv fn policy_history_inline(old_text: str, new_text: str, path: str, mut out: Vec<Finding>) -> str {
+    let before = match policy_history_suppressions(old_text, path) {
+        .Ok(entries) => entries,
+        .Err(reason) => return reason,
+    }
+    let after = match policy_history_suppressions(new_text, path) {
+        .Ok(entries) => entries,
+        .Err(reason) => return reason,
+    }
+    for key in after.keys_view() {
+        let entry = after.lookup(key) ?? continue
+        let old_count = (before.lookup(key) ?? PolicyHistorySuppression { rule: "", context: "", line: 0, count: 0 }).count
+        if entry.count <= old_count { continue }
+        let symbol = "${entry.rule} ${entry.context}"
+        let message = "New inline suppression for ${entry.rule}; review the deliberate exception."
+        out.push(policy_history_finding(path, entry.line, symbol, message, entry.count - old_count))
+    }
+    ""
+}
+
+priv fn policy_history_inline_changes(root: str, previous_root: str, old_paths: Map<str, str>,
+    new_paths: Vec<str>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    for path in new_paths {
+        let old_path = old_paths.lookup(path) ?? path.clone()
+        let old_text = if old_paths.contains(path) {
+            match policy_history_read(std.path.join(previous_root, old_path), "historical source $old_path") {
+                .Ok(text) => text,
+                .Err(reason) => return reason,
+            }
+        } else { "" }
+        let new_text = match policy_history_read(std.path.join(root, path), "current source $path") {
+            .Ok(text) => text,
+            .Err(reason) => return reason,
+        }
+        let issue = policy_history_inline(old_text, new_text, path, mut out)
+        if !issue.is_empty() { return issue }
+    }
+    ""
+}
+
+priv fn policy_history_configs(root: str, previous_root: str, config_path: str)
+    -> Result<(PolicyHistoryConfig, PolicyHistoryConfig), str> needs { std.sys.Fs } {
+    let old_text = match policy_history_optional(std.path.join(previous_root, "urubu.json"), "historical urubu.json") {
+        .Ok(text) => text,
+        .Err(reason) => return .Err(move reason),
+    }
+    let new_text = match policy_history_optional(config_path, "current configuration") {
+        .Ok(text) => text,
+        .Err(reason) => return .Err(move reason),
+    }
+    let old = match policy_history_config(old_text) {
+        .Ok(config) => config,
+        .Err(reason) => return .Err("historical urubu.json: $reason"),
+    }
+    let new = match policy_history_config(new_text) {
+        .Ok(config) => config,
+        .Err(reason) => return .Err("current configuration: $reason"),
+    }
+    .Ok((move old, move new))
+}
+
+priv fn policy_history_exclude_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
+    old_paths: Map<str, str>, new_paths: Vec<str>, config_path: str, mut out: Vec<Finding>) {
+    for path in new_paths {
+        let old_path = old_paths.lookup(path) ?? continue
+        if excluded(old.policy, old_path) || !excluded(new.policy, path) { continue }
+        let message = "Path is newly excluded by project.exclude; review the reduced scan coverage."
+        out.push(policy_history_finding(path, 0, "project.exclude", message, 1))
+    }
+    let before = Set.new<str>()
+    for glob in old.document.excludes { let _ = before.insert(glob.clone()) }
+    let seen = Set.new<str>()
+    for glob in new.document.excludes {
+        if before.contains(glob) || !seen.insert(glob.clone()) { continue }
+        let matched = for path in new_paths {
+            if exclusion_matches(glob, path) { break true }
+        } else { false }
+        if matched { continue }
+        let message = "Added project.exclude pattern '$glob'; no current source path matches it."
+        out.push(policy_history_finding(config_path, 0, glob, message, 1))
+    }
+}
+
+fn policy_history_compare(root: str, previous_root: str, config_path: str, scope: ComparisonScope,
+    mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let (old_config, new_config) = match policy_history_configs(root, previous_root, config_path) {
+        .Ok(pair) => pair,
+        .Err(reason) => return reason,
+    }
+    let display = policy_history_config_path(root, config_path)
+    policy_history_rule_changes(old_config, new_config, display, mut out)
+    policy_history_boundary_changes(old_config, new_config, display, mut out)
+    let old_paths = match policy_history_old_paths(previous_root, scope) {
+        .Ok(paths) => paths,
+        .Err(reason) => return reason,
+    }
+    let new_paths = match policy_history_paths(root) {
+        .Ok(paths) => paths,
+        .Err(reason) => return reason,
+    }
+    new_paths.retain { path => scope.tracked.contains(path) }
+    let inline = policy_history_inline_changes(root, previous_root, old_paths, new_paths, mut out)
+    if !inline.is_empty() { return inline }
+    policy_history_exclude_changes(old_config, new_config, old_paths, new_paths, display, mut out)
+    ""
+}

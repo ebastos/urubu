@@ -1,6 +1,6 @@
 # Urubu 0.2.4 rule guide
 
-`urubu rules` lists the 50 implemented checks. Numeric limits below are
+`urubu rules` lists the 51 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -139,6 +139,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H013 | A `needs` or `fails` set is a strict superset of its prior set. | Public and private functions, matched by path and qualified name with Git rename mapping. Replacement or narrowing is not widening. |
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
 | H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated. |
+| H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions and boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
 | H011 | Newly introduced forbidden dependency or dependency cycle under the same policy. | Compare validated old/current compiler module graphs. Existing edges or canonical cycles are not new; exclusions apply to every endpoint/member. |
@@ -148,7 +149,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 Use `hotspots` for churn and `diff REV --select H006,H007` for growth
 findings, or enable them in configuration. A normal check does not require
 Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
-H009, H010, H011, H012, H013, H014, H016 or H017 with a revision. H002 measures
+H009, H010, H011, H012, H013, H014, H015, H016 or H017 with a revision. H002 measures
 max(group size minus one, zero), not a count of R001 messages. H001 skips added
 and ambiguous symbols rather than assuming zero prior complexity. H008 requires
 a prior outline definition in an explicit executable and absence from both the
@@ -167,6 +168,18 @@ on both sides; H017 also reads both manifests. These checks do not infer
 semantic equivalence. See [contract checks](contracts.md) for matching,
 capability and precondition details.
 
+H015 audits deliberate exceptions rather than source quality. It reports new
+reasoned `urubu:ignore` directives, rules changed to `off`, lower effective
+severity, raised effective limits, newly excluded source paths (including
+paths hidden by that exclusion), exclusion patterns with no current source,
+and removed architecture boundary edges. Inline directives are read from
+lexer comments only, so text in strings is ignored. A suppression keeps its
+identity across line movement within the same function and across Git renames;
+moving it to another function or adding another suppression counts as new.
+H015 findings bypass the new exclusions and inline suppressions, but still
+honour rule selection, `--severity`, baselines and the gate. See
+[policy-history.md](policy-history.md) for the comparison details.
+
 ### Comparison limits
 
 Use Git 2.45+ with the requested objects already local. Urubu reads regular
@@ -178,7 +191,7 @@ Source roots, package names and executable versus library status must match.
 Use explicit, unchanged workspace member directories. Historical symlinks,
 submodules, unsafe paths, remote dependency declarations, toolchain overrides
 and unsupported native build instructions are refused. Only Blood source,
-manifests, package locks and Blood lint configuration are reconstructed.
+manifests, package locks, Blood lint configuration and `urubu.json` are reconstructed.
 Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest
 and an 8 MiB Git listing. H002 alone does not validate historical types.
 H011 retains only graph data from reports that passed the same validation as
@@ -191,7 +204,7 @@ result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003/H008-H014/H016/H017 family as `diff --compare`) against one base
+rules (the same H001-H003/H008-H015/H016/H017 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean

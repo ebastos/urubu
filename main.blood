@@ -19,7 +19,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008-H014,H016,H017 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
@@ -83,7 +83,7 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
 }
 
 priv fn indirect_regression(rule: str) -> bool {
-    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H016"
+    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H015" || rule == "H016"
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
@@ -113,7 +113,7 @@ priv fn cli_growth(opts: Cli, policy: Policy) -> bool {
     matches_rule(policy, "H006") || matches_rule(policy, "H007")
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
     mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let compiler = if comparisons.is_empty() {
@@ -124,10 +124,10 @@ priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     if compiler != "" { return compiler }
     let sources = analyze_sources(opts.root, policy, mut raw)
     if sources != "" { return sources }
-    cli_history(opts, policy, tree, comparisons, mut raw, current_graph)
+    cli_history(opts, policy, tree, comparisons, config_path, mut raw, current_graph)
 }
 
-priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
     mut raw: Vec<Finding>, current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let comparing = !comparisons.is_empty()
@@ -142,9 +142,15 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     }
     if !comparing { return "" }
     if comparisons.contains("H011") {
-        compare_history_graph(opts.root, tree, policy, comparisons, current_graph, mut raw)
-    } else {
+        if config_path == std.path.join(opts.root, "urubu.json") {
+            compare_history_graph(opts.root, tree, policy, comparisons, current_graph, mut raw)
+        } else {
+            compare_history_graph_config(opts.root, tree, policy, comparisons, config_path, current_graph, mut raw)
+        }
+    } else if config_path == std.path.join(opts.root, "urubu.json") {
         compare_history(opts.root, tree, policy, comparisons, mut raw)
+    } else {
+        compare_history_config(opts.root, tree, policy, comparisons, config_path, mut raw)
     }
 }
 
@@ -163,7 +169,7 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
     if opts.revision == "" && opts.select != "" {
         for id in opts.select.split(",") {
             let rule = std.text.ascii_upper_str(id.trim())
-            if rule == "H006" || rule == "H007" {
+            if rule == "H006" || rule == "H007" || rule == "H015" {
                 return .Err("${id.trim()} requires --changed-since REV or diff REV")
             }
         }
@@ -171,7 +177,8 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
     parsed
 }
 
-priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let comparisons = match comparison_rules(opts, policy) { .Err(e) => return .Err(e), .Ok(v) => v }
     // Resolve the user reference exactly once. All Git queries share its immutable tree.
     let tree = if opts.revision == "" { "" } else {
@@ -183,7 +190,7 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
     let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = cli_analyze(opts, policy, tree, comparisons, mut raw, mut current_graph)
+    let problem = cli_analyze(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
     let family = cli_family(opts.command)
     if family != "" || opts.revision != "" {
@@ -194,7 +201,7 @@ priv fn cli_scope(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str> needs 
 
 // Review is a dedicated historical-regression scan: ordinary findings and
 // growth metrics never enter the report, and the base defaults to HEAD.
-priv fn cli_review(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str>
+priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let rules = review_rules(policy)
     if rules.is_empty() {
@@ -209,9 +216,15 @@ priv fn cli_review(opts: Cli, policy: Policy) -> Result<Vec<Finding>, str>
     let problem = collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
     let compared = if rules.contains("H011") {
-        compare_review_graph(opts.root, tree, policy, rules, current_graph, mut raw)
-    } else {
+        if config_path == std.path.join(opts.root, "urubu.json") {
+            compare_review_graph(opts.root, tree, policy, rules, current_graph, mut raw)
+        } else {
+            compare_review_graph_config(opts.root, tree, policy, rules, config_path, current_graph, mut raw)
+        }
+    } else if config_path == std.path.join(opts.root, "urubu.json") {
         compare_review(opts.root, tree, policy, rules, mut raw)
+    } else {
+        compare_review_config(opts.root, tree, policy, rules, config_path, mut raw)
     }
     if compared != "" { return .Err(compared) }
     raw.retain { f => rules.contains(f.rule) }
@@ -256,7 +269,7 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
         baseline = std.sys.Fs.read_text(opts.baseline)?
         if baseline.trim().is_empty() { return cli_error("empty baseline: ${opts.baseline}") }
     }
-    let selected = if opts.command == "review" { cli_review(opts, policy) } else { cli_scope(opts, policy) }
+    let selected = if opts.command == "review" { cli_review(opts, policy, config_path) } else { cli_scope(opts, policy, config_path) }
     match selected {
         .Err(e) => cli_error(e),
         .Ok(ready) => cli_report(opts, policy, ready, baseline)?,

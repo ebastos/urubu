@@ -268,7 +268,10 @@ priv fn boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bo
 priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
     if metrics && f.limit == 0 { return }
     let enabled = if metrics { stats_rule(policy, f.rule) } else { matches_rule(policy, f.rule) }
-    if !enabled || excluded(policy, f.path) { return }
+    if !enabled { return }
+    // H015 audits the policy itself. Applying the new exclusions to its
+    // findings would let an added exclude hide the evidence about it.
+    if f.rule != "H015" && excluded(policy, f.path) { return }
     let severity = effective_severity(policy, f)
     let limit = effective_limit(policy, f)
     if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
@@ -343,4 +346,10 @@ pub fn excluded(policy: Policy, path: str) -> bool {
         if path_matches(glob, parts) { return true }
     }
     false
+}
+
+/// Match one exclusion glob against a project-relative path. Policy history
+/// uses this to distinguish an effective new exclusion from a redundant one.
+pub fn exclusion_matches(glob: str, path: str) -> bool {
+    path_matches(glob, std.path.normalize(path).split("/"))
 }

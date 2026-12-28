@@ -393,8 +393,17 @@ namespace fixture
 priv fn orphan() -> i64 { 1 }
 EOF
     printf '%s\n' '{"rules":{"H003":"off"}}' >"$app/urubu.json"
+    # H015 audits the deliberate weakening even though H003 itself is off.
+    expect 1 review "$app" --base "$base" --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => [f.rule, f.path, f.symbol]),
+            [["H015", "urubu.json", "H003"]]);
+    ' <"$tmp/out"
+    printf '%s\n' '{"rules":{"H003":"off","H015":"off"}}' >"$app/urubu.json"
     expect 0 review "$app" --base "$base"
-    printf '%s\n' '{"project":{"exclude":["orphan.blood"]}}' >"$app/urubu.json"
+    printf '%s\n' '{"rules":{"H015":"off"},"project":{"exclude":["orphan.blood"]}}' >"$app/urubu.json"
     expect 0 review "$app" --base "$base"
     node -e '
         const assert = require("node:assert/strict");
@@ -474,7 +483,186 @@ contracts() {
     test -z "$(find "$TMPDIR" -name '.urubu.blood-tmp-*' -print -quit)"
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history contracts; fi
+policy_history() {
+    local app="$tmp/policy history" before moved base
+    local -x TMPDIR="$tmp/policy-scratch"
+    mkdir -p "$TMPDIR" "$app/legacy"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+    git init -q "$app"
+    snap() {
+        git -C "$1" -c user.name=Fixture -c user.email=fixture@example.invalid \
+            commit-tree "$(git -C "$1" write-tree)" -m fixture
+    }
+    cp tests/package.txt "$app/package.blood"
+    cat >"$app/main.blood" <<'EOF'
+namespace fixture
+
+fn helper(x: i64) -> i64 { x + 1 }
+
+pub fn main() {
+    if helper(1) > 0 { return }
+}
+EOF
+    cat >"$app/legacy/old.blood" <<'EOF'
+namespace fixture.legacy
+
+fn old_helper(x: i64) -> i64 { x + 2 }
+EOF
+    cat >"$app/urubu.json" <<'EOF'
+{
+  "rules": {"C001": {"max": 10, "severity": "error"}, "M008": "warning"},
+  "project": {"exclude": ["vendor/**"]},
+  "architecture": {"boundaries": [{"from": "app", "forbid": ["db", "net"]}]}
+}
+EOF
+    git -C "$app" add .
+    before=$(snap "$app")
+    cat >"$app/main.blood" <<'EOF'
+namespace fixture
+
+// urubu:ignore C001 - keep helper together
+fn helper(x: i64) -> i64 { x + 1 }
+
+pub fn main() {
+    if helper(1) > 0 { return }
+}
+EOF
+    cat >"$app/legacy/old.blood" <<'EOF'
+namespace fixture.legacy
+
+// urubu:ignore C001 - legacy exception
+fn old_helper(x: i64) -> i64 { x + 2 }
+EOF
+    cat >"$app/urubu.json" <<'EOF'
+{
+  "rules": {"C001": {"max": 20, "severity": "warning"}, "M008": "off"},
+  "project": {"exclude": ["vendor/**", "legacy/**"]},
+  "architecture": {"boundaries": [{"from": "app", "forbid": ["db"]}]}
+}
+EOF
+    git -C "$app" add .
+    expect 1 diff "$before" "$app" --select H015 --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert(doc.findings.length > 0);
+        assert(doc.findings.every(f => f.rule === "H015"));
+        const paths = new Set(doc.findings.map(f => f.path));
+        const symbols = new Set(doc.findings.map(f => f.symbol));
+        // The new exclusion must not hide its own evidence in legacy/old.blood.
+        assert(paths.has("legacy/old.blood"));
+        assert(paths.has("main.blood"));
+        assert(paths.has("urubu.json"));
+        assert(symbols.has("C001"));
+        assert(symbols.has("M008"));
+        assert(symbols.has("app -> net"));
+    ' <"$tmp/out"
+    expect 1 diff "$before" "$app" --compare --select H015 --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert(doc.findings.length > 0);
+        assert(doc.findings.every(f => f.rule === "H015"));
+    ' <"$tmp/out"
+
+    # Movement within one function is not a new suppression; moving to another
+    # function is. Suppression-looking string text is not a directive.
+    local move="$tmp/policy movement"
+    mkdir -p "$move"
+    cp tests/package.txt "$move/package.blood"
+    cat >"$move/main.blood" <<'EOF'
+namespace fixture
+
+fn a(x: i64) -> i64 { x + 1 }
+fn b(x: i64) -> i64 { x + 2 }
+
+pub fn main() {
+    if a(1) + b(2) > 0 { return }
+}
+EOF
+    printf '%s\n' '{"rules":{}}' >"$move/urubu.json"
+    git init -q "$move"
+    git -C "$move" add .
+    base=$(snap "$move")
+    cat >"$move/main.blood" <<'EOF'
+namespace fixture
+
+fn a(x: i64) -> i64 {
+    let s = "// urubu:ignore C001 - fake"
+    if s.len() > 0 { return x + 1 }
+    x
+}
+fn b(x: i64) -> i64 { x + 2 }
+
+pub fn main() {
+    if a(1) + b(2) > 0 { return }
+}
+EOF
+    git -C "$move" add .
+    expect 0 diff "$base" "$move" --select H015 --fail-on warning
+    findings
+    cat >"$move/main.blood" <<'EOF'
+namespace fixture
+
+fn a(x: i64) -> i64 {
+    // urubu:ignore C001 - reason
+    x + 1
+}
+fn b(x: i64) -> i64 { x + 2 }
+
+pub fn main() {
+    if a(1) + b(2) > 0 { return }
+}
+EOF
+    git -C "$move" add .
+    moved=$(snap "$move")
+    cat >"$move/main.blood" <<'EOF'
+namespace fixture
+
+fn a(x: i64) -> i64 {
+    x + 1 // urubu:ignore C001 - reason
+}
+fn b(x: i64) -> i64 { x + 2 }
+
+pub fn main() {
+    if a(1) + b(2) > 0 { return }
+}
+EOF
+    git -C "$move" add .
+    expect 0 diff "$moved" "$move" --select H015 --fail-on warning
+    findings
+    cat >"$move/main.blood" <<'EOF'
+namespace fixture
+
+fn a(x: i64) -> i64 { x + 1 }
+// urubu:ignore C001 - reason
+fn b(x: i64) -> i64 { x + 2 }
+
+pub fn main() {
+    if a(1) + b(2) > 0 { return }
+}
+EOF
+    git -C "$move" add .
+    expect 1 diff "$moved" "$move" --select H015 --fail-on warning
+    findings H015
+
+    # A malformed historical policy is an analysis failure, not a clean run.
+    local bad="$tmp/policy malformed"
+    mkdir -p "$bad"
+    cp tests/package.txt "$bad/package.blood"
+    cp tests/main.txt "$bad/main.blood"
+    printf '{\n' >"$bad/urubu.json"
+    git init -q "$bad"
+    git -C "$bad" add .
+    base=$(snap "$bad")
+    printf '%s\n' '{"rules":{}}' >"$bad/urubu.json"
+    git -C "$bad" add .
+    expect 2 diff "$base" "$bad" --select H015 --fail-on never
+    grep -q "historical urubu.json" "$tmp/err"
+}
+
+if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history contracts policy; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
@@ -486,6 +674,7 @@ for area in "$@"; do
         boundaries) boundary_history ;;
         clone_history) clone_history_rules ;;
         contracts) contracts ;;
+        policy) policy_history ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"
