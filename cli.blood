@@ -347,6 +347,12 @@ fn review_plan_at(root: str, tree: str, policy: Policy) -> Result<Vec<str>, str>
     review_plan(policy, audit)
 }
 
+priv fn cli_review_defaults(mut opts: Cli) {
+    if opts.command != "review" { return }
+    if !opts.gate_explicit { opts.gate = "warning" }
+    if !opts.format_explicit { opts.format = "grouped" }
+}
+
 fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
     let opts = Cli {}
     let words = match cli_tokens(args, mut opts) {
@@ -359,8 +365,7 @@ fn parse_cli(args: Vec<str>) -> Result<Cli, str> {
     if !gates.contains(opts.gate) { return .Err("invalid --fail-on: ${opts.gate}") }
     let problem = cli_command(mut opts, words)
     if problem != "" { return .Err(problem) }
-    if opts.command == "review" && !opts.gate_explicit { opts.gate = "warning" }
-    if opts.command == "review" && !opts.format_explicit { opts.format = "grouped" }
+    cli_review_defaults(mut opts)
     let error = validate_command(opts)
     if error != "" { return .Err(error) }
     .Ok(opts)

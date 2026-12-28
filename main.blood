@@ -289,6 +289,14 @@ priv fn render_for(opts: Cli, findings: Vec<Finding>, git_used: bool) -> str {
     render(findings, opts.format)
 }
 
+priv fn cli_baseline(opts: Cli) -> Result<str, str> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed } {
+    if opts.baseline == "" || opts.command == "baseline" { return .Ok("") }
+    let baseline = std.sys.Fs.read_text(opts.baseline)?
+    if baseline.trim().is_empty() { return .Err("empty baseline: ${opts.baseline}") }
+    .Ok(baseline)
+}
+
 priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
     if opts.command == "review" && opts.staged { return cli_staged_scan(opts) }
@@ -300,10 +308,9 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
         .Err(e) => return cli_error(e),
         .Ok(p) => p,
     }
-    let baseline = ""
-    if opts.baseline != "" && opts.command != "baseline" {
-        baseline = std.sys.Fs.read_text(opts.baseline)?
-        if baseline.trim().is_empty() { return cli_error("empty baseline: ${opts.baseline}") }
+    let baseline = match cli_baseline(opts)? {
+        .Err(e) => return cli_error(e),
+        .Ok(text) => text,
     }
     let selected = cli_selected(opts, policy, config_path, config, baseline)
     match selected {
