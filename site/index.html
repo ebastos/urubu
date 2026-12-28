@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Urubu: local code health checker for Blood</title>
-  <meta name="description" content="Urubu finds dead code, tangled functions, copy-pasted bodies, dependency cycles and Git regressions in Blood projects. Local, fast, and never runs your app or its tests.">
+  <title>Urubu 0.3.0 · local code health checker for Blood</title>
+  <meta name="description" content="Urubu gives AI coding agents and human reviewers compiler-backed evidence about dead code, complexity, clones, architecture and Git regressions in Blood projects. Review, verify and inspect impact locally.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="icon" href="./favicon-32.png" sizes="32x32">
@@ -20,13 +20,15 @@
 
   <div class="wrap">
     <header class="site-header">
-      <a href="#main">urubu 0.2.4</a>
+      <a href="#main">urubu 0.3.0</a>
       <nav aria-label="Page">
         <a href="#scan">scan</a>
+        <a href="#review">review</a>
         <a href="#finding">finding</a>
         <a href="#graphs">graphs</a>
         <a href="#rules">rules</a>
         <a href="#commands">commands</a>
+        <a href="#limits">limits</a>
         <a href="https://github.com/ebastos/urubu">github</a>
         <a href="https://blood-lang.org/">blood</a>
       </nav>
@@ -37,18 +39,19 @@
         <div>
           <h1 class="wordmark">URUBU</h1>
           <p class="lede">
-            finds <span class="stamp">dead code</span>, <span class="stamp">tangled functions</span>,
-            copy-pasted bodies, dependency cycles and <span class="stamp">Git regressions</span> in Blood projects.
+            Urubu helps <span class="stamp">AI coding agents</span> and human reviewers catch
+            <span class="stamp">dead code</span>, <span class="stamp">tangled functions</span>, clones and
+            <span class="stamp">Git regressions</span> in Blood changes.
           </p>
           <p class="lede">
-            combines compiler facts from blood with fast source checks.
-            never runs your app or its tests. no scores, no cloud, no runtime dependencies.
+            Review staged changes or the working tree. Trace callers, find similar code and verify a fix
+            against a saved working-tree review. Urubu never runs your app or its tests.
           </p>
-          <p class="note">Urubu 0.2.4 · requires Blood 0.0.25 (and Git 2.45+ for historical comparisons).</p>
+          <p class="note">Urubu 0.3.0 · requires Blood 0.0.25 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
-            <span class="chip">rules <strong>41</strong></span>
-            <span class="chip">reports <strong>json · sarif · html</strong></span>
+            <span class="chip">rules <strong>51</strong></span>
+            <span class="chip">reports <strong>grouped · json-v2 · sarif</strong></span>
           </div>
         </div>
         <picture class="mark">
@@ -58,8 +61,8 @@
       </section>
 
       <section class="section" id="scan">
-        <h2>install and scan</h2>
-        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>.</p>
+        <h2>install and review</h2>
+        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.3.0</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.3.0">GitHub v0.3.0 release</a>.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
@@ -67,24 +70,38 @@
           </span>
           <pre id="install-cmd" role="region" aria-label="Install Urubu" tabindex="0"><code>curl -fsSL https://urubu.f-3.xyz/install.sh | sh</code></pre>
         </div>
-        <p>Run from a Blood package or workspace root, or pass a project directory:</p>
+        <p>Run from a Blood package or workspace root, or pass a project directory. Start with the change, then inspect its callers and related implementations.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="scan-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="scan-cmd" role="region" aria-label="First scan commands" tabindex="0"><code>urubu check .
-urubu diff main --compare
+          <pre id="scan-cmd" role="region" aria-label="First review commands" tabindex="0"><code>urubu review --format json-v2 --limit 10
+urubu review --staged
+urubu impact app.parse_header --format json
+urubu similar --changed-since HEAD --format json</code></pre>
+        </div>
+        <p>Replace <code>app.parse_header</code> with a symbol from the project. For a limited JSON v2 review, read <code>gate_reached</code> and <code>omitted_groups</code> before acting. The limit changes the display only. For a project-wide scan or a historical comparison, use the ordinary commands.</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="check-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="check-cmd" role="region" aria-label="Project scan commands" tabindex="0"><code>urubu check .
+urubu diff HEAD~1 --compare
 urubu hotspots .
 urubu check ../blood-procnet --select D,C001</code></pre>
         </div>
-        <p>Prefer building from source? Clone the repo with Blood 0.0.25 on PATH:</p>
+        <p>Prefer building from source? Clone the repo with Blood 0.0.25 on PATH.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="build-cmd" role="region" aria-label="Build from source" tabindex="0"><code>blood build --release -o urubu
+          <pre id="build-cmd" role="region" aria-label="Build from source" tabindex="0"><code>blood check
+blood test
+blood lint
+blood build -o urubu
 ./urubu doctor</code></pre>
         </div>
       </section>
@@ -105,7 +122,7 @@ urubu check ../blood-procnet --select D,C001</code></pre>
             <p>
               38 of 39 functions in <code>procnet</code> sit at complexity 10 or below.
               <code>format_ipv6</code> packs IPv4-mapped detection, longest-zero-run search and formatting into one loop.
-              Urubu points at the outlier; you check its tests and decide whether to split it or leave it alone.
+              Check its tests before deciding whether to split it.
             </p>
             <p>
               Without a family filter, <code>procnet</code> had 13 warnings across C006, C007, C002, C001 and A002,
@@ -148,9 +165,8 @@ urubu check ../blood-procnet --select D,C001</code></pre>
       <section class="section" id="graphs">
         <h2>graphs from real scans</h2>
         <p>
-          Real output from two Blood codebases: <code>blood-procnet</code>, a small system library with 39 functions,
-          and <code>urubu</code> itself, a 311-function CLI application across 47 source and test files.
-          Click any bar to inspect the underlying functions.
+          Urubu measured 39 functions in <code>blood-procnet</code> at commit <code>0c95691</code>
+          and 753 in its own codebase at commit <code>2b795ed</code>. Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
@@ -171,7 +187,7 @@ urubu check ../blood-procnet --select D,C001</code></pre>
               <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
               <tbody>
                 <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-                <tr><td>urubu, 311 functions</td><td class="num">162</td><td class="num">128</td><td class="num">13</td><td class="num">6</td><td class="num">2</td><td class="num">0</td></tr>
+                <tr><td>urubu, 753 functions</td><td class="num">483</td><td class="num">244</td><td class="num">18</td><td class="num">6</td><td class="num">2</td><td class="num">0</td></tr>
               </tbody>
             </table>
           </div>
@@ -179,28 +195,30 @@ urubu check ../blood-procnet --select D,C001</code></pre>
 
         <h3>findings by family</h3>
         <p>
-          Scanning Urubu itself turns up 108 findings (105 warnings and 3 info),
-          almost all in complexity. Zero dead code, zero clones and zero dependency cycles.
+          Urubu reported 215 warnings and 4 informational findings in its own code.
+          Complexity rules accounted for 210 of the 219 findings.
         </p>
         <div class="tabs" role="tablist" aria-label="Finding scan source">
           <button type="button" role="tab" data-family-scan="urubu" aria-selected="true">urubu itself</button>
           <button type="button" role="tab" data-family-scan="procnet" aria-selected="false">blood-procnet</button>
         </div>
         <div class="chart" id="family-chart"></div>
-        <p class="readout" id="family-readout">108 findings from urubu check. Select a family.</p>
+        <p class="readout" id="family-readout">219 findings from urubu check. Select a family.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
           <table>
-            <caption>urubu check . on 27 December 2026</caption>
+            <caption>urubu check . on 28 December 2026</caption>
             <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
             <tbody>
-              <tr><td>C006 expression count</td><td class="num">41</td></tr>
-              <tr><td>C007 branch count</td><td class="num">23</td></tr>
-              <tr><td>C001 cyclomatic complexity</td><td class="num">21</td></tr>
-              <tr><td>C002 cognitive complexity</td><td class="num">16</td></tr>
-              <tr><td>M001 thin wrapper</td><td class="num">3</td></tr>
-              <tr><td>C005 parameter count</td><td class="num">2</td></tr>
-              <tr><td>A002 fan-out</td><td class="num">1</td></tr>
-              <tr><td>M003 module definitions</td><td class="num">1</td></tr>
+              <tr><td>C006 expression count</td><td class="num">83</td></tr>
+              <tr><td>C007 branch count</td><td class="num">57</td></tr>
+              <tr><td>C001 cyclomatic complexity</td><td class="num">26</td></tr>
+              <tr><td>C002 cognitive complexity</td><td class="num">23</td></tr>
+              <tr><td>C005 parameter count</td><td class="num">18</td></tr>
+              <tr><td>A002 fan-out</td><td class="num">4</td></tr>
+              <tr><td>R003 small identical bodies</td><td class="num">4</td></tr>
+              <tr><td>C004 function length</td><td class="num">2</td></tr>
+              <tr><td>M004 public module surface</td><td class="num">1</td></tr>
+              <tr><td>C003 nesting depth</td><td class="num">1</td></tr>
             </tbody>
           </table>
         </div>
@@ -214,35 +232,34 @@ urubu check ../blood-procnet --select D,C001</code></pre>
             <caption>Top C001 measurements from urubu stats . --select C001</caption>
             <thead><tr><th>function</th><th>location</th><th class="num">actual</th><th class="num">limit</th></tr></thead>
             <tbody>
-              <tr><td>snapshot_manifest</td><td>snapshot.blood:126</td><td class="num">26</td><td class="num">10</td></tr>
+              <tr><td>snapshot_manifest</td><td>snapshot.blood:145</td><td class="num">26</td><td class="num">10</td></tr>
               <tr><td>source_body</td><td>source.blood:189</td><td class="num">22</td><td class="num">10</td></tr>
               <tr><td>commented_code</td><td>maintain.blood:92</td><td class="num">18</td><td class="num">10</td></tr>
               <tr><td>dependency_findings</td><td>dependency.blood:315</td><td class="num">16</td><td class="num">10</td></tr>
-              <tr><td>path_matches</td><td>policy.blood:279</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>path_matches</td><td>policy.blood:309</td><td class="num">16</td><td class="num">10</td></tr>
+              <tr><td>source_params</td><td>source.blood:111</td><td class="num">16</td><td class="num">10</td></tr>
               <tr><td>repeated_call_end</td><td>source_calls.blood:5</td><td class="num">16</td><td class="num">10</td></tr>
               <tr><td>source_quote_end</td><td>source_lexer.blood:58</td><td class="num">16</td><td class="num">10</td></tr>
-              <tr><td>source_params</td><td>source.blood:111</td><td class="num">16</td><td class="num">10</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>hotspots</h3>
         <p>
-          Frequently edited files are fine. Complex files that never change are usually fine.
-          Files that are both are where bugs tend to accumulate. On Urubu itself,
-          <code>urubu hotspots .</code> flags 7 findings across 6 active files:
+          On Urubu, <code>urubu hotspots .</code> reports 6 findings across 4 files.
+          Start with <code>main.blood</code>. It changed 29 times in the last 100 non-merge commits,
+          and its most complex function has a C001 value of 12.
         </p>
         <div class="finding">
-          compiler.blood: warning [H004] compiler.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
-          dependency.blood: warning [H005] dependency.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)<br>
-          main.blood: warning [H004] main.blood: Touched in 13 recent non-merge commits; review frequently changing responsibilities. (actual 13, limit 10)<br>
-          main.blood: warning [H005] main.blood: 13 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 130, limit 100)<br>
-          snapshot.blood: warning [H005] snapshot.blood: 6 touches × peak cyclomatic complexity 26; simplify the most complex function. (actual 156, limit 100)<br>
-          source.blood: warning [H005] source.blood: 6 touches × peak cyclomatic complexity 22; simplify the most complex function. (actual 132, limit 100)<br>
-          source_lexer.blood: warning [H005] source_lexer.blood: 7 touches × peak cyclomatic complexity 16; simplify the most complex function. (actual 112, limit 100)
+          cli.blood: warning [H004] cli.blood: Touched in 12 recent non-merge commits; review frequently changing responsibilities. (actual 12, limit 10)<br>
+          cli.blood: warning [H005] cli.blood: 12 touches × peak cyclomatic complexity 15; simplify the most complex function. (actual 180, limit 100)<br>
+          cli_tests.blood: warning [H004] cli_tests.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
+          main.blood: warning [H004] main.blood: Touched in 29 recent non-merge commits; review frequently changing responsibilities. (actual 29, limit 10)<br>
+          main.blood: warning [H005] main.blood: 29 touches × peak cyclomatic complexity 12; simplify the most complex function. (actual 348, limit 100)<br>
+          snapshot.blood: warning [H005] snapshot.blood: 8 touches × peak cyclomatic complexity 26; simplify the most complex function. (actual 208, limit 100)
         </div>
         <p>
-          H004 counts touches across the last 100 non-merge commits; H005 multiplies those touches by the file's peak C001 complexity.
+          H004 counts touches across the last 100 non-merge commits. H005 multiplies those touches by the file's peak C001 complexity.
           Shallow clones only see the commits they have.
         </p>
       </section>
@@ -250,8 +267,8 @@ urubu check ../blood-procnet --select D,C001</code></pre>
       <section class="section" id="evidence">
         <h2>how a scan works</h2>
         <p>
-          Instead of guessing call graphs with regexes, Urubu asks the Blood compiler for reachability,
-          module edges and cyclomatic complexity, then layers fast lexical and Git checks on top.
+          Urubu asks the Blood compiler for reachability, module edges and cyclomatic complexity,
+          then layers fast lexical and Git checks on top.
         </p>
         <div class="pipeline">
           <div class="step">
@@ -268,22 +285,122 @@ urubu check ../blood-procnet --select D,C001</code></pre>
           </div>
           <div class="step">
             <b>4 gate and report</b>
-            <p>Apply thresholds, inline urubu:ignore directives and baselines, then emit text, JSON, SARIF, Markdown or HTML.</p>
+            <p>Apply thresholds, inline <code>urubu:ignore</code> directives and baselines, then emit human, grouped, JSON v1, JSON v2 or SARIF output.</p>
           </div>
         </div>
         <p>
-          Scans fail closed: missing or malformed compiler data exits 2 instead of reporting a clean run.
+          Scans fail closed. Missing or malformed compiler data exits 2 and prevents a clean result.
           Urubu skips hidden directories, symlinks, <code>build</code>, <code>target</code> and <code>vendor</code>,
           leaves source files untouched, and never runs the target program or its tests.
           The Blood toolchain itself may update its project store while answering compiler queries.
         </p>
       </section>
 
-      <section class="section" id="rules">
-        <h2>41 implemented checks</h2>
+      <section class="section" id="review">
+        <h2>review every change</h2>
         <p>
-          Every threshold can be tuned or turned off in <code>urubu.json</code>.
-          Equal to the limit passes, and any rule or family can be selected or ignored from the CLI.
+          <code>urubu review</code> compares the working tree with HEAD, includes staged, unstaged and nonignored
+          untracked Blood sources, and reports historical regressions with a warning gate. For a branch review,
+          resolve and verify the merge base of the target branch, then pass it with <code>--base REV</code>.
+          Change <code>origin/main</code> when the target differs. The branch example skips Urubu if the lookup fails.
+        </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="review-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="review-cmd" role="region" aria-label="Review commands" tabindex="0"><code>urubu review --format json-v2 --limit 10
+urubu review --staged --format json-v2
+base=$(git merge-base HEAD origin/main) &amp;&amp;
+urubu review --base "$base" --format grouped</code></pre>
+        </div>
+        <p>
+          <code>review --staged</code> reads the exact stage-zero Git index, including staged sources, policy,
+          suppressions and compiler evidence. It excludes unstaged and untracked files and never changes the index.
+          Unmerged entries, symlinks, gitlinks and unsafe manifests are analysis errors.
+          Review exits 2 if no historical rule is selected.
+        </p>
+
+        <h3>save and verify a fix</h3>
+        <p>
+          Before editing, save a working-tree review to a new private file outside the project.
+          After editing, run <code>verify</code> from the same directory.
+        </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="verify-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="verify-cmd" role="region" aria-label="Save and verify commands" tabindex="0"><code>snapshot_dir=$(mktemp -d)
+urubu review --save "$snapshot_dir/review.json" --format json-v2
+# Edit the project, then verify from the same directory.
+urubu verify "$snapshot_dir/review.json" --format json</code></pre>
+        </div>
+        <p>
+          Verification reports resolved, improved, unchanged, introduced and worsened findings for working-tree reviews.
+          It pins the base tree and fails closed on policy, baseline, coverage or suppression drift.
+          <code>--save</code> is unavailable with <code>--staged</code>, so rerun the same staged command to check an index fix.
+        </p>
+
+        <h3>grouped output and JSON v2</h3>
+        <p>
+          Review defaults to the grouped human report. <code>--format json</code> keeps the stable v1 contract and
+          <code>--format json-v2</code> exposes groups, provenance, related locations and before/after evidence.
+          Grouped output puts blockers and regressions first while preserving full-gate totals.
+        </p>
+        <p>
+          For automation, capture the exit status before parsing stdout and keep stderr separate. Require schema
+          version 2 and <code>count == groups.length</code>, then read <code>total_groups</code>, scope and coverage.
+          Rerun without a display limit before claiming an exhaustive review.
+        </p>
+
+        <h3>impact and similar</h3>
+        <p>
+          Trace production callers, test callers and entry points before removing code. Find exact, renamed, near and
+          substantial partial clones before merging logic.
+        </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="query-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="query-cmd" role="region" aria-label="Impact and similarity commands" tabindex="0"><code>urubu impact app.parse_header --format json
+urubu similar app.parse_header --format json
+urubu similar --changed-since HEAD --format json</code></pre>
+        </div>
+        <p>
+          Impact accepts qualified or unambiguous short names and reports <code>scope.truncated</code> and
+          <code>scope.complete</code>. Similar finds exact, renamed, near and substantial partial clones. Both report
+          truncation and leave the target application and its tests untouched. Read the
+          <a href="https://github.com/ebastos/urubu/blob/main/docs/impact.md">impact guide</a> and
+          <a href="https://github.com/ebastos/urubu/blob/main/docs/similar.md">similarity guide</a> for JSON and
+          failure behavior.
+        </p>
+      </section>
+
+      <section class="section" id="rules">
+        <h2>51 implemented checks</h2>
+        <p>
+          Every threshold can be tuned or turned off in <code>urubu.json</code>. Equal to the limit passes, and any
+          rule or family can be selected or ignored from the CLI. A finding is a review prompt with concrete evidence.
+        </p>
+        <p>
+          Ten checks are opt-in. <code>M001</code>, <code>M002</code>, <code>M003</code>, <code>M005</code>,
+          <code>M006</code>, <code>M007</code>, <code>M008</code>, <code>H004</code>, <code>H006</code> and
+          <code>H007</code> stay out of default project-wide findings. Enable them with <code>--select</code> by ID
+          or family prefix, a non-<code>off</code> entry under <code>rules</code>, or the focused family command.
+          Focused commands request their family's opt-in checks unless configured off or ignored, and
+          <code>--select</code> narrows the request. An explicit selection overrides configured <code>off</code>,
+          and <code>--ignore</code> wins.
+        </p>
+        <p>
+          Stats retains measurements for <code>M002</code>, <code>M003</code>, <code>H004</code>, <code>H006</code>
+          and <code>H007</code> even when their findings are not enabled. <code>M002</code> and <code>M003</code>
+          are collected by every scan. Churn is collected when requested, for example
+          <code>urubu stats --select H004</code> or <code>urubu hotspots --select H004</code>. Growth needs a
+          revision, for example <code>urubu stats --changed-since HEAD~1</code>, and then includes <code>H006</code>
+          and <code>H007</code> measurements by default. Other opt-in rules contribute to stats only when selected
+          or enabled. Stats rows are measurements, not gate findings.
         </p>
         <div class="tabs" role="tablist" aria-label="Rule family">
           <button type="button" role="tab" data-rule-family="*" aria-selected="true">all</button>
@@ -296,10 +413,10 @@ urubu check ../blood-procnet --select D,C001</code></pre>
         </div>
         <div class="rule-list" id="rule-list">
           <article data-family="D"><span class="id">D001</span><p>Unreachable definition. Verify entry points before removing dead code.</p></article>
-          <article data-family="D"><span class="id">D002</span><p>Reachable only from tests. Consider moving the helper to test code.</p></article>
-          <article data-family="D"><span class="id">D003</span><p>Connected group of unreachable functions. Review their shared entry points together.</p></article>
-          <article data-family="D"><span class="id">D004</span><p>All production definitions in a non-entry module are unreachable. Check application wiring.</p></article>
-          <article data-family="D"><span class="id">D005</span><p>Explicitly public function in an executable is unreachable or used only by tests. Verify intended callers.</p></article>
+          <article data-family="D"><span class="id">D002</span><p>Test-only definition in an executable package. Move fixtures to tests or check production wiring.</p></article>
+          <article data-family="D"><span class="id">D003</span><p>Two or more dead functions linked by direct calls in a standalone executable with an explicit entry. Review cycles and shared helpers together.</p></article>
+          <article data-family="D"><span class="id">D004</span><p>In a standalone executable with an explicit entry, every production definition in a non-entry module containing a function is dead. Check for a disconnected module.</p></article>
+          <article data-family="D"><span class="id">D005</span><p>Explicitly public function in a standalone executable with an explicit entry is dead or test-only. Verify intended callers.</p></article>
           <article data-family="D"><span class="id">D006</span><p>No observed use of a direct local workspace dependency. Check for implicit uses and intended wiring.</p></article>
           <article data-family="C"><span class="id">C001</span><p>Cyclomatic complexity &gt; 10. Extract independent decisions.</p></article>
           <article data-family="C"><span class="id">C002</span><p>Cognitive complexity &gt; 15. Simplify nested control flow.</p></article>
@@ -312,30 +429,40 @@ urubu check ../blood-procnet --select D,C001</code></pre>
           <article data-family="R"><span class="id">R002</span><p>Identifier-normalized clones of at least 50 tokens. Check for shared logic.</p></article>
           <article data-family="R"><span class="id">R003</span><p>Identical nontrivial bodies of 15 to 49 tokens, capped by the R001 limit. Check whether sharing improves clarity.</p></article>
           <article data-family="R"><span class="id">R004</span><p>Bodies of 80 to 16384 tokens with at least 90% five-token similarity. Check for shared logic.</p></article>
-          <article data-family="R"><span class="id">R005</span><p>A call of at least 12 tokens appears &gt; 2 times in one function. Check side effects before extracting.</p></article>
+          <article data-family="R"><span class="id">R005</span><p>More than two identical, nonoverlapping call expressions of 12 to 96 tokens in one function. Check side effects before extracting.</p></article>
           <article data-family="A"><span class="id">A001</span><p>Dependency cycle. Separate shared concerns to break the cycle.</p></article>
           <article data-family="A"><span class="id">A002</span><p>Fan-out &gt; 15 callees. Review mixed responsibilities.</p></article>
           <article data-family="A"><span class="id">A003</span><p>Fan-in &gt; 25 callers. Review change impact before editing.</p></article>
           <article data-family="A"><span class="id">A004</span><p>Dependencies on &gt; 10 modules. Review module coupling.</p></article>
           <article data-family="A"><span class="id">A005</span><p>Forbidden module dependency. Respect configured architecture boundaries.</p></article>
-          <article data-family="A"><span class="id">A006</span><p>Acyclic dependency chain &gt; 6 modules. Review excessive layering.</p></article>
-          <article data-family="A"><span class="id">A007</span><p>Isolated module in a multi-module application. Check application wiring.</p></article>
-          <article data-family="M"><span class="id">M001</span><p>Possible thin wrapper. Verify that the abstraction adds value.</p></article>
-          <article data-family="M"><span class="id">M002</span><p>File length &gt; 500 lines. Split by responsibility.</p></article>
-          <article data-family="M"><span class="id">M003</span><p>Module size &gt; 100 definitions. Consider a separate module.</p></article>
-          <article data-family="M"><span class="id">M004</span><p>Module with &gt; 50 explicitly public declarations. Review the API surface.</p></article>
-          <article data-family="M"><span class="id">M005</span><p>Small private expression helper with one caller. Check whether its name clarifies the expression.</p></article>
-          <article data-family="M"><span class="id">M006</span><p>More than 12 tiny non-public functions comprising at least 75% of functions. Review fragmentation.</p></article>
-          <article data-family="M"><span class="id">M007</span><p>Consecutive commented-out statements. Remove stale code or mark as an example.</p></article>
-          <article data-family="M"><span class="id">M008</span><p>TODO or FIXME comment. Resolve or track the outstanding work.</p></article>
-          <article data-family="M"><span class="id">M009</span><p>An if contains only another if, without else branches or bindings. Consider combining their conditions.</p></article>
-          <article data-family="H"><span class="id">H001</span><p>Complexity increased by &gt; 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.</p></article>
-          <article data-family="H"><span class="id">H002</span><p>An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.</p></article>
-          <article data-family="H"><span class="id">H003</span><p>Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.</p></article>
-          <article data-family="H"><span class="id">H004</span><p>File touched &gt; 10 times in the last 100 non-merge commits. Review churn.</p></article>
+          <article data-family="A"><span class="id">A006</span><p>Longest acyclic dependency chain exceeds six modules including the origin. Cyclic vertices are excluded.</p></article>
+          <article data-family="A"><span class="id">A007</span><p>Isolated module in a multi-module executable, not across workspaces or libraries. Check application wiring.</p></article>
+          <article data-family="M"><span class="id">M001</span><p>Opt-in. Possible thin wrapper. Verify that the abstraction adds value.</p></article>
+          <article data-family="M"><span class="id">M002</span><p>Opt-in. File length &gt; 500 lines. Split by responsibility. Measurement remains in stats.</p></article>
+          <article data-family="M"><span class="id">M003</span><p>Opt-in. Module size &gt; 100 definitions. Consider a separate module. Measurement remains in stats.</p></article>
+          <article data-family="M"><span class="id">M004</span><p>Module with &gt; 50 outline signatures beginning with explicit pub. Review the API surface.</p></article>
+          <article data-family="M"><span class="id">M005</span><p>Opt-in. Small private expression helper with one caller. Check whether its name clarifies the expression.</p></article>
+          <article data-family="M"><span class="id">M006</span><p>Opt-in. More than 12 tiny non-public functions and at least 75% of functions are tiny non-public helpers. Tiny means 1 to 12 body tokens, no branches and at most three body lines. Review fragmentation.</p></article>
+          <article data-family="M"><span class="id">M007</span><p>Opt-in. Consecutive commented-out statements. Remove stale code or mark as an example.</p></article>
+          <article data-family="M"><span class="id">M008</span><p>Opt-in. Uppercase TODO or FIXME word inside a comment. Resolve or track the outstanding work.</p></article>
+          <article data-family="M"><span class="id">M009</span><p>An if contains only another if, both guards are simple and neither has an else. Calls and pattern bindings are skipped. Consider combining guards with short-circuit AND.</p></article>
+          <article data-family="H"><span class="id">H001</span><p>Complexity increased by &gt; 3 points in a matched function. Review the added decisions. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H002</span><p>An exact body gained redundant copies at the R001 threshold. Check for shared logic. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H003</span><p>Newly unreachable executable definition. Can flag an unchanged file when its last production caller is removed elsewhere. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H004</span><p>Opt-in. File touched &gt; 10 times in the last 100 non-merge commits. Review churn. Measurement remains in stats.</p></article>
           <article data-family="H"><span class="id">H005</span><p>Touches times peak cyclomatic complexity &gt; 100. Prioritize simplification.</p></article>
-          <article data-family="H"><span class="id">H006</span><p>Net growth &gt; 100 lines. Check whether the file should be split.</p></article>
-          <article data-family="H"><span class="id">H007</span><p>Net growth &gt; 5 public declarations. Review the expanded API.</p></article>
+          <article data-family="H"><span class="id">H006</span><p>Opt-in. Net growth &gt; 100 lines. Check whether the file should be split. Measurement remains in stats.</p></article>
+          <article data-family="H"><span class="id">H007</span><p>Opt-in. Net growth &gt; 5 public declarations. Review the expanded API. Measurement remains in stats.</p></article>
+          <article data-family="H"><span class="id">H008</span><p>In an explicit executable, a definition moved from production reachability to test-only. Can flag an unchanged file when its last production caller is removed elsewhere. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H009</span><p>New function complexity exceeds the configured C001 maximum. Equality passes. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H010</span><p>Normalized clone group gained redundant copies beyond exact H002 growth. Review the related locations. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H011</span><p>New forbidden module dependency or dependency cycle under the current policy. Existing edges and cycles are excluded. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H012</span><p>Explicitly public function signature changed, including ownership, result, generics and contract clauses. Formatting-only edits are ignored.</p></article>
+          <article data-family="H"><span class="id">H013</span><p>A needs or fails set strictly grew on a public or private function. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H014</span><p>Explicitly public declaration was removed or made non-public. Matching across the project keeps moves linked. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H015</span><p>New reasoned <code>urubu:ignore</code> directive or relaxed policy, exclusion or architecture boundary. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H016</span><p>Previously identical routines diverged while retaining at least 70% five-token Dice similarity. Does not fail warning or error gates. Use <code>--fail-on info</code> to gate it. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H017</span><p>Effective package <code>caps</code> or <code>test_caps</code> authority grew. H017 reads both manifests separately from the source index and needs no compiler evidence. Omitted <code>caps</code> is unrestricted and omitted <code>test_caps</code> adds none. Runs in review and historical comparisons.</p></article>
         </div>
       </section>
 
@@ -346,13 +473,19 @@ urubu check ../blood-procnet --select D,C001</code></pre>
             <thead><tr><th>invocation</th><th>result</th></tr></thead>
             <tbody>
               <tr><td><code>check [PATH]</code></td><td>All ordinary checks. Running without arguments checks the current directory.</td></tr>
-              <tr><td><code>dead</code>, <code>complexity</code>, <code>duplicates</code>, <code>architecture</code>, <code>smells</code></td><td>Focus on one rule family.</td></tr>
-              <tr><td><code>stats</code></td><td>Show collected threshold metrics, including nonviolations.</td></tr>
+              <tr><td><code>dead</code>, <code>complexity</code>, <code>duplicates</code>, <code>architecture</code>, <code>smells</code></td><td>Focus on one rule family and request its opt-in checks unless configured off or ignored.</td></tr>
+              <tr><td><code>stats</code></td><td>Show collected threshold metrics, including nonviolations and retained opt-in measurements.</td></tr>
               <tr><td><code>hotspots</code></td><td>Churn and churn weighted by complexity for tracked files.</td></tr>
-              <tr><td><code>diff REV [PATH]</code></td><td>Findings in tracked files changed since REV, plus growth metrics.</td></tr>
-              <tr><td><code>diff REV [PATH] --compare</code></td><td>Also compare complexity, exact duplication and dead code with the old tree.</td></tr>
+              <tr><td><code>diff REV [PATH]</code></td><td>Findings in tracked files changed since REV. H006 and H007 growth findings are opt-in.</td></tr>
+              <tr><td><code>diff REV [PATH] --compare</code></td><td>Also compare complexity, duplication, dead code, contracts and policy with the old tree.</td></tr>
+              <tr><td><code>review [PATH] [--base REV]</code></td><td>Grouped historical regressions against HEAD or REV, including nonignored untracked Blood sources.</td></tr>
+              <tr><td><code>review [PATH] --staged</code></td><td>Review the exact stage-zero Git index with unstaged and untracked files excluded.</td></tr>
+              <tr><td><code>review [PATH] --save FILE</code></td><td>Record a working-tree review for later verification.</td></tr>
+              <tr><td><code>verify FILE [PATH]</code></td><td>Report resolved, improved, unchanged, introduced and worsened findings.</td></tr>
+              <tr><td><code>impact SYMBOL [PATH]</code></td><td>Trace callers, entry points and tests from validated compiler data.</td></tr>
+              <tr><td><code>similar SYMBOL [PATH]</code></td><td>Find related implementations. Use <code>--changed-since REV</code> in place of SYMBOL for changed files.</td></tr>
               <tr><td><code>baseline create [PATH]</code></td><td>Record current findings, normally in PATH/urubu-baseline.json.</td></tr>
-              <tr><td><code>report [PATH]</code></td><td>Run a scan with the same gates and format options as check.</td></tr>
+              <tr><td><code>report [PATH]</code></td><td>Deprecated alias for <code>check</code>, retained for the transition.</td></tr>
               <tr><td><code>init [PATH]</code></td><td>Create a minimal urubu.json without replacing an existing file.</td></tr>
               <tr><td><code>rules</code>, <code>explain ID</code>, <code>doctor</code></td><td>List rules, explain one rule or print local tool versions.</td></tr>
             </tbody>
@@ -361,8 +494,16 @@ urubu check ../blood-procnet --select D,C001</code></pre>
         <p>
           Use <code>--select C,D001</code> for a family and a single ID,
           <code>--ignore C003</code> to subtract a rule,
-          and <code>--severity warning</code> to hide info.
-          An explicit selection can re-enable a disabled rule; ignore wins.
+          and <code>--severity warning</code> to hide info. An explicit selection can re-enable a disabled rule and
+          ignore wins. The command family still limits the results. Ordinary scans gate at error. Review gates at
+          warning and verify uses the saved gate. <code>--fail-on never</code> disables only the findings gate.
+        </p>
+        <p>
+          Current formats are human, grouped, JSON v1, JSON v2 and SARIF 2.1.0. The <code>report</code> alias, Markdown
+          and standalone HTML remain available but deprecated. Review defaults to grouped output.
+          <code>--limit N</code> truncates grouped and JSON v2 scan displays while retaining full-gate totals, and 0
+          means unlimited only there. Impact uses 200 callers and similar 100 matches when N is 0 or omitted, with a
+          maximum of 1000. Other scan formats reject the flag. Diagnostics go to stderr.
         </p>
 
         <h3>configuration</h3>
@@ -387,7 +528,7 @@ urubu check ../blood-procnet --select D,C001</code></pre>
   }
 }</code></pre>
         </div>
-        <p>For a specific exception, place a comment on the target line or immediately before the next line of code. Give exact rule IDs and a nonempty reason:</p>
+        <p>For a specific exception, place a comment on the target line or immediately before the next line of code. Give exact rule IDs and a nonempty reason.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="ignore-line" data-copy-fallback>copy</button>
@@ -398,53 +539,89 @@ urubu check ../blood-procnet --select D,C001</code></pre>
 
         <h3>CI and regression checks</h3>
         <p>
-          Adopt Urubu on an existing repo without fixing old debt first: record a baseline, then fail CI only on new or worse findings.
-          Exit 0 means below the gate, 1 means the gate fired, and 2 means invalid input or a failed scan.
+          Adopt Urubu on an existing repo without fixing old debt first. Create a baseline once, then fail CI only on
+          new or worse findings. Exit 0 means below the gate, 1 means the completed scan reached its gate, and 2 means
+          usage, configuration or analysis failed.
         </p>
+        <p>One-time setup. Baseline and report output paths must be new files.</p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="baseline-cmd" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="baseline-cmd" role="region" aria-label="One-time baseline setup" tabindex="0"><code>urubu baseline create .</code></pre>
+        </div>
+        <p>Run these checks in CI. Use a fresh SARIF path on each run.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="ci-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="ci-cmd" role="region" aria-label="CI commands" tabindex="0"><code>urubu baseline create .
-urubu check . --baseline urubu-baseline.json --fail-on warning
-urubu report . --format sarif -o findings.sarif --fail-on never</code></pre>
+          <pre id="ci-cmd" role="region" aria-label="CI commands" tabindex="0"><code>urubu check . --baseline urubu-baseline.json --fail-on warning
+urubu check . --format sarif -o findings.sarif --fail-on never</code></pre>
         </div>
         <p>
-          To gate pull requests on what actually got worse since a base revision (complexity jumps, new exact clones, or functions that just became unreachable even in untouched files), ask for historical comparison:
+          For pull requests, replace <code>origin/main</code> if the target differs and verify <code>$base</code> is
+          the intended merge base. Keep <code>|| exit 2</code> so a failed lookup cannot run scans with an empty base.
+          Use the index-only command when CI must reproduce exactly what was staged.
         </p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="compare-cmd" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="compare-cmd" role="region" aria-label="Historical comparison commands" tabindex="0"><code>urubu diff main --compare
-urubu diff main --select H001,H002,H003 --fail-on warning</code></pre>
+          <pre id="compare-cmd" role="region" aria-label="Historical comparison commands" tabindex="0"><code>base=$(git merge-base HEAD origin/main) || exit 2
+urubu review --base "$base" --format json-v2 --fail-on warning
+urubu review --staged --base "$base" --format json-v2
+urubu diff "$base" --compare</code></pre>
         </div>
+        <p>
+          Review runs historical regressions only and includes nonignored untracked sources. Ordinary
+          <code>diff</code> and <code>check --changed-since</code> stay tracked-only. A refused comparison exits 2.
+          Shallow clones can undercount churn.
+        </p>
 
         <h3>AI coding agents</h3>
         <p>
-          Every checkout and release archive bundles an agent skill at <code>.agents/skills/urubu/SKILL.md</code>.
-          Copy it into your project's skills directory with <code>urubu</code> and <code>blood</code> on PATH,
-          or point an agent directly at it to review branches for regressions, dead code and test gaps using
-          <code>--format json</code> before opening a PR.
+          Every checkout and release archive bundles an agent skill at
+          <code>.agents/skills/urubu/SKILL.md</code>. Copy <code>.agents/skills/urubu/</code> into the project's
+          agent skills directory with <code>urubu</code> and <code>blood</code> on PATH, or point an agent directly
+          at <code>SKILL.md</code>. The skill covers review, staged scope, save/verify, impact, similarity, exit
+          statuses, JSON invariants and coverage gaps.
         </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="agent-prompt" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="agent-prompt" role="region" aria-label="Prompt for an AI coding agent" tabindex="0"><code>Use Urubu to compare my working tree with HEAD. Report only regressions, flag any gaps in coverage and leave the files unchanged.</code></pre>
+        </div>
       </section>
 
       <section class="section" id="limits">
         <h2>tradeoffs and limits</h2>
         <ul>
-          <li><strong>Conservative on libraries.</strong> Blood can mark library exports as test-only because callers live outside the repo. Urubu prefers missing an unused export over telling you to delete public APIs or their helpers.</li>
-          <li><strong>Token metrics are fast approximations.</strong> C002 through C005, C007 and clone rules work on tokens, not a second typechecker. Always check side effects before extracting a repeated call (R005).</li>
-          <li><strong>No composite quality score.</strong> Every finding is a concrete measurement you can inspect, tune, baseline or suppress inline with a reason.</li>
-          <li><strong>Read-only historical comparisons.</strong> <code>--compare</code> extracts the old Git tree into a private temporary directory with an isolated compiler store and never touches your working tree. Unsupported or incomplete historical trees exit 2 rather than passing cleanly.</li>
-          <li><strong>Reports include local code metadata.</strong> JSON, SARIF and HTML outputs contain file paths, symbol names and comment text. Review them before sharing externally.</li>
+          <li><strong>Conservative on libraries.</strong> Blood can mark library exports as test-only because callers live outside the repo. Urubu favors missing an unused export and leaves public API removal decisions with the reviewer.</li>
+          <li><strong>Token metrics are fast approximations.</strong> C002 through C005, C007 and clone rules work on tokens and have no second typechecker. Check side effects before extracting a repeated call (R005). Similarity does not establish semantic equivalence.</li>
+          <li><strong>Every finding needs review.</strong> There is no composite quality score. Each finding exposes a concrete measurement or compiler fact that you can inspect, tune, baseline or suppress inline with a reason.</li>
+          <li><strong>Review scope follows Git.</strong> Working-tree review covers tracked files plus nonignored untracked Blood sources. Staged review covers only the stage-zero index. Ordinary diff and hotspots cover tracked paths only. Ignored files, symlinks, manifests, hidden paths and build output stay outside the source index.</li>
+          <li><strong>Historical comparisons need compatible trees.</strong> Use Git 2.45 or newer with requested objects available locally. Source roots, package names and executable or library status must match. Historical symlinks, submodules, unsafe paths, remote dependency declarations, toolchain overrides and unsupported native build instructions are refused. Unsupported or incomplete evidence exits 2.</li>
+          <li><strong>Comparisons are read-only.</strong> Urubu extracts one Git tree into a private temporary directory with an isolated compiler store. It never checks out the old tree or runs the target application and its tests. The Blood toolchain may update its project store.</li>
+          <li><strong>History needs commits.</strong> Churn uses up to the last 100 non-merge commits available in the clone. Shallow clones can undercount it.</li>
+          <li><strong>Saved snapshots are private.</strong> They can contain paths, policy, baseline and suppression text. Verify fails closed on drift and never overwrites the snapshot or changes source. Saved verification is unavailable for staged reviews.</li>
+          <li><strong>Reports include local code metadata.</strong> JSON, grouped, SARIF and HTML outputs can contain file paths, symbol names and comment text. Review them before sharing externally.</li>
         </ul>
+        <p>
+          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">51-rule guide</a>,
+          <a href="https://github.com/ebastos/urubu/blob/main/docs/grouped.md">grouped report contract</a>,
+          <a href="https://github.com/ebastos/urubu/blob/main/docs/staged.md">staged review scope</a> and
+          <a href="https://github.com/ebastos/urubu/blob/main/docs/verify.md">saved verification behavior</a>.
+        </p>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.2.4 · scans from commit 1b9e874 · 27 December 2026</span>
+      <span>Urubu 0.3.0 · scans from commit 2b795ed · 28 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
