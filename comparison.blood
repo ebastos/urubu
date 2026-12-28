@@ -79,7 +79,7 @@ fn compare_history_mode(root: str, tree: str, config_path: str, policy: Policy, 
     let problem = comparison_scope(root, tree, mut scope)
     if !problem.is_empty() { return problem }
     if include_untracked {
-        let extra = comparison_untracked(root, policy, mut scope)
+        let extra = comparison_untracked(root, mut scope)
         if !extra.is_empty() { return extra }
     }
     comparison_exclusions(policy, mut scope)

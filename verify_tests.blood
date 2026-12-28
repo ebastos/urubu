@@ -327,3 +327,17 @@ test "verify load rejects malformed and missing snapshots" {
         assert verify_load("-").is_err()
     }
 }
+test "saved review self-audit rules may add H015 over a disabled current policy" {
+    let .Ok(policy) = parse_policy(r#"{"rules":{"H015":"off"}}"#, PolicyOptions {}) else {
+        assert false
+        return
+    }
+    let base = review_rules(policy, false)
+    let audit = review_rules(policy, true)
+    assert !base.contains("H015") && audit.contains("H015")
+    assert verify_rules_match(policy, base)
+    assert verify_rules_match(policy, audit)
+    let forged = audit.clone()
+    forged.push("C001")
+    assert !verify_rules_match(policy, forged)
+}

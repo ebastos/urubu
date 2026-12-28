@@ -91,3 +91,12 @@ application or its tests.
 * **0**: verification completed and the saved gate was not reached;
 * **1**: the saved gate was reached;
 * **2**: usage, validation, drift, Git, compiler or I/O failure.
+
+## H015 policy self-audit
+
+A saved review records the H015 self-audit when the base policy enabled H015
+but the current configuration disables it or lowers it below warning. Verify
+rechecks that plan against the pinned base configuration before comparing
+findings, so a saved H015 finding cannot disappear by treating the current
+`off` setting as authoritative. A base policy that already disabled H015 keeps
+it disabled for both save and verify.

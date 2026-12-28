@@ -178,8 +178,13 @@ lexer comments only, so text in strings is ignored. A suppression keeps its
 identity across line movement within the same function and across Git renames;
 moving it to another function or adding another suppression counts as new.
 H015 findings bypass the new exclusions and inline suppressions, but still
-honour rule selection, `--severity`, baselines and the gate. See
-[policy-history.md](policy-history.md) for the comparison details.
+honour rule selection, `--severity`, baselines and the gate. H015 cannot be
+removed from `diff --compare` or `review` by a current `off` setting when it
+was enabled in the old revision, and its findings keep at least warning
+severity when the current policy tries to lower it to `info`. A previously
+disabled H015 stays disabled; explicit `--ignore` and `--select` still
+control the audit. See [policy-history.md](policy-history.md) for the
+comparison details.
 
 ### Comparison limits
 
@@ -209,8 +214,11 @@ rules (the same H001-H003 and H008-H017 family as `diff --compare`) against one 
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
-review. `--fail-on` overrides the warning gate, and `--base` is valid only for
-this command.
+review. The H015 self-audit is the exception to a current `H015: off` or
+`H015: info` setting when H015 was enabled in the base revision; it remains
+subject to `--ignore`, `--select`, minimum severity, baselines and the gate.
+`--fail-on` overrides the warning gate, and `--base` is valid only for this
+command.
 
 Review compares tracked files plus nonignored untracked Blood source files.
 The untracked set comes from Git's `--others --exclude-standard` listing and
@@ -220,6 +228,12 @@ symlinks, manifests, hidden paths and build output are not analyzed. Ordinary
 never stages files and does not run the target application.
 
 ## Staged review scope
+
+Staged review applies the same H015 self-audit. The old H015 enablement comes
+from the base tree in the original repository; the current policy and source
+paths come from the index snapshot. Unstaged and untracked files are not part
+of that audit, and no Git command is run in the temporary snapshot.
+
 
 `review --staged` uses the same `historical_ids()` regression family and review
 gates as working-tree review, but its current inventory comes from the

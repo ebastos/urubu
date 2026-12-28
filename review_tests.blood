@@ -37,17 +37,34 @@ test "review shares the canonical historical regression list" {
 test "review plans only enabled selected regression rules" {
     let .Ok(opts) = parse_cli(["review", "--select", "H003,H008"]) else { assert false; return }
     let .Ok(policy) = parse_policy("", PolicyOptions { select: opts.select.clone() }) else { assert false; return }
-    let rules = review_rules(policy)
+    let rules = review_rules(policy, false)
     assert rules.len() == 2 && rules.contains("H003") && rules.contains("H008")
     let .Ok(off) = parse_policy("", PolicyOptions { ignore: "H" }) else {
         assert false
         return
     }
-    assert review_rules(off).is_empty()
+    assert review_rules(off, false).is_empty()
 }
 
 test "review reports selection errors before scanning" {
     assert parse_cli(["review", "--select", "H003,C001"]).is_err()
     assert parse_cli(["review", "--base", "-bad"]).is_err()
     assert parse_cli(["review", "--base", "A..B"]).is_err()
+}
+test "review self-audit plan includes H015 only when the old policy enabled it" {
+    let .Ok(policy) = parse_policy(r#"{"rules":{"H015":"off"}}"#, PolicyOptions {}) else {
+        assert false
+        return
+    }
+    let base = review_rules(policy, false)
+    let audit = review_rules(policy, true)
+    assert !base.contains("H015") && audit.contains("H015")
+    assert audit.len() == base.len() + 1
+    let .Ok(plan) = review_plan(policy, true) else { assert false; return }
+    assert plan.contains("H015")
+    let .Ok(ignored) = parse_policy("", PolicyOptions { ignore: "H" }) else {
+        assert false
+        return
+    }
+    assert review_plan(ignored, false).is_err()
 }

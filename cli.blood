@@ -262,6 +262,10 @@ priv fn comparison_ids(opts: Cli) -> Vec<str> {
     ids
 }
 
+priv fn comparison_requested(opts: Cli) -> bool {
+    opts.compare || !comparison_ids(opts).is_empty()
+}
+
 priv fn validate_comparison(opts: Cli) -> str {
     if opts.command == "review" { return "" }
     let requested = comparison_ids(opts)
@@ -273,13 +277,16 @@ priv fn validate_comparison(opts: Cli) -> str {
     }
 }
 
-priv fn comparison_rules(opts: Cli, policy: Policy) -> Result<Vec<str>, str> {
+priv fn audit_rule(policy: Policy, id: str, audit: bool) -> bool {
+    id == "H015" && audit && rule_disabled_by_config(policy, "H015")
+}
+
+priv fn comparison_rules(opts: Cli, policy: Policy, audit: bool) -> Result<Vec<str>, str> {
     let requested = comparison_ids(opts)
     let rules: Vec<str> = []
     for id in historical_ids() {
-        if (opts.compare || requested.contains(id)) && matches_rule(policy, id) {
-            rules.push(id.clone())
-        }
+        let enabled = matches_rule(policy, id) || audit_rule(policy, id, audit)
+        if (opts.compare || requested.contains(id)) && enabled { rules.push(id.clone()) }
     }
     if rules.is_empty() && (opts.compare || !requested.is_empty()) {
         return .Err("historical comparison requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
@@ -289,20 +296,49 @@ priv fn comparison_rules(opts: Cli, policy: Policy) -> Result<Vec<str>, str> {
 
 // Review always plans its full enabled regression set; an explicit --select
 // narrows it through policy rather than requiring --compare.
-priv fn review_rules(policy: Policy) -> Vec<str> {
+priv fn review_rules(policy: Policy, audit: bool) -> Vec<str> {
     let rules: Vec<str> = []
     for id in historical_ids() {
-        if matches_rule(policy, id) { rules.push(id.clone()) }
+        if matches_rule(policy, id) || audit_rule(policy, id, audit) { rules.push(id.clone()) }
     }
     rules
 }
 
-fn review_plan(policy: Policy) -> Result<Vec<str>, str> {
-    let rules = review_rules(policy)
+fn review_plan(policy: Policy, audit: bool) -> Result<Vec<str>, str> {
+    let rules = review_rules(policy, audit)
     if rules.is_empty() {
         return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
     }
     .Ok(rules)
+}
+
+// The current configuration may not silence the audit of its own H015
+// relaxation. Read the old policy only when no CLI filter already decides
+// H015 and the current config disables it.
+priv fn cli_policy_audit(root: str, tree: str, policy: Policy, historical: bool) -> Result<bool, str>
+    needs { std.sys.Process } {
+    if !historical || tree.is_empty() || !rule_disabled_by_config(policy, "H015") {
+        return .Ok(false)
+    }
+    policy_history_revision_audit(root, tree)
+}
+
+priv fn cli_comparison_plan(opts: Cli, policy: Policy, tree: str, historical: bool)
+    -> Result<Vec<str>, str> needs { std.sys.Process } {
+    let audit = match cli_policy_audit(opts.root, tree, policy, historical) {
+        .Err(e) => return .Err(e),
+        .Ok(enabled) => enabled,
+    }
+    comparison_rules(opts, policy, audit)
+}
+
+fn review_plan_at(root: str, tree: str, policy: Policy) -> Result<Vec<str>, str>
+    needs { std.sys.Process } {
+    let audit = match cli_policy_audit(root, tree, policy, true) {
+        .Err(e) => return .Err(e),
+        .Ok(enabled) => enabled,
+    }
+    review_plan(policy, audit)
 }
 
 fn parse_cli(args: Vec<str>) -> Result<Cli, str> {

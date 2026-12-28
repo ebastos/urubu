@@ -108,7 +108,7 @@ test "added complexity: H009 selection and malformed threshold configuration" {
         assert false
         return
     }
-    let .Ok(rules) = comparison_rules(opts, policy) else { assert false; return }
+    let .Ok(rules) = comparison_rules(opts, policy, false) else { assert false; return }
     assert rules.len() == 1 && rules[0] == "H009"
     let malformed = r#"{"rules":{"H009":{"max":2}}}"#
     assert parse_policy(malformed, PolicyOptions {}).is_err()

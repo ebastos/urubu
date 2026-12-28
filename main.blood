@@ -193,13 +193,17 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
 
 priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let comparisons = match comparison_rules(opts, policy) { .Err(e) => return .Err(e), .Ok(v) => v }
+    let historical = comparison_requested(opts)
     // Resolve the user reference exactly once. All Git queries share its immutable tree.
     let tree = if opts.revision == "" { "" } else {
-        match history_tree(opts.root, opts.revision, !comparisons.is_empty()) {
+        match history_tree(opts.root, opts.revision, historical) {
             .Err(e) => return .Err(e),
             .Ok(oid) => oid,
         }
+    }
+    let comparisons = match cli_comparison_plan(opts, policy, tree, historical) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
     }
     let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
     let raw: Vec<Finding> = []
@@ -215,11 +219,10 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
 
 // Review one immutable base tree with the enabled historical regression set.
 // The tree is resolved by the caller so verify can pin it exactly once.
-fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str) -> Result<Vec<Finding>, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let rules = match review_plan(policy) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
+fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if rules.is_empty() {
+        return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
@@ -244,7 +247,11 @@ priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fi
         .Err(e) => return .Err(e),
         .Ok(oid) => oid,
     }
-    review_at_tree(opts, policy, config_path, tree)
+    let rules = match review_plan_at(opts.root, tree, policy) {
+        .Err(e) => return .Err(e),
+        .Ok(planned) => planned,
+    }
+    review_at_tree(opts, policy, config_path, tree, rules)
 }
 
 // Write a new baseline to stdout ("-"), the chosen file or the default

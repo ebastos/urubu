@@ -20,6 +20,15 @@ ordinary v1 findings with `rule: "H015"`, severity `warning`, and `limit: 0`.
 `actual` is the number of new suppressions for an inline finding and `1` for a
 configuration finding.
 
+The audit protects itself. If H015 was enabled in the old revision, a current
+`urubu.json` that sets H015 to `off` does not remove it from `diff --compare`,
+`review`, `review --staged`, `review --save` or `verify` planning, and one
+that sets it to `info` cannot lower the self-audit findings below warning.
+Explicit `--ignore H015` still wins, an explicit `--select` still controls the
+plan, and `--severity` still filters the emitted findings. A rule that was
+already `off` in the old revision stays disabled; H015 is not resurrected
+merely because it is off again now.
+
 ## Inline suppressions
 
 Only directives accepted by the ordinary suppression reader count:
@@ -48,10 +57,12 @@ reported at the current target line with column zero.
 
 The source inventory is independent of both revisions' `project.exclude`
 settings and includes tracked files even when the new policy excludes them.
-Only files present in the index are compared, matching other historical
-checks; stage new files before scanning. H015 findings themselves are not
-removed by the new exclusions or by an inline `H015` suppression. Selection,
-ignore, minimum severity, baselines and the gate still apply.
+Ordinary `diff` compares files present in the index; stage new files before
+scanning. `review` also compares nonignored untracked Blood sources, including
+a source hidden by a newly added exclusion, so the exclusion cannot hide its
+own evidence. Staged review uses only index paths. H015 findings themselves
+are not removed by the new exclusions or by an inline `H015` suppression.
+Selection, ignore, minimum severity, baselines and the gate still apply.
 
 ## Configuration changes
 
@@ -71,17 +82,25 @@ effectively:
 | Severity lowered, including removal of an override that lowers the built-in default | One finding for that rule. |
 | Effective maximum raised, including removal of an override that raises the built-in default | One finding for that rule. |
 | Rule re-enabled or severity/limit strengthened | Not reported. |
-| New `project.exclude` pattern that excludes an existing tracked source path | One finding at that path with symbol `project.exclude`. |
+| New `project.exclude` pattern that excludes a source path in the current comparison scope | One finding at that path with symbol `project.exclude`. |
 | New exclusion pattern matching no current source path | One finding at the configuration path with the pattern as symbol. |
 | Removal of a boundary `from`/`forbid` pair | One finding per removed pair with symbol `from -> forbid`. |
 
+The comparison uses the current built-in defaults for an omitted rule. In
+particular, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are
+opt-in (`off` unless selected, enabled in configuration, or requested by a
+focused command), and H016 is informational. Removing an override that
+enabled one of those opt-in rules is therefore a disabling; adding such an
+override is stronger and is not reported. H015 itself defaults to warning.
+
 A rule disabled in both revisions, or a rule changing from `off` to enabled,
 does not produce a rule finding even if its configured maximum changed. An
-exclusion that only affects a newly added file is not a loss of prior coverage
-and is not reported as a path finding. A pattern that matches only paths
-already excluded by another pattern is redundant and is not reported.
-Boundary pairs are compared exactly; rewriting an equivalent boundary as a
-new glob can appear as a removed pair.
+exclusion that affects a path absent from the old tree is reported when that
+path is in the current comparison scope (tracked for `diff`, plus nonignored
+untracked sources for `review`, and index paths for `review --staged`). A
+pattern that matches only paths already excluded by another pattern is
+redundant and is not reported. Boundary pairs are compared exactly;
+rewriting an equivalent boundary as a new glob can appear as a removed pair.
 
 ## Scope, baselines and limits
 

@@ -55,13 +55,20 @@ fn comparison_key(path: str, symbol: str) -> str {
 // Add only files that both Git considers nonignored untracked sources and
 // the ordinary lexical inventory would analyze. This keeps ignored files,
 // symlinks, manifests, hidden paths and build output out of review scope.
-fn comparison_untracked(root: str, policy: Policy, mut scope: ComparisonScope) -> str
+// Exclusions are deliberately not applied here: H015 must see a newly
+// excluded path, while every ordinary comparison still applies the policy to
+// its own findings.
+fn comparison_untracked(root: str, mut scope: ComparisonScope) -> str
     needs { std.sys.Fs, std.sys.Process } {
     let names = match history_git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], true) {
         .Ok(s) => s.clone(),
         .Err(reason) => return reason.clone(),
     }
     if !names.is_empty() && !names.ends_with("\0") { return "incomplete Git untracked paths" }
+    let policy = match parse_policy("", PolicyOptions {}) {
+        .Ok(p) => p,
+        .Err(_) => return "cannot initialize comparison source inventory",
+    }
     let sources: Vec<str> = []
     let issue = source_files(root, "", policy, mut sources)
     if !issue.is_empty() { return issue }

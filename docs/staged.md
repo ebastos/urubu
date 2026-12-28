@@ -91,3 +91,11 @@ the target application or its tests.
 
 See [comparison limits](rules.md#comparison-limits) for the shared manifest
 and historical-tree restrictions.
+## Policy self-audit
+
+`review --staged` resolves H015's old enablement from the base tree in the
+original repository, then reads the staged policy and index paths. A staged
+`H015: off` or lower severity therefore cannot hide H015's own policy
+findings, while an H015 that was already off in the base remains disabled.
+The audit uses only the index snapshot for current source and policy; it does
+not invoke Git in the temporary directory and does not read untracked files.

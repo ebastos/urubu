@@ -402,13 +402,25 @@ EOF
             [["H015", "urubu.json", "H003"]]);
     ' <"$tmp/out"
     printf '%s\n' '{"rules":{"H003":"off","H015":"off"}}' >"$app/urubu.json"
-    expect 0 review "$app" --base "$base"
-    printf '%s\n' '{"rules":{"H015":"off"},"project":{"exclude":["orphan.blood"]}}' >"$app/urubu.json"
-    expect 0 review "$app" --base "$base"
+    # H015 was enabled at the base, so disabling it cannot hide the audit.
+    expect 1 review "$app" --base "$base"
     node -e '
         const assert = require("node:assert/strict");
         const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-        assert.deepEqual(doc.findings, []);
+        assert.deepEqual(doc.findings.map(f => [f.rule, f.path, f.symbol]), [
+            ["H015", "urubu.json", "H003"],
+            ["H015", "urubu.json", "H015"],
+        ]);
+    ' <"$tmp/out"
+    printf '%s\n' '{"rules":{"H015":"off"},"project":{"exclude":["orphan.blood"]}}' >"$app/urubu.json"
+    expect 1 review "$app" --base "$base"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.deepEqual(doc.findings.map(f => [f.rule, f.path, f.symbol]), [
+            ["H015", "orphan.blood", "project.exclude"],
+            ["H015", "urubu.json", "H015"],
+        ]);
     ' <"$tmp/out"
     # A review with no enabled historical rule is an analysis/configuration
     # error, not a clean result. Explicitly selecting an off rule is too.
@@ -672,6 +684,122 @@ EOF
     grep -q "historical urubu.json" "$tmp/err"
 }
 
+policy_guard() {
+    # A current H015=off/info may not suppress the audit of its own relaxation.
+    local app="$tmp/policy self guard" base
+    local -x TMPDIR="$tmp/policy-guard-scratch"
+    mkdir -p "$TMPDIR" "$app"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+    cp tests/package.txt "$app/package.blood"
+    cp tests/main.txt "$app/main.blood"
+    git init -q "$app"
+    git -C "$app" add .
+    base=$(snapshot "$app")
+    cat >"$app/hidden.blood" <<'EOF'
+namespace fixture
+
+// TODO: hidden by policy
+fn hidden() -> i64 { 1 }
+EOF
+    printf '%s\n' '{"rules":{"H015":"off","C001":"off"},"project":{"exclude":["**"]}}' >"$app/urubu.json"
+    expect 1 review "$app" --base "$base"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        const keys = new Set(doc.findings.map(f => `${f.rule}:${f.path}:${f.symbol}`));
+        assert(keys.has("H015:urubu.json:H015"));
+        assert(keys.has("H015:urubu.json:C001"));
+        assert(keys.has("H015:hidden.blood:project.exclude"));
+        assert(keys.has("H015:main.blood:project.exclude"));
+        assert(doc.findings.every(f => f.severity === "warning"));
+    ' <"$tmp/out"
+    expect 0 review "$app" --base "$base" --severity error
+    expect 0 review "$app" --base "$base" --ignore H015
+    expect 0 review "$app" --base "$base" --select H001
+    expect 1 diff "$base" "$app" --compare --fail-on warning
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert(doc.findings.some(f => f.rule === "H015" && f.symbol === "H015"));
+        assert(doc.findings.some(f => f.rule === "H015" && f.symbol === "C001"));
+        assert(!doc.findings.some(f => f.path === "hidden.blood"));
+    ' <"$tmp/out"
+
+    # Removed boundaries stay visible even when the new policy excludes all.
+    local boundaries="$tmp/policy boundary guard"
+    mkdir -p "$boundaries"
+    cp tests/package.txt "$boundaries/package.blood"
+    cp tests/main.txt "$boundaries/main.blood"
+    printf '%s\n' '{"architecture":{"boundaries":[{"from":"app","forbid":["db"]}]}}' >"$boundaries/urubu.json"
+    git init -q "$boundaries"
+    git -C "$boundaries" add .
+    base=$(snapshot "$boundaries")
+    printf '%s\n' '{"rules":{"H015":"off"},"project":{"exclude":["**"]},"architecture":{"boundaries":[]}}' >"$boundaries/urubu.json"
+    expect 1 review "$boundaries" --base "$base"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert(doc.findings.some(f => f.rule === "H015" && f.symbol === "app -> db"));
+        assert(doc.findings.some(f => f.rule === "H015" && f.symbol === "H015"));
+    ' <"$tmp/out"
+
+    # H015 already disabled in the base is not resurrected by the self-audit.
+    local prior="$tmp/policy prior off"
+    local all_h='"H001":"off","H002":"off","H003":"off","H008":"off","H009":"off","H010":"off","H011":"off","H012":"off","H013":"off","H014":"off","H015":"off","H016":"off","H017":"off"'
+    mkdir -p "$prior"
+    cp tests/package.txt "$prior/package.blood"
+    cp tests/main.txt "$prior/main.blood"
+    printf '{"rules":{%s}}\n' "$all_h" >"$prior/urubu.json"
+    git init -q "$prior"
+    git -C "$prior" add .
+    base=$(snapshot "$prior")
+    expect 2 review "$prior" --base "$base"
+    expect 2 diff "$base" "$prior" --compare
+
+    # Staged review uses the index policy and staged new paths for the
+    # self-audit, never the worktree or a Git call in the temporary snapshot.
+    local staged="$tmp/policy staged"
+    mkdir -p "$staged"
+    cp tests/package.txt "$staged/package.blood"
+    cp tests/main.txt "$staged/main.blood"
+    git init -q "$staged"
+    git -C "$staged" add .
+    base=$(snapshot "$staged")
+    printf '%s\n' '{"rules":{"H003":"off","H015":"off"},"project":{"exclude":["fresh.blood"]}}' >"$staged/urubu.json"
+    printf 'namespace fixture\n\nfn fresh() -> i64 { 1 }\n' >"$staged/fresh.blood"
+    git -C "$staged" add urubu.json fresh.blood
+    printf '%s\n' '{"rules":{"H003":"off","H015":"off","C001":"off"}}' >"$staged/urubu.json"
+    expect 1 review "$staged" --staged --base "$base"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        const keys = new Set(doc.findings.map(f => `${f.rule}:${f.path}:${f.symbol}`));
+        assert(keys.has("H015:urubu.json:H003"));
+        assert(keys.has("H015:urubu.json:H015"));
+        assert(keys.has("H015:fresh.blood:project.exclude"));
+        assert(!keys.has("H015:urubu.json:C001"));
+        assert(doc.findings.every(f => f.severity === "warning"));
+    ' <"$tmp/out"
+
+    # Saved reviews and verify retain the same self-audit plan and findings.
+    local saved="$tmp/policy saved"
+    mkdir -p "$saved"
+    cp tests/package.txt "$saved/package.blood"
+    cp tests/main.txt "$saved/main.blood"
+    git init -q "$saved"
+    git -C "$saved" add .
+    base=$(snapshot "$saved")
+    printf '%s\n' '{"rules":{"H015":"off"}}' >"$saved/urubu.json"
+    expect 1 review "$saved" --base "$base" --save "$tmp/policy-self-audit.json"
+    expect 1 verify "$tmp/policy-self-audit.json"
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.kind, "urubu.verify");
+        assert(doc.findings.some(f => f.rule === "H015" && f.symbol === "H015"));
+    ' <"$tmp/out"
+}
+
 if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history contracts policy; fi
 for area in "$@"; do
     case "$area" in
@@ -684,7 +812,7 @@ for area in "$@"; do
         boundaries) boundary_history ;;
         clone_history) clone_history_rules ;;
         contracts) contracts ;;
-        policy) policy_history ;;
+        policy) policy_history; policy_guard ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

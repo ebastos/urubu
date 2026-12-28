@@ -258,9 +258,9 @@ fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedI
         .Err(e) => return .Err(e),
         .Ok(oid) => oid,
     }
-    let rules = match review_plan(policy) {
+    let rules = match review_plan_at(opts.root, tree, policy) {
         .Err(e) => return .Err(e),
-        .Ok(v) => v,
+        .Ok(planned) => planned,
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}

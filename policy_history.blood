@@ -49,36 +49,42 @@ priv fn policy_history_default_severity(rule: str) -> str {
         "D002" | "D003" | "D004" | "D005" | "D006" |
         "A003" | "A007" |
         "R003" | "R004" | "R005" |
-        "M001" | "M005" | "M006" | "M007" | "M008" | "M009" => "info",
+        "M009" | "H016" => "info",
+        "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
+        "H004" | "H006" | "H007" => "off",
         _ => "warning",
     }
 }
 
+// The maxima mirror the limits emitted by the ordinary collectors. Keeping
+// them as data avoids a large dispatch chain and preserves H015's comparison
+// against an omitted setting.
 priv fn policy_history_default_maximum(rule: str) -> Option<u64> {
-    match rule {
-        "C001" => .Some(10u64),
-        "C002" => .Some(15u64),
-        "C003" => .Some(4u64),
-        "C004" => .Some(60u64),
-        "C005" => .Some(6u64),
-        "C006" => .Some(100u64),
-        "C007" => .Some(8u64),
-        "R001" | "R002" => .Some(49u64),
-        "R005" => .Some(2u64),
-        "A002" => .Some(15u64),
-        "A003" => .Some(25u64),
-        "A004" => .Some(10u64),
-        "A006" => .Some(6u64),
-        "M002" => .Some(500u64),
-        "M003" => .Some(100u64),
-        "M004" => .Some(50u64),
-        "M006" => .Some(12u64),
-        "H001" => .Some(3u64),
-        "H004" => .Some(10u64),
-        "H005" | "H006" => .Some(100u64),
-        "H007" => .Some(5u64),
-        _ => .None,
-    }
+    let defaults = Map.new<str, u64>()
+    defaults.insert("C001", 10u64)
+    defaults.insert("C002", 15u64)
+    defaults.insert("C003", 4u64)
+    defaults.insert("C004", 60u64)
+    defaults.insert("C005", 6u64)
+    defaults.insert("C006", 100u64)
+    defaults.insert("C007", 8u64)
+    defaults.insert("R001", 49u64)
+    defaults.insert("R002", 49u64)
+    defaults.insert("R005", 2u64)
+    defaults.insert("A002", 15u64)
+    defaults.insert("A003", 25u64)
+    defaults.insert("A004", 10u64)
+    defaults.insert("A006", 6u64)
+    defaults.insert("M002", 500u64)
+    defaults.insert("M003", 100u64)
+    defaults.insert("M004", 50u64)
+    defaults.insert("M006", 12u64)
+    defaults.insert("H001", 3u64)
+    defaults.insert("H004", 10u64)
+    defaults.insert("H005", 100u64)
+    defaults.insert("H006", 100u64)
+    defaults.insert("H007", 5u64)
+    defaults.lookup(rule)
 }
 
 priv fn policy_history_rule_value(value: std.json.Value) -> PolicyHistoryRule {
@@ -168,6 +174,27 @@ priv fn policy_history_config(text: str) -> Result<PolicyHistoryConfig, str> {
         .Err(reason) => return .Err(move reason),
     }
     .Ok(PolicyHistoryConfig { document: move document, policy: move policy })
+}
+
+/// Read H015's historical enablement before planning a comparison. The
+/// current policy must not be able to suppress the audit of its own removal.
+pub fn policy_history_revision_audit(root: str, tree: str) -> Result<bool, str>
+    needs { std.sys.Process } {
+    let listed = match history_git(root, ["ls-tree", "--name-only", "-z", tree.clone(), "--", "urubu.json"], true) {
+        .Ok(names) => names,
+        .Err(reason) => return .Err(move reason),
+    }
+    let text = if listed.is_empty() { "" } else {
+        match history_git(root, ["show", "$tree:urubu.json"], true) {
+            .Ok(config) => config,
+            .Err(reason) => return .Err(move reason),
+        }
+    }
+    let config = match policy_history_config(text) {
+        .Ok(parsed) => parsed,
+        .Err(reason) => return .Err("historical urubu.json: $reason"),
+    }
+    .Ok(matches_rule(config.policy, "H015"))
 }
 
 priv fn policy_history_effective_severity(rule: str, setting: PolicyHistoryRule) -> str {
@@ -419,14 +446,18 @@ priv fn policy_history_configs(root: str, previous_root: str, config_path: str)
     .Ok((move old, move new))
 }
 
-priv fn policy_history_exclude_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
-    old_paths: Map<str, str>, new_paths: Vec<str>, config_path: str, mut out: Vec<Finding>) {
+priv fn policy_history_newly_excluded(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
+    old_paths: Map<str, str>, new_paths: Vec<str>, mut out: Vec<Finding>) {
     for path in new_paths {
-        let old_path = old_paths.lookup(path) ?? continue
+        let old_path = old_paths.lookup(path) ?? path.clone()
         if excluded(old.policy, old_path) || !excluded(new.policy, path) { continue }
         let message = "Path is newly excluded by project.exclude; review the reduced scan coverage."
         out.push(policy_history_finding(path, 0, "project.exclude", message, 1))
     }
+}
+
+priv fn policy_history_unmatched_patterns(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
+    new_paths: Vec<str>, config_path: str, mut out: Vec<Finding>) {
     let before = Set.new<str>()
     for glob in old.document.excludes { let _ = before.insert(glob.clone()) }
     let seen = Set.new<str>()
@@ -439,6 +470,12 @@ priv fn policy_history_exclude_changes(old: PolicyHistoryConfig, new: PolicyHist
         let message = "Added project.exclude pattern '$glob'; no current source path matches it."
         out.push(policy_history_finding(config_path, 0, glob, message, 1))
     }
+}
+
+priv fn policy_history_exclude_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
+    old_paths: Map<str, str>, new_paths: Vec<str>, config_path: str, mut out: Vec<Finding>) {
+    policy_history_newly_excluded(old, new, old_paths, new_paths, mut out)
+    policy_history_unmatched_patterns(old, new, new_paths, config_path, mut out)
 }
 
 fn policy_history_compare(root: str, previous_root: str, config_path: str, scope: ComparisonScope,

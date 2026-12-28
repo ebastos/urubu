@@ -296,7 +296,17 @@ architecture boundaries. Inline directives are read from lexer comments, not
 strings; moving the same suppression within one function is not a new
 exception. The historical source inventory ignores the new exclusions, so a
 new exclusion cannot hide the finding about itself. H015 is a warning, needs a
-revision, and still honours selection, severity, baselines and `--fail-on`.
+revision, and still honours explicit `--ignore`, `--select`, minimum
+`--severity`, baselines and `--fail-on`.
+
+H015's own policy cannot silence the audit: when H015 was enabled in the old
+revision, a current `urubu.json` that sets it to `off` or `info` still leaves
+the audit in the plan and its findings retain at least warning severity. If
+H015 was already deliberately disabled in the old revision, it remains off.
+An untracked `urubu.json` is read as the current policy, so relaxing it during
+`review` cannot produce a clean result by disabling H015 or adding exclusions.
+The same self-audit applies to `diff --compare`, `review`, `review --staged`,
+`review --save` and `verify`.
 
 See [docs/policy-history.md](docs/policy-history.md) for exact matching,
 configuration comparisons and limitations.

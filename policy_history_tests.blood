@@ -164,11 +164,134 @@ test "policy history: built-in defaults cover severity and configurable maxima" 
     assert policy_history_default_severity("A005") == "error"
     assert policy_history_default_severity("D002") == "info"
     assert policy_history_default_severity("A003") == "info"
-    assert policy_history_default_severity("M008") == "info"
+    assert policy_history_default_severity("M008") == "off"
+    assert policy_history_default_severity("H004") == "off"
+    assert policy_history_default_severity("H016") == "info"
     assert policy_history_default_severity("C001") == "warning"
     assert policy_history_default_severity("H015") == "warning"
     assert policy_history_default_maximum("C001") == .Some(10u64)
     assert policy_history_default_maximum("R001") == .Some(49u64)
     assert policy_history_default_maximum("H001") == .Some(3u64)
     assert policy_history_default_maximum("D001") is .None
+}
+test "policy history: opt-in defaults can be disabled but enabling them is stronger" {
+    let old_text = r#"{"rules":{"M001":"warning","M002":"warning","M003":"warning","M005":"warning","M006":"warning","M007":"warning","M008":"warning","H004":"warning","H006":"warning","H007":"warning","H016":"warning"}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(empty) = policy_history_config("{}") else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_rule_changes(old, empty, "urubu.json", mut out)
+    assert out.len() == 11
+    let symbols = Set.new<str>()
+    for finding in out {
+        let _ = symbols.insert(finding.symbol.clone())
+        if finding.symbol == "H016" {
+            assert finding.message.contains("severity warning -> info")
+        } else {
+            assert finding.message.contains("disabled")
+        }
+    }
+    for id in ["M001", "M002", "M003", "M005", "M006", "M007", "M008", "H004", "H006", "H007", "H016"] {
+        assert symbols.contains(id)
+    }
+
+    let .Ok(enabled) = policy_history_config(
+        r#"{"rules":{"M001":"warning","H004":"warning","H016":"error"}}"#) else {
+        assert false
+        return
+    }
+    let stronger: Vec<Finding> = []
+    policy_history_rule_changes(empty, enabled, "urubu.json", mut stronger)
+    assert stronger.is_empty()
+}
+
+test "policy history: H015 reports its own disabling and lowering" {
+    let .Ok(old) = policy_history_config("{}") else { assert false; return }
+    let .Ok(off) = policy_history_config(r#"{"rules":{"H015":"off"}}"#) else {
+        assert false
+        return
+    }
+    let disabled: Vec<Finding> = []
+    policy_history_rule_changes(old, off, "urubu.json", mut disabled)
+    assert disabled.len() == 1 && disabled[0].symbol == "H015"
+    assert disabled[0].message.contains("disabled")
+
+    let .Ok(info) = policy_history_config(r#"{"rules":{"H015":"info"}}"#) else {
+        assert false
+        return
+    }
+    let lowered: Vec<Finding> = []
+    policy_history_rule_changes(old, info, "urubu.json", mut lowered)
+    assert lowered.len() == 1 && lowered[0].symbol == "H015"
+    assert lowered[0].message.contains("severity warning -> info")
+}
+
+test "policy history: an exclusion matching a new path reports that path" {
+    let .Ok(old) = policy_history_config("{}") else { assert false; return }
+    let .Ok(new) = policy_history_config(r#"{"project":{"exclude":["fresh/**"]}}"#) else {
+        assert false
+        return
+    }
+    let out: Vec<Finding> = []
+    policy_history_exclude_changes(old, new, Map.new<str, str>(), ["fresh/new.blood"], "urubu.json", mut out)
+    assert out.len() == 1
+    assert out[0].path == "fresh/new.blood" && out[0].symbol == "project.exclude"
+
+    let already: Vec<Finding> = []
+    policy_history_exclude_changes(new, new, Map.new<str, str>(), ["fresh/new.blood"], "urubu.json", mut already)
+    assert already.is_empty()
+}
+
+test "policy history: self-audit survives H015 off or info but honors CLI filters" {
+    let finding = policy_history_test_finding("urubu.json")
+    finding.symbol = "H015"
+    finding.message = "Policy relaxed for H015: disabled."
+    let config = r#"{"rules":{"H015":"off"}}"#
+    let .Ok(off) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let .Ok(kept) = filter_findings(off, [finding.clone()], "") else { assert false; return }
+    assert kept.len() == 1 && kept[0].severity == "warning"
+
+    let .Ok(info) = parse_policy(r#"{"rules":{"H015":"info"}}"#, PolicyOptions {}) else {
+        assert false
+        return
+    }
+    let .Ok(info_kept) = filter_findings(info, [finding.clone()], "") else { assert false; return }
+    assert info_kept.len() == 1 && info_kept[0].severity == "warning"
+
+    let .Ok(error) = parse_policy(r#"{"rules":{"H015":"error"}}"#, PolicyOptions {}) else {
+        assert false
+        return
+    }
+    let .Ok(error_kept) = filter_findings(error, [finding.clone()], "") else { assert false; return }
+    assert error_kept.len() == 1 && error_kept[0].severity == "error"
+
+    let .Ok(minimum) = parse_policy(r#"{"rules":{"H015":"info"}}"#, PolicyOptions { severity: "error" }) else {
+        assert false
+        return
+    }
+    let .Ok(min_kept) = filter_findings(minimum, [finding.clone()], "") else { assert false; return }
+    assert min_kept.is_empty()
+
+    let .Ok(ignored) = parse_policy(config, PolicyOptions { ignore: "H015" }) else {
+        assert false
+        return
+    }
+    let .Ok(ignore_kept) = filter_findings(ignored, [finding.clone()], "") else { assert false; return }
+    assert ignore_kept.is_empty()
+
+    let .Ok(selected) = parse_policy(config, PolicyOptions { select: "H001" }) else {
+        assert false
+        return
+    }
+    let .Ok(select_kept) = filter_findings(selected, [finding.clone()], "") else { assert false; return }
+    assert select_kept.is_empty()
+}
+
+test "policy history: self-audit does not exempt ordinary rules from current policy" {
+    let config = r#"{"rules":{"H015":"off"},"project":{"exclude":["**"]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let audit = policy_history_test_finding("urubu.json")
+    let ordinary = policy_history_test_finding("gen/a.blood")
+    ordinary.rule = "C001"
+    let .Ok(out) = filter_findings(policy, [audit, ordinary], "") else { assert false; return }
+    assert out.len() == 1 && out[0].rule == "H015"
 }

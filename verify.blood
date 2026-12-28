@@ -268,6 +268,12 @@ fn verify_validate_suppressions(suppressions: Vec<VerifySuppression>) -> str {
     ""
 }
 
+fn verify_rules_match(policy: Policy, rules: Vec<str>) -> bool {
+    if review_rules(policy, false) == rules { return true }
+    if !rule_disabled_by_config(policy, "H015") { return false }
+    review_rules(policy, true) == rules
+}
+
 fn verify_decode_document(text: str) -> Result<VerifySnapshot, str> {
     let doc = std.json.decode<VerifySnapshot>(text) catch {
         std.json.Bad { .. } => return .Err("invalid saved review JSON; expected Urubu review snapshot v1"),
@@ -305,7 +311,7 @@ fn verify_saved_policy_problem(doc: VerifySnapshot) -> str {
         .Err(e) => return "invalid saved review policy: $e",
         .Ok(p) => p,
     }
-    if review_rules(policy) != doc.rules { return "saved review rules do not match its policy" }
+    if !verify_rules_match(policy, doc.rules) { return "saved review rules do not match its policy" }
     ""
 }
 
@@ -397,7 +403,7 @@ fn verify_coverage(root: str, tree: str, policy: Policy, rules: Vec<str>) -> Res
     let scope = ComparisonScope {}
     let problem = comparison_scope(root, tree, mut scope)
     if !problem.is_empty() { return .Err(problem) }
-    let extra = comparison_untracked(root, policy, mut scope)
+    let extra = comparison_untracked(root, mut scope)
     if !extra.is_empty() { return .Err(extra) }
     comparison_exclusions(policy, mut scope)
     verify_current_coverage(root, policy, scope)
@@ -481,8 +487,11 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
         .Err(e) => return .Err(e),
         .Ok(oid) => oid,
     }
-    let rules = review_rules(policy)
-    let raw = match review_at_tree(opts, policy, config_path, tree) {
+    let rules = match review_plan_at(opts.root, tree, policy) {
+        .Err(e) => return .Err(e),
+        .Ok(planned) => planned,
+    }
+    let raw = match review_at_tree(opts, policy, config_path, tree, rules) {
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }
@@ -781,7 +790,12 @@ fn verify_current_findings(root: str, snapshot: VerifySnapshot, policy: Policy, 
         revision: snapshot.base.revision.clone(),
     }
     let config_path = verify_policy_path(root, snapshot.policy)
-    let visible = match review_at_tree(run, policy, config_path, snapshot.base.tree) {
+    let rules = match review_plan_at(root, snapshot.base.tree, policy) {
+        .Err(e) => return .Err(e),
+        .Ok(planned) => planned,
+    }
+    if rules != snapshot.rules { return .Err("saved review rules do not match its policy") }
+    let visible = match review_at_tree(run, policy, config_path, snapshot.base.tree, rules) {
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }

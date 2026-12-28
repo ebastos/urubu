@@ -71,7 +71,10 @@ pub fn filter_metrics(policy: Policy, findings: Vec<Finding>) -> Vec<Finding> {
 }
 
 pub fn filter_findings(policy: Policy, findings: Vec<Finding>, baseline: str) -> Result<Vec<Finding>, str> {
-    let out = filtered(policy, findings, false)
+    // H015 audits the policy that would otherwise filter it. Use a view that
+    // keeps its findings visible; explicit ignore, selection and minimum
+    // severity still apply, and ordinary rules are unchanged.
+    let out = filtered(policy_audit_view(policy), findings, false)
     if baseline.is_empty() { return .Ok(move out) }
     regressions(out, baseline)
 }
