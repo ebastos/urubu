@@ -2,6 +2,10 @@
 
 All notable changes to Urubu are documented here.
 
+## Unreleased
+
+- Target Blood 0.0.26. Check, lint, all 350 tests and the integration suite pass unchanged.
+
 ## v0.3.0 — 2026-12-28
 
 ### Review a change

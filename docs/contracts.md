@@ -71,7 +71,7 @@ test authority and is not reported. Repeated entries are a set.
 
 ### Preconditions and postconditions
 
-Blood 0.0.25 emits `requires` in compiler signatures, and H012 includes it.
+Blood 0.0.26 emits `requires` in compiler signatures, and H012 includes it.
 `ensures` is rejected as `not_built_yet` by this compiler, so there is no
 reliable postcondition evidence to compare. If a future compiler emits
 `ensures`, the same canonical signature comparison retains it; H012 does not

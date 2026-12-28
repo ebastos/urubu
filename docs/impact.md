@@ -32,7 +32,7 @@ target application or its tests.
   ambiguous to the compiler.
 * Test helpers are discovered from compiler JSON. Test blocks enumerate their
   files, then `map --outline --kind fn --all --file ...` supplies the functions
-  in those files. Both compiler probes pass `--all`; without it Blood 0.0.25
+  in those files. Both compiler probes pass `--all`; without it Blood 0.0.26
   may return a truncated grouped index instead of an array for a large result.
   A grouped or otherwise malformed inventory is an error, not an empty set.
   Files that contain no test blocks are not in this inventory, so private

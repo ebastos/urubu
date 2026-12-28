@@ -42,7 +42,7 @@ directory. Urubu still needs Blood on PATH. Release archives are also on
 
 ## Build and run
 
-Use Blood **0.0.25** on PATH. Git is needed for history and diff commands.
+Use Blood **0.0.26** on PATH. Git is needed for history and diff commands.
 Use Git 2.45 or newer for historical comparisons and the development tests.
 There are no other runtime dependencies. From this repository:
 

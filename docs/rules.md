@@ -34,7 +34,7 @@ rows are measurements, not violations, and never reach the findings gate.
 | D005 | Explicitly public executable function is dead or reached only by tests. | Verify intended callers and contracts. |
 | D006 | No observed use of a direct local workspace dependency. | Review the manifest and potential implicit uses before removal. |
 
-Blood 0.0.25 can report an entire library as test-only because its consumers
+Blood 0.0.26 can report an entire library as test-only because its consumers
 are outside the project. Urubu deliberately favors missing an unused export
 over falsely recommending removal. It finds the nearest package manifest
 and checks for an explicit entry. It does not infer external use from a

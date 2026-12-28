@@ -12,7 +12,7 @@ priv fn abstraction_scope(file: str) -> bool {
         !file.ends_with("_spec.blood") && !file.ends_with("/tests.blood") && file != "tests.blood"
 }
 
-// Blood 0.0.25 calls even arithmetic with <= 6 expressions a wrapper.
+// Blood 0.0.26 calls even arithmetic with <= 6 expressions a wrapper.
 // Unlike M001, require zero callees; only consider 1-3 binary operations.
 priv fn abstraction_metric(d: Definition) -> bool {
     d.kind == "fn" && d.sig.starts_with("priv fn ") && d.callers == 1 && d.callees == 0 &&

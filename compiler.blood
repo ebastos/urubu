@@ -195,7 +195,7 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
         }
         .Ok((move outline, move dead))
     } catch {
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.25 map and lint --dead reports"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.26 map and lint --dead reports"),
     }
 }
 
@@ -266,7 +266,7 @@ priv fn analyze_current(root: str, outline: Outline, dead: Reachability, mode: C
     ""
 }
 
-// Blood 0.0.25 labels unqualified and synthesized definitions "pub" in
+// Blood 0.0.26 labels unqualified and synthesized definitions "pub" in
 // visibility. Only count explicit modifiers preserved in outline signatures.
 priv fn explicit_api(defs: Vec<Definition>, mut findings: Vec<Finding>) {
     let counts = Map.new<str, u64>()

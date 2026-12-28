@@ -8,7 +8,7 @@ No composite quality score. Every diagnostic needs an actionable reason.
 ## Data flow
 
 1. Resolve the package or workspace root and read optional `urubu.json`.
-2. Request structured compiler evidence. For Blood 0.0.25 use `blood --json
+2. Request structured compiler evidence. For Blood 0.0.26 use `blood --json
    lint --dead` for reachability and `blood --json map --outline` for definition
    metrics. Ranked hotspots are not a complete inventory. Account for query
    limits, skipped files, incompatible shapes and compiler exit codes.

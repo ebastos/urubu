@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from any directory with Blood 0.0.25, Git and Node on PATH.
+# Run from any directory with Blood 0.0.26, Git and Node on PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/urubu.XXXXXXXX")
