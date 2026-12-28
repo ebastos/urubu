@@ -63,22 +63,33 @@ rule.
 ## Provenance, coverage and scope
 
 `provenance` identifies the evidence sources used by a rule: `compiler`,
-`lexical`, `git` and, for configured boundaries, `config`. Historical rules
-always include `git`; H004 is Git-only, H002/H006/H007/H010/H016 include
-lexical and Git evidence, and compiler-backed historical rules include
-compiler and Git evidence. H008-H017, including the H012-H017 contract and
-policy-history identifiers, retain Git provenance, regression markers and
+`lexical`, `git` and `config`. Historical rules always include `git`; H004 is
+Git-only. H002/H006/H007/H010/H016 use lexical and Git evidence. H011 combines
+the compiler module graph, Git and architecture `config`; H015 combines lexical
+suppressions, Git and policy `config`; H017 reads lexical package manifests and
+Git, not compiler reports. The remaining compiler-backed historical rules
+include compiler and Git evidence. H008-H017, including the H012-H017 contract
+and policy-history identifiers, retain Git provenance, regression markers and
 rule guidance even before a particular future rule is implemented.
 
 `scope` records the command, root, revision, comparison/changed-only mode,
 rule family, gate, selectors, policy overrides and whether a baseline was
-used. `coverage` states whether compiler, lexical and Git evidence was used,
+used. `review` always compares and can report unchanged files, so its scope
+has `compare: true` and `changed_only: false`. Ordinary `diff` keeps
+`changed_only: true`. That setting describes ordinary file scoping; H*
+comparison can still include unchanged locations when a relationship changes
+elsewhere, such as an H003/H008 caller removal or an H011 module graph change.
+
+`coverage` states whether compiler, lexical and Git evidence was used,
 whether the scope is tracked-only, and which source paths are excluded.
 Git-scoped `diff` and `hotspots` are tracked-only; working-tree review includes
-nonignored untracked Blood sources but still excludes hidden paths, manifests,
-build output, vendor directories and symlinks. `review --staged` is instead
-limited to the stage-zero index, so unstaged and untracked files are excluded.
-Coverage notes are limitations, not proof that the change is safe.
+nonignored untracked Blood sources but excludes hidden paths, manifests,
+build output, vendor directories and symlinks from ordinary lexical indexing.
+Manifest exclusion is only an indexing limitation: H017 reads package
+manifests directly, including the staged snapshot for `review --staged`.
+`review --staged` is otherwise limited to the stage-zero index, so unstaged
+and untracked files are excluded. Coverage notes are limitations, not proof
+that the change is safe.
 
 ## Changes and related locations
 

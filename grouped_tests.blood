@@ -335,9 +335,9 @@ test "H012-H017 keep regression, provenance and guidance metadata" {
     assert rule_provenance("H012") == ["compiler", "git"]
     assert rule_provenance("H013") == ["compiler", "git"]
     assert rule_provenance("H014") == ["compiler", "git"]
-    assert rule_provenance("H015") == ["compiler", "git"]
+    assert rule_provenance("H015") == ["lexical", "git", "config"]
     assert rule_provenance("H016") == ["lexical", "git"]
-    assert rule_provenance("H017") == ["compiler", "git"]
+    assert rule_provenance("H017") == ["lexical", "git"]
 }
 
 test "historical provenance includes Git and the actual evidence source" {
@@ -351,16 +351,35 @@ test "historical provenance includes Git and the actual evidence source" {
     assert rule_provenance("H008") == ["compiler", "git"]
     assert rule_provenance("H009") == ["compiler", "git"]
     assert rule_provenance("H010") == ["lexical", "git"]
-    assert rule_provenance("H011") == ["compiler", "git"]
+    assert rule_provenance("H011") == ["compiler", "git", "config"]
+    assert rule_provenance("H015") == ["lexical", "git", "config"]
     assert rule_provenance("H016") == ["lexical", "git"]
-    assert rule_provenance("H017") == ["compiler", "git"]
+    assert rule_provenance("H017") == ["lexical", "git"]
 }
 
-test "review coverage includes nonignored untracked source" {
+test "review scope compares without changed-only filtering" {
+    let review = build_grouped_report(
+        Cli { command: "review", root: "project", revision: "HEAD", gate: "warning" }, [], true)
+    assert review.scope.compare && !review.scope.changed_only
+    assert review.scope.revision == "HEAD"
+
+    let diff = build_grouped_report(
+        Cli { command: "diff", root: "project", revision: "HEAD" }, [], true)
+    assert !diff.scope.compare && diff.scope.changed_only
+}
+
+test "review coverage includes nonignored untracked source and manifest evidence" {
     let opts = Cli { command: "review", root: "project", revision: "HEAD", gate: "warning" }
     let report = build_grouped_report(opts, [], true)
     assert !report.coverage.tracked_only && report.coverage.untracked_included
     assert report.coverage.git
     assert report.coverage.notes.len() >= 1
     assert report.coverage.notes[0].contains("untracked")
+    assert report.coverage.notes[0].contains("lexical")
+    assert report.coverage.notes[0].contains("H017")
+
+    let staged = build_grouped_report(
+        Cli { command: "review", root: "project", revision: "HEAD", gate: "warning", staged: true }, [], true)
+    assert staged.coverage.notes[0].contains("lexical")
+    assert staged.coverage.notes[0].contains("H017")
 }

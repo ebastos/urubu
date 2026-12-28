@@ -302,11 +302,15 @@ priv fn suffix_pairs(buckets: Vec<LocationBucket>) -> Vec<NamePair> {
     unique_suffix_pairs(candidates, degrees)
 }
 
+priv fn bucket_matches_pair(bucket: LocationBucket, pair: NamePair) -> bool {
+    bucket.base == pair.a || bucket.base == pair.b
+}
+
 priv fn merge_suffix_pair(move buckets: Vec<LocationBucket>, pair: NamePair,
     path: str, line: u64) -> Vec<LocationBucket> {
     let columns: Set<u64> = Set.new()
     for bucket in buckets {
-        if (bucket.base == pair.a || bucket.base == pair.b) && bucket.column > 0 {
+        if bucket_matches_pair(bucket, pair) && bucket.column > 0 {
             let _ = columns.insert(bucket.column)
         }
     }
@@ -315,7 +319,7 @@ priv fn merge_suffix_pair(move buckets: Vec<LocationBucket>, pair: NamePair,
     let merged: Vec<Finding> = []
     let rest: Vec<LocationBucket> = []
     for bucket in buckets {
-        if bucket.base == pair.a || bucket.base == pair.b {
+        if bucket_matches_pair(bucket, pair) {
             for f in bucket.items { merged.push(f.clone()) }
         } else {
             rest.push(bucket.clone())
@@ -400,6 +404,10 @@ priv fn lexical_git_rule(rule: str) -> bool {
 priv fn rule_provenance(rule: str) -> Vec<str> {
     if rule == "H004" { return ["git"] }
     if lexical_git_rule(rule) { return ["lexical", "git"] }
+    // Rule-specific evidence precedes the compiler-backed historical default.
+    if rule == "H011" { return ["compiler", "git", "config"] }
+    if rule == "H015" { return ["lexical", "git", "config"] }
+    if rule == "H017" { return ["lexical", "git"] }
     // H001-H003 and H008-H017 are historical regressions. Future rules in
     // that range must not silently lose Git provenance.
     if rule.starts_with("H") { return ["compiler", "git"] }
@@ -657,9 +665,10 @@ priv fn gate_was_reached(stats: bool, blocking: u64) -> bool {
 }
 
 priv fn report_scope(opts: Cli) -> GroupScope {
+    let review = opts.command == "review"
     GroupScope {
         command: opts.command.clone(), root: opts.root.clone(), revision: opts.revision.clone(),
-        compare: opts.compare, changed_only: opts.revision != "",
+        compare: opts.compare || review, changed_only: !review && opts.revision != "",
         family: cli_family(opts.command), gate: opts.gate.clone(),
         select: opts.select.clone(), ignore: opts.ignore.clone(), severity: opts.severity.clone(),
         config: opts.config.clone(), baseline: opts.baseline != "",
@@ -675,13 +684,13 @@ priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage 
     let tracked_only = report_tracked_only(opts)
     let notes: Vec<str> = []
     if opts.command == "review" && opts.staged {
-        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded.")
+        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded. Manifests are excluded only from ordinary lexical indexing; H017 reads them directly.")
     } else if opts.command == "review" {
-        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded.")
+        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded from ordinary lexical indexing. H017 reads package manifests directly.")
     } else if tracked_only {
         notes.push("Git scope is limited to tracked paths; untracked files and shallow history may be absent.")
     } else {
-        notes.push("Source indexing skips hidden paths, manifests, build, target, vendor and symlinks.")
+        notes.push("Ordinary lexical indexing skips hidden paths, manifests, build, target, vendor and symlinks.")
     }
     if !git_used { notes.push("Git history was not requested; churn and regression evidence may be absent.") }
     if limit > 0 { notes.push("Output is limited to $limit groups; the gate and totals use all findings.") }
