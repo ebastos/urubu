@@ -268,38 +268,64 @@ fn verify_validate_suppressions(suppressions: Vec<VerifySuppression>) -> str {
     ""
 }
 
-fn verify_decode(text: str) -> Result<VerifySnapshot, str> {
+fn verify_decode_document(text: str) -> Result<VerifySnapshot, str> {
     let doc = std.json.decode<VerifySnapshot>(text) catch {
         std.json.Bad { .. } => return .Err("invalid saved review JSON; expected Urubu review snapshot v1"),
     }
     if doc.schema_version != 1 || doc.kind != "urubu.review" {
         return .Err("unsupported saved review format")
     }
-    if !verify_bounded(doc.root, VERIFY_MAX_PATH) || doc.root.is_empty() { return .Err("invalid saved review root") }
-    if !verify_bounded(doc.base.revision, 512) || doc.base.revision.is_empty() { return .Err("invalid saved review base revision") }
-    if !snapshot_oid(doc.base.tree) { return .Err("invalid saved review base tree") }
-    if !verify_gate(doc.gate) { return .Err("invalid saved review gate") }
-    if doc.rules.is_empty() { return .Err("saved review has no enabled rules") }
-    if !verify_bounded(doc.policy.config_text, VERIFY_MAX_SNAPSHOT) { return .Err("saved review configuration is too large") }
-    if doc.baseline.present {
-        if doc.baseline.path.is_empty() || doc.baseline.text.is_empty() ||
-            !verify_bounded(doc.baseline.path, VERIFY_MAX_PATH) {
-            return .Err("invalid saved review baseline")
+    .Ok(doc)
+}
+
+fn verify_validate_header(doc: VerifySnapshot) -> str {
+    if !verify_bounded(doc.root, VERIFY_MAX_PATH) || doc.root.is_empty() { return "invalid saved review root" }
+    if !verify_bounded(doc.base.revision, 512) || doc.base.revision.is_empty() { return "invalid saved review base revision" }
+    if !snapshot_oid(doc.base.tree) { return "invalid saved review base tree" }
+    if !verify_gate(doc.gate) { return "invalid saved review gate" }
+    if doc.rules.is_empty() { return "saved review has no enabled rules" }
+    if !verify_bounded(doc.policy.config_text, VERIFY_MAX_SNAPSHOT) { return "saved review configuration is too large" }
+    ""
+}
+
+fn verify_validate_baseline(baseline: VerifyBaselineSnapshot) -> str {
+    if baseline.present {
+        if baseline.path.is_empty() || baseline.text.is_empty() ||
+            !verify_bounded(baseline.path, VERIFY_MAX_PATH) {
+            return "invalid saved review baseline"
         }
-    } else if doc.baseline.path != "" || doc.baseline.text != "" {
-        return .Err("invalid empty saved review baseline")
+    } else if baseline.path != "" || baseline.text != "" {
+        return "invalid empty saved review baseline"
     }
+    ""
+}
+
+fn verify_saved_policy_problem(doc: VerifySnapshot) -> str {
+    let policy = match verify_saved_policy(doc) {
+        .Err(e) => return "invalid saved review policy: $e",
+        .Ok(p) => p,
+    }
+    if review_rules(policy) != doc.rules { return "saved review rules do not match its policy" }
+    ""
+}
+
+fn verify_decode(text: str) -> Result<VerifySnapshot, str> {
+    let doc = match verify_decode_document(text) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let header_problem = verify_validate_header(doc)
+    if header_problem != "" { return .Err(header_problem) }
+    let baseline_problem = verify_validate_baseline(doc.baseline)
+    if baseline_problem != "" { return .Err(baseline_problem) }
     let coverage_problem = verify_validate_coverage(doc.coverage)
     if coverage_problem != "" { return .Err(coverage_problem) }
     let suppression_problem = verify_validate_suppressions(doc.suppressions)
     if suppression_problem != "" { return .Err(suppression_problem) }
     let finding_problem = verify_validate_findings(doc.findings, doc.rules)
     if finding_problem != "" { return .Err(finding_problem) }
-    let policy = match verify_saved_policy(doc) {
-        .Err(e) => return .Err("invalid saved review policy: $e"),
-        .Ok(p) => p,
-    }
-    if review_rules(policy) != doc.rules { return .Err("saved review rules do not match its policy") }
+    let policy_problem = verify_saved_policy_problem(doc)
+    if policy_problem != "" { return .Err(policy_problem) }
     .Ok(doc)
 }
 
@@ -548,9 +574,13 @@ fn verify_introduced(id: str, current: Finding) -> VerifyChange {
     }
 }
 
-fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Vec<VerifyChange>, str> {
+fn verify_saved_index(saved: Vec<VerifyFinding>) -> Map<str, VerifyFinding> {
     let before: Map<str, VerifyFinding> = Map.new()
     for old in saved { before.insert(old.id.clone(), old.clone()) }
+    before
+}
+
+fn verify_current_index(current: Vec<Finding>) -> Result<Map<str, Finding>, str> {
     let now: Map<str, Finding> = Map.new()
     for f in current {
         if f.path.is_empty() || !verify_bounded(f.path, VERIFY_MAX_PATH) || !verify_bounded(f.symbol, VERIFY_MAX_SYMBOL) {
@@ -559,6 +589,21 @@ fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Ve
         let id = verify_id(f.rule, f.path, f.symbol)
         if now.contains(id) { return .Err("current review produced an ambiguous finding identity") }
         now.insert(id.clone(), f.clone())
+    }
+    .Ok(now)
+}
+
+fn verify_change_status(previous: u64, current: u64) -> str {
+    if current < previous { return "improved" }
+    if current > previous { return "worsened" }
+    "unchanged"
+}
+
+fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Vec<VerifyChange>, str> {
+    let before = verify_saved_index(saved)
+    let now = match verify_current_index(current) {
+        .Err(e) => return .Err(e),
+        .Ok(rows) => rows,
     }
     let changes: Vec<VerifyChange> = []
     for id in before.keys_view() {
@@ -571,7 +616,7 @@ fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Ve
         if f.severity != old.severity || f.limit != old.limit {
             return .Err("finding ${old.id} changed outside the saved policy; save a new review")
         }
-        let status = if f.actual < old.actual { "improved" } else if f.actual > old.actual { "worsened" } else { "unchanged" }
+        let status = verify_change_status(old.actual, f.actual)
         changes.push(verify_change(status, old, f, old.actual, f.actual))
     }
     for id in now.keys_view() {
@@ -642,14 +687,21 @@ fn verify_json(report: VerifyReport) -> str {
     "${std.json.encode(report)}\n"
 }
 
-fn verify_run(opts: Cli) -> Result<VerifyReport, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env }
-    fails { std.sys.IoError, std.Malformed } {
-    let snapshot = match verify_load(opts.verify_file) {
-        .Err(e) => return .Err(e),
-        .Ok(value) => value,
-    }
+priv struct VerifyContext {
+    snapshot: VerifySnapshot,
+    root: str,
+    policy: Policy,
+    baseline: str,
+}
+
+fn verify_project_root(opts: Cli, snapshot: VerifySnapshot) -> Result<str, str> {
     let root = if opts.root_explicit { opts.root.clone() } else { snapshot.root.clone() }
     if root.is_empty() { return .Err("saved review has an empty project path") }
+    .Ok(root)
+}
+
+fn verify_policy_state(root: str, snapshot: VerifySnapshot) -> Result<Policy, str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let policy = match verify_saved_policy(snapshot) {
         .Err(e) => return .Err("invalid saved review policy: $e"),
         .Ok(value) => value,
@@ -661,29 +713,64 @@ fn verify_run(opts: Cli) -> Result<VerifyReport, str> needs { std.sys.Fs, std.sy
     if current_config != snapshot.policy.config_text {
         return .Err("policy configuration changed since the review snapshot; save a new review")
     }
-    let baseline = match verify_current_baseline(snapshot.baseline) {
+    .Ok(policy)
+}
+
+fn verify_baseline_state(saved: VerifyBaselineSnapshot, policy: Policy) -> Result<str, str> needs { std.sys.Fs } {
+    let baseline = match verify_current_baseline(saved) {
         .Err(e) => return .Err(e),
         .Ok(text) => text,
     }
     if filter_findings(policy, [], baseline).is_err() {
         return .Err("invalid baseline recorded in saved review")
     }
-    let tree_problem = verify_pinned_tree(root, snapshot.base.tree)
-    if !tree_problem.is_empty() { return .Err(tree_problem) }
-    let coverage = match verify_coverage(root, snapshot.base.tree, policy, snapshot.rules) {
+    .Ok(baseline)
+}
+
+fn verify_prepare(opts: Cli) -> Result<VerifyContext, str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let snapshot = match verify_load(opts.verify_file) {
         .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let root = match verify_project_root(opts, snapshot) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let policy = match verify_policy_state(root, snapshot)? {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let baseline = match verify_baseline_state(snapshot.baseline, policy) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    .Ok(VerifyContext { snapshot: snapshot, root: root, policy: policy, baseline: baseline })
+}
+
+fn verify_scope_state(root: str, snapshot: VerifySnapshot, policy: Policy) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    let tree_problem = verify_pinned_tree(root, snapshot.base.tree)
+    if !tree_problem.is_empty() { return tree_problem }
+    let coverage = match verify_coverage(root, snapshot.base.tree, policy, snapshot.rules) {
+        .Err(e) => return e,
         .Ok(paths) => paths,
     }
     if coverage != snapshot.coverage {
-        return .Err("source coverage changed since the review snapshot (saved ${snapshot.coverage.len()} files, current ${coverage.len()}); save a new review")
+        return "source coverage changed since the review snapshot (saved ${snapshot.coverage.len()} files, current ${coverage.len()}); save a new review"
     }
     let suppressions = match verify_suppressions(root, coverage) {
-        .Err(e) => return .Err(e),
+        .Err(e) => return e,
         .Ok(entries) => entries,
     }
     if !verify_same_suppressions(suppressions, snapshot.suppressions) {
-        return .Err("suppression directives changed since the review snapshot; save a new review")
+        return "suppression directives changed since the review snapshot; save a new review"
     }
+    ""
+}
+
+fn verify_current_findings(root: str, snapshot: VerifySnapshot, policy: Policy, baseline: str)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let run = Cli {
         command: "review",
         root: root.clone(),
@@ -698,29 +785,53 @@ fn verify_run(opts: Cli) -> Result<VerifyReport, str> needs { std.sys.Fs, std.sy
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }
-    let current = match filter_findings(policy, visible, baseline) {
+    filter_findings(policy, visible, baseline)
+}
+
+fn verify_report_for(context: VerifyContext) -> Result<VerifyReport, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let scope_problem = verify_scope_state(context.root, context.snapshot, context.policy)
+    if scope_problem != "" { return .Err(scope_problem) }
+    let current = match verify_current_findings(context.root, context.snapshot, context.policy, context.baseline) {
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }
-    let changes = match verify_compare(snapshot.findings, current) {
+    let changes = match verify_compare(context.snapshot.findings, current) {
         .Err(e) => return .Err(e),
         .Ok(rows) => rows,
     }
-    let reached = cli_fails(current, snapshot.gate)
-    .Ok(verify_report(snapshot, move changes, reached))
+    let reached = cli_fails(current, context.snapshot.gate)
+    .Ok(verify_report(context.snapshot, move changes, reached))
 }
 
+fn verify_run(opts: Cli) -> Result<VerifyReport, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed } {
+    let context = match verify_prepare(opts)? {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let report = match verify_report_for(context) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    .Ok(report)
+}
+
+
+fn verify_same_destination(path: str, other: str) -> bool {
+    other != "" && std.path.normalize(path) == std.path.normalize(other)
+}
 
 fn verify_save_destination(opts: Cli) -> str {
     if opts.save == "" { return "" }
     if opts.save == "-" { return "review snapshot must be a file path, not '-'" }
-    if protected_path(opts.save) || (opts.config != "" && std.path.normalize(opts.save) == std.path.normalize(opts.config)) {
+    if protected_path(opts.save) || verify_same_destination(opts.save, opts.config) {
         return "cannot save a review over a source or configuration file: ${opts.save}"
     }
-    if opts.output != "" && opts.output != "-" && std.path.normalize(opts.save) == std.path.normalize(opts.output) {
+    if opts.output != "" && opts.output != "-" && verify_same_destination(opts.save, opts.output) {
         return "--save and --output must name different files"
     }
-    if opts.baseline != "" && std.path.normalize(opts.save) == std.path.normalize(opts.baseline) {
+    if verify_same_destination(opts.save, opts.baseline) {
         return "--save and --baseline must name different files"
     }
     ""
@@ -742,12 +853,16 @@ fn cli_selected(opts: Cli, policy: Policy, config_path: str, config_text: str, b
     cli_scope(opts, policy, config_path)
 }
 
-pub fn verify_cli_problem(opts: Cli) -> str {
+fn verify_scope_cli_problem(opts: Cli) -> str {
     if opts.staged { return "verify does not support --staged; the saved review already pins its scope" }
     if opts.save != "" { return "verify does not save snapshots; use review --save FILE" }
     if opts.base != "" { return "verify uses the base pinned in FILE; --base is not supported" }
     if opts.revision != "" { return "verify uses the base pinned in FILE; --changed-since is not supported" }
     if opts.compare { return "verify always compares the saved review; --compare is not supported" }
+    ""
+}
+
+fn verify_recorded_cli_problem(opts: Cli) -> str {
     if opts.select != "" || opts.ignore != "" || opts.severity != "" {
         return "verify uses the policy recorded in FILE; --select, --ignore and --severity are not supported"
     }
@@ -756,6 +871,12 @@ pub fn verify_cli_problem(opts: Cli) -> str {
     if opts.gate_explicit { return "verify uses the gate recorded in FILE; --fail-on is not supported" }
     if opts.format != "human" && opts.format != "json" { return "verify supports only human and json formats" }
     ""
+}
+
+pub fn verify_cli_problem(opts: Cli) -> str {
+    let scope_problem = verify_scope_cli_problem(opts)
+    if scope_problem != "" { return scope_problem }
+    verify_recorded_cli_problem(opts)
 }
 
 pub fn verify_command(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }

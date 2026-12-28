@@ -138,32 +138,44 @@ priv fn cli_path_operand(word: str) -> bool {
     word.contains("/") || word == "." || word == ".."
 }
 
+priv fn cli_revision_command(mut opts: Cli, words: Vec<str>, mut start: u64) -> str {
+    if opts.command == "diff" {
+        if opts.revision.is_empty() {
+            if words.len() < 2 { return "expected diff REV [PATH]" }
+            opts.revision = words[1].clone()
+            start = 2
+        }
+    }
+    if opts.command == "review" {
+        if opts.revision != "" { return "review uses --base REV, not --changed-since" }
+        opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }
+    }
+    ""
+}
+
+priv fn cli_verify_command(mut opts: Cli, words: Vec<str>, mut start: u64) -> str {
+    if opts.command != "verify" { return "" }
+    if words.len() < 2 || words.len() > 3 { return "expected verify FILE [PATH]" }
+    opts.verify_file = words[1].clone()
+    start = 2
+    ""
+}
+
 priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     opts.command = words[0].clone()
     let start = 1u64
+    let revision_problem = cli_revision_command(mut opts, words, mut start)
+    if revision_problem != "" { return revision_problem }
+    let verify_problem = cli_verify_command(mut opts, words, mut start)
+    if verify_problem != "" { return verify_problem }
     match opts.command {
         "baseline" => {
             if (words.get(1) ?? "") != "create" { return "expected baseline create [PATH]" }
             start = 2
         },
-        "diff" => {
-            if opts.revision.is_empty() {
-                if words.len() < 2 { return "expected diff REV [PATH]" }
-                opts.revision = words[1].clone()
-                start = 2
-            }
-        },
         "explain" => if words.len() != 2 { return "expected explain RULE" },
         "impact" | "similar" => return query_cli_command(mut opts, words),
-        "review" => {
-            if opts.revision != "" { return "review uses --base REV, not --changed-since" }
-            opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }
-        },
-        "verify" => {
-            if words.len() < 2 || words.len() > 3 { return "expected verify FILE [PATH]" }
-            opts.verify_file = words[1].clone()
-            start = 2
-        },
+        "diff" | "review" | "verify" => {},
         "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
         "hotspots" | "stats" | "report" | "init" => {},
         "doctor" | "rules" | "help" | "version" => {
