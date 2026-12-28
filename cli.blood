@@ -146,7 +146,7 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
             }
         },
         "explain" => if words.len() != 2 { return "expected explain RULE" },
-        "impact" => return query_cli_command(mut opts, words),
+        "impact" | "similar" => return query_cli_command(mut opts, words),
         "review" => {
             if opts.revision != "" { return "review uses --base REV, not --changed-since" }
             opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }

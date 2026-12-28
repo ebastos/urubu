@@ -4,18 +4,21 @@ namespace urubu
 // scan option validator and command dispatcher.
 fn query_cli_command(mut opts: Cli, words: Vec<str>) -> str {
     if opts.command == "impact" { return impact_cli_command(mut opts, words) }
+    if opts.command == "similar" { return similar_cli_command(mut opts, words) }
     "unknown query command: ${opts.command}"
 }
 
 fn query_cli_problem(opts: Cli) -> str {
     if opts.command == "impact" { return impact_cli_problem(opts) }
-    if opts.limit != 0 { return "--limit applies only to impact" }
+    if opts.command == "similar" { return similar_cli_options(opts) }
+    if opts.limit != 0 { return "--limit applies only to impact or similar" }
     ""
 }
 
 fn query_content(opts: Cli, config_path: str) -> Result<str, str>
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    impact_run(opts)
+    if opts.command == "impact" { return impact_run(opts) }
+    similar_content(opts, config_path)?
 }
 
 priv fn command_select_problem(opts: Cli) -> str {

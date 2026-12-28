@@ -9,6 +9,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
        urubu review [PATH] [--base REV]
        urubu impact SYMBOL [PATH] [--format human|json] [--limit N]
+       urubu similar SYMBOL [PATH] | similar --changed-since REV [PATH]
        urubu init [PATH] | doctor | rules | explain RULE
 
   --format human|json|markdown|sarif|html
@@ -22,7 +23,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --changed-since REV   Only files changed from a Git revision
   --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
-  --limit N             Impact caller bound (default 200, maximum 1000)
+  --limit N             Impact/similar result bound (200/100, maximum 1000)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
   --version, -V         Show version
@@ -294,7 +295,7 @@ priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.St
             "${opts.root}  $desc\n"
         },
         "doctor" => match cli_doctor() { .Ok(out) => out, .Err(e) => return cli_error(e) },
-        "impact" => match query_content(opts, config)? { .Ok(out) => out, .Err(e) => return cli_error(e) },
+        "impact" | "similar" => match query_content(opts, config)? { .Ok(out) => out, .Err(e) => return cli_error(e) },
         "init" => {
             create_new_file(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
             "Created $config\n"

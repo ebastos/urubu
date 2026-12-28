@@ -1,0 +1,249 @@
+namespace urubu
+
+fn sim_test_body(name: str, count: u64) -> str {
+    let body = ""
+    for i in 0..count { body.push("    $name = $name + $i\n") }
+    body
+}
+
+fn sim_test_inventory(paths: Vec<str>, texts: Vec<str>, changed: Set<str>) -> SimilarInventory {
+    let .Ok(inv) = similar_inventory_texts(paths, texts, 49, 49, changed) else {
+        assert false
+        return SimilarInventory { files: [], functions: [] }
+    }
+    inv
+}
+
+fn sim_test_function(inv: SimilarInventory, name: str) -> u64 {
+    for i in 0..inv.functions.len() {
+        if inv.functions[i].name == name { return i }
+    }
+    u64.MAX
+}
+
+fn sim_test_target(inv: SimilarInventory, name: str) -> Vec<u64> {
+    let id = sim_test_function(inv, name)
+    assert id != u64.MAX
+    [id]
+}
+
+test "similar CLI parses symbol and change modes" {
+    let .Ok(a) = parse_cli(["similar", "foo"]) else { assert false; return }
+    assert a.command == "similar" && a.target == "foo" && a.root == "." && a.limit == 0
+    let .Ok(b) = parse_cli(["similar", "foo", "lib", "--format", "json", "--limit", "7"]) else { assert false; return }
+    assert b.target == "foo" && b.root == "lib" && b.format == "json" && b.limit == 7
+    let .Ok(c) = parse_cli(["similar", "--changed-since", "HEAD", "lib", "--limit", "2"]) else { assert false; return }
+    assert c.revision == "HEAD" && c.root == "lib" && c.target.is_empty() && c.limit == 2
+    let .Ok(d) = parse_cli(["similar", "--changed-since=HEAD~1", "a b"]) else { assert false; return }
+    assert d.revision == "HEAD~1" && d.root == "a b"
+    let .Ok(e) = parse_cli(["similar", "foo", "--limit", "0"]) else { assert false; return }
+    assert e.limit == 0
+}
+
+test "similar CLI rejects bad modes, formats, limits and unrelated commands" {
+    assert parse_cli(["similar"]).is_err()
+    assert parse_cli(["similar", "a", "b", "c"]).is_err()
+    assert parse_cli(["similar", "a", "--format", "sarif"]).is_err()
+    assert parse_cli(["similar", "a", "--limit", "1001"]).is_err()
+    assert parse_cli(["similar", "a", "--limit", "nope"]).is_err()
+    assert parse_cli(["check", "--limit", "2"]).is_err()
+    assert parse_cli(["similar", "--changed-since", "A..B"]).is_err()
+    assert parse_cli(["similar", "a", "b", "--changed-since", "HEAD"]).is_err()
+}
+
+test "similar finds exact and renamed clones with both locations" {
+    let body = sim_test_body("x", 20)
+    let renamed = body.replace("x", "other")
+    let text = "fn alpha() {\n$body}\nfn beta() {\n$body}\nfn gamma() {\n$renamed}\n"
+    let inv = sim_test_inventory(["a.blood"], [text], Set.new())
+    let result = similar_collect(inv, sim_test_target(inv, "alpha"), 10)
+    assert result.matches.len() == 2 && !result.truncated
+    assert result.matches[0].kind == "exact"
+    assert result.matches[0].left.path == "a.blood" && result.matches[0].right.path == "a.blood"
+    assert result.matches[0].right.symbol == "beta" || result.matches[0].right.symbol == "gamma"
+    assert result.matches[1].kind == "renamed"
+    assert result.matches[1].right.symbol == "gamma"
+    assert result.matches[1].differences.len() == 1
+    assert result.matches[1].differences[0].contains("x -> other")
+}
+
+test "similar exact short clones require a nontrivial implementation" {
+    let plain = "fn one() { obj.call(one,two,three,four,five,six,seven,eight) }\nfn two() { obj.call(one,two,three,four,five,six,seven,eight) }\n"
+    let plain_inv = sim_test_inventory(["plain.blood"], [plain], Set.new())
+    let plain_result = similar_collect(plain_inv, sim_test_target(plain_inv, "one"), 10)
+    assert plain_result.matches.is_empty()
+
+    let nontrivial = "fn one() { let x = foo(one,two,three,four,five,six) }\nfn two() { let x = foo(one,two,three,four,five,six) }\n"
+    let inv = sim_test_inventory(["short.blood"], [nontrivial], Set.new())
+    let result = similar_collect(inv, sim_test_target(inv, "one"), 10)
+    assert result.matches.len() == 1
+    assert result.matches[0].kind == "exact"
+}
+
+test "similar finds near clones using the existing five-token index" {
+    let body = sim_test_body("x", 24)
+    let edited = body.replace("+ 10", "+ 999")
+    let text = "fn base() {\n$body}\nfn edited_fn() {\n$edited}\n"
+    let inv = sim_test_inventory(["near.blood"], [text], Set.new())
+    let result = similar_collect(inv, sim_test_target(inv, "base"), 10)
+    assert result.matches.len() == 1
+    let m = result.matches[0]
+    assert m.kind == "near" && m.score >= 90 && m.score < 100
+    assert m.left.symbol == "base" && m.right.symbol == "edited_fn"
+    assert m.evidence.contains("five-token")
+    assert m.differences.len() >= 2
+}
+
+test "similar partial boundary requires forty contiguous tokens" {
+    let prefix_a = sim_test_body("left", 20)
+    let prefix_b = sim_test_body("right", 21)
+    let suffix_a = sim_test_body("tail_a", 20)
+    let suffix_b = sim_test_body("tail_b", 20)
+    let shared39 = sim_test_body("s", 7)
+    shared39.push("    t = t +\n")
+    let shared40 = sim_test_body("s", 7)
+    shared40.push("    t = t + 1\n")
+    let text39 = "fn left() {\n$prefix_a$shared39$suffix_a}\nfn right() {\n$prefix_b$shared39$suffix_b}\n"
+    let text40 = "fn left() {\n$prefix_a$shared40$suffix_a}\nfn right() {\n$prefix_b$shared40$suffix_b}\n"
+    let inv39 = sim_test_inventory(["p39.blood"], [text39], Set.new())
+    let inv40 = sim_test_inventory(["p40.blood"], [text40], Set.new())
+    let target39 = sim_test_target(inv39, "left")
+    let target40 = sim_test_target(inv40, "left")
+    let seen39: Set<str> = Set.new()
+    let seen40: Set<str> = Set.new()
+    let bucket39 = similar_partial_bucket(inv39, target39, 10, mut seen39)
+    let bucket40 = similar_partial_bucket(inv40, target40, 10, mut seen40)
+    assert bucket39.matches.is_empty()
+    assert bucket40.matches.len() == 1
+    let m = bucket40.matches[0]
+    assert m.kind == "partial" && m.matched_tokens >= 40
+    assert m.left.path == "p40.blood" && m.right.path == "p40.blood"
+    assert m.left.line > 0 && m.right.line > 0 && m.left.line != m.right.line
+}
+
+test "similar partial reports one bounded region and ignores duplicates" {
+    let shared = sim_test_body("shared", 12)
+    let left_prefix = sim_test_body("a", 20)
+    let left_suffix = sim_test_body("b", 20)
+    let right_prefix = sim_test_body("c", 20).replace("+", "*")
+    let right_suffix = sim_test_body("d", 20).replace("+", "/")
+    let left = "fn left_fn() {\n$left_prefix$shared$left_suffix}\n"
+    let right = "fn right_fn() {\n$right_prefix$shared$right_suffix}\n"
+    let inv = sim_test_inventory(["partial.blood"], ["$left$right"], Set.new())
+    let result = similar_collect(inv, sim_test_target(inv, "left_fn"), 10)
+    assert result.matches.len() == 1
+    let m = result.matches[0]
+    assert m.kind == "partial" && m.right.symbol == "right_fn"
+    assert m.matched_tokens >= 40 && m.matched_tokens < 100
+    assert m.evidence.contains("contiguous")
+    assert m.limitations.len() == 1
+}
+
+test "similar reports ambiguity and unknown symbols" {
+    let text_a = "namespace a\npub fn dup() { let x = 1\n if x > 0 { return } }\n"
+    let text_b = "namespace b\npub fn dup() { let y = 2\n if y > 0 { return } }\n"
+    let inv = sim_test_inventory(["a.blood", "b.blood"], [text_a, text_b], Set.new())
+    let .Err(problem) = similar_symbol_targets(inv, "dup") else { assert false; return }
+    assert problem.contains("ambiguous symbol") && problem.contains("a.blood") && problem.contains("b.blood")
+    assert similar_symbol_targets(inv, "missing").is_err()
+}
+
+test "similar limit truncates deterministically and keeps v1 JSON envelope" {
+    let body = sim_test_body("x", 20)
+    let text = "fn one() {\n$body}\nfn two() {\n$body}\nfn three() {\n$body}\n"
+    let inv = sim_test_inventory(["limit.blood"], [text], Set.new())
+    let result = similar_collect(inv, sim_test_target(inv, "one"), 1)
+    assert result.matches.len() == 1 && result.truncated
+    let report = similar_report(move result.matches, result.truncated, 1)
+    let json = similar_render_json(report)
+    assert json.contains("\"schema_version\":1")
+    assert json.contains("\"count\":1")
+    assert json.contains("\"matches\":[")
+    assert !json.contains("\"findings\"")
+    assert !json.contains("\"other_path\"")
+    assert !json.contains("\"rule\":\"similar\"")
+    assert json.contains("\"left\":{") && json.contains("\"right\":{")
+    assert json.contains("\"truncated\":true")
+}
+
+test "similar change targets include only functions in changed paths" {
+    let body = sim_test_body("x", 20)
+    let changed: Set<str> = Set.new()
+    let _ = changed.insert("new.blood")
+    let inv = sim_test_inventory(["old.blood", "new.blood"],
+        ["fn old() {\n$body}\n", "fn fresh() {\n$body}\n"], changed)
+    let targets = similar_changed_targets(inv)
+    assert targets.len() == 1 && inv.functions[targets[0]].name == "fresh"
+}
+priv fn sim_test_definition(name: str, file: str) -> Definition {
+    Definition {
+        name: name.clone(), file: file.clone(), module: ".", sig: "fn example()",
+        kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+}
+
+test "similar namespace stops before following declaration words" {
+    let body = sim_test_body("x", 5)
+    let text = "namespace demo.core\npriv fn hidden() {\n$body}\npub fn visible() {\n$body}\n"
+    let inv = sim_test_inventory(["ns.blood"], [text], Set.new())
+    assert inv.functions.len() == 2
+    for f in inv.functions {
+        assert f.space == "demo.core"
+    }
+}
+
+test "similar namespace allows only dotted words and handles no namespace" {
+    let body = sim_test_body("x", 5)
+    let plain = sim_test_inventory(["plain.blood"], ["fn plain() {\n$body}\n"], Set.new())
+    assert plain.functions.len() == 1 && plain.functions[0].space == ""
+    let deep = sim_test_inventory(["deep.blood"],
+        ["namespace a.b.c\npriv fn hidden() {\n$body}\n"], Set.new())
+    assert deep.functions.len() == 1 && deep.functions[0].space == "a.b.c"
+}
+
+test "similar compiler identity uses namespace-qualified methods" {
+    let body = sim_test_body("x", 5)
+    let text = "namespace demo\nfn Alpha.run() {\n$body}\nfn Beta.run() {\n$body}\n"
+    let mut_inv = sim_test_inventory(["methods.blood"], [text], Set.new())
+    let defs: Vec<Definition> = [
+        sim_test_definition("demo.Alpha.run", "methods.blood"),
+        sim_test_definition("demo.Beta.run", "methods.blood"),
+    ]
+    let index = similar_compiler_index(mut_inv, defs)
+    similar_attach_compiler(mut mut_inv, index)
+    let alpha = sim_test_function(mut_inv, "Alpha.run")
+    let beta = sim_test_function(mut_inv, "Beta.run")
+    assert mut_inv.functions[alpha].compiler_evidence && !mut_inv.functions[alpha].compiler_ambiguous
+    assert mut_inv.functions[beta].compiler_evidence && !mut_inv.functions[beta].compiler_ambiguous
+    assert mut_inv.functions[alpha].compiler_name == "demo.Alpha.run"
+    let one = similar_symbol_targets(mut_inv, "Alpha.run")
+    let .Ok(one_ids) = one else { assert false; return }
+    assert one_ids.len() == 1
+    let qualified = similar_symbol_targets(mut_inv, "demo.Beta.run")
+    let .Ok(qualified_ids) = qualified else { assert false; return }
+    assert qualified_ids.len() == 1 && qualified_ids[0] == beta
+    let ambiguous = similar_symbol_targets(mut_inv, "run")
+    assert ambiguous.is_err()
+}
+
+test "similar validation recognizes all test-file conventions, not just _tests.blood" {
+    let body = sim_test_body("x", 5)
+    let text = "fn helper() {\n$body}\n"
+    let inv = sim_test_inventory(
+        ["tests/helpers.blood", "src/thing_test.blood", "src/spec_spec.blood", "src/prod.blood"],
+        [text.clone(), text.clone(), text.clone(), text], Set.new())
+    let helper = sim_test_function(inv, "helper")
+    assert helper != u64.MAX
+    for path in ["tests/helpers.blood", "src/thing_test.blood", "src/spec_spec.blood"] {
+        for id in 0..inv.functions.len() {
+            if inv.functions[id].path == path {
+                assert similar_validate_targets(inv, [id]) == ""
+            }
+        }
+    }
+    for id in 0..inv.functions.len() {
+        if inv.functions[id].path == "src/prod.blood" {
+            assert similar_validate_targets(inv, [id]).contains("no validated compiler evidence")
+        }
+    }
+}

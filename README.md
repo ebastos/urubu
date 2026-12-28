@@ -308,3 +308,14 @@ points and signatures, and never runs the target application or tests. The
 default caller limit is 200 (maximum 1000); `scope.truncated` and
 `scope.complete` describe coverage, and `scope.tests_executed` is always false.
 See [docs/impact.md](docs/impact.md) for traversal, JSON and failure behavior.
+
+## Similar queries
+
+`urubu similar SYMBOL [PATH]` and
+`urubu similar --changed-since REV [PATH]` report exact, renamed, near and
+substantial partial token clones without running the target or its tests.
+Change mode includes tracked changes and untracked nonignored files. The
+default match limit is 100 (maximum 1000). JSON has one `matches` array with
+`left`/`right` locations and match evidence, plus truncation metadata; it has
+no duplicate findings or flat location fields. See
+[docs/similar.md](docs/similar.md) for match bounds and failure behavior.

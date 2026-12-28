@@ -1,0 +1,431 @@
+namespace urubu
+
+const SIMILAR_DEFAULT_LIMIT: u64 = 100
+const SIMILAR_MAX_LIMIT: u64 = 1000
+const SIMILAR_PARTIAL_MIN: u64 = 40
+const SIMILAR_PARTIAL_MAX: u64 = 16384
+const SIMILAR_GRAM: u64 = 16
+const SIMILAR_WINDOW: u64 = 24
+const SIMILAR_MAX_ANCHORS: u64 = 1024
+const SIMILAR_MAX_OCCURRENCES: u64 = 64
+const SIMILAR_MAX_CANDIDATES: u64 = 32
+
+@derive(std.Json)
+struct SimilarLocation {
+    path: str,
+    line: u64,
+    column: u64,
+    symbol: str,
+    tokens: u64,
+    function_line: u64,
+    function_column: u64,
+}
+
+@derive(std.Json)
+struct SimilarMatch {
+    kind: str,
+    score: u64,
+    matched_tokens: u64,
+    left: SimilarLocation,
+    right: SimilarLocation,
+    evidence: str,
+    differences: Vec<str>,
+    limitations: Vec<str>,
+}
+
+@derive(std.Json)
+struct SimilarReport {
+    schema_version: u64,
+    count: u64,
+    matches: Vec<SimilarMatch>,
+    truncated: bool,
+    limit: u64,
+    limitations: Vec<str>,
+}
+
+struct SimilarFile {
+    path: str
+    tokens: Vec<SourceToken>
+}
+
+struct SimilarFunction {
+    name: str
+    space: str
+    path: str
+    file: u64
+    open: u64
+    end: u64
+    body: u64
+    line: u64
+    column: u64
+    exact: str
+    renamed: str
+    short: bool
+    regular: bool
+    changed: bool
+    compiler_name: str
+    compiler_evidence: bool
+    compiler_ambiguous: bool
+}
+
+struct SimilarInventory {
+    files: Vec<SimilarFile>
+    functions: Vec<SimilarFunction>
+}
+
+struct SimilarResult {
+    matches: Vec<SimilarMatch>
+    truncated: bool
+}
+
+/// Similar accepts one symbol or one change revision, not both.
+fn similar_cli_command(mut opts: Cli, words: Vec<str>) -> str {
+    if !opts.revision.is_empty() {
+        if words.len() > 2 { return "expected similar --changed-since REV [PATH]" }
+        if words.len() == 2 { opts.root = words[1].clone() }
+        return ""
+    }
+    if words.len() < 2 || words.len() > 3 {
+        return "expected similar SYMBOL [PATH] or similar --changed-since REV [PATH]"
+    }
+    if words[1].is_empty() { return "empty symbol" }
+    opts.target = words[1].clone()
+    if words.len() == 3 { opts.root = words[2].clone() }
+    ""
+}
+
+fn similar_cli_options(opts: Cli) -> str {
+    if opts.format != "human" && opts.format != "json" {
+        return "similar supports --format human or json"
+    }
+    if opts.compare || opts.select != "" || opts.ignore != "" {
+        return "similar does not use rule selection or historical comparison"
+    }
+    if opts.limit > SIMILAR_MAX_LIMIT { return "--limit must be at most 1000" }
+    if opts.revision != "" && opts.target != "" {
+        return "similar accepts either SYMBOL or --changed-since REV, not both"
+    }
+    if opts.revision == "" && opts.target == "" {
+        return "expected similar SYMBOL [PATH] or similar --changed-since REV [PATH]"
+    }
+    ""
+}
+
+fn similar_compiler_key(path: str, name: str) -> str {
+    "$path\n$name"
+}
+
+fn similar_short_name(name: str) -> str {
+    let parts = name.split(".")
+    if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }
+}
+
+/// Validate the same map and lint reports as ordinary scans, then retain the
+/// compiler outline for symbol disambiguation. Source bodies remain lexical.
+fn similar_compiler_definitions(root: str) -> Result<Vec<Definition>, str> needs { std.sys.Process } {
+    try {
+        let graph = compiler_query(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"], CompilerMode {})?
+        if !(graph.status is .Code { code: 0 }) { return .Err(compiler_error("map", graph)) }
+        let lint = compiler_query(root, ["lint", "--dead"], CompilerMode {})?
+        if !lint_usable(lint) { return .Err(compiler_error("lint", lint)) }
+        match validated_reports(graph.stdout, lint.stdout) {
+            .Err(problem) => .Err(problem),
+            .Ok((outline, _)) => .Ok(outline.outline),
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
+    }
+}
+
+priv fn similar_known_files(inv: SimilarInventory) -> Set<str> {
+    let files: Set<str> = Set.new()
+    for f in inv.files { let _ = files.insert(f.path.clone()) }
+    files
+}
+
+struct SimilarCompilerIndex {
+    names: Map<str, str>
+    counts: Map<str, u64>
+}
+
+fn similar_compiler_index(inv: SimilarInventory, defs: Vec<Definition>) -> SimilarCompilerIndex {
+    let known = similar_known_files(inv)
+    let index = SimilarCompilerIndex { names: Map.new(), counts: Map.new() }
+    for d in defs {
+        if d.kind != "fn" { continue }
+        let path = std.path.normalize(d.file).replace("\\", "/")
+        if !known.contains(path) { continue }
+        let key = similar_compiler_key(path, d.name)
+        let count = index.counts.lookup(key) ?? 0u64
+        index.counts.insert(key.clone(), count + 1)
+        if count == 0 { index.names.insert(key, d.name.clone()) }
+    }
+    index
+}
+
+// A source file's namespace qualifies its functions and methods. Matching the
+// full qualified name avoids treating Alpha.run and Beta.run as one symbol.
+priv fn similar_qualified_name(f: SimilarFunction) -> str {
+    if f.space.is_empty() { f.name.clone() } else { "${f.space}.${f.name}" }
+}
+
+fn similar_attach_compiler(mut inv: SimilarInventory, index: SimilarCompilerIndex) {
+    for f in mut inv.functions {
+        let key = similar_compiler_key(f.path, similar_qualified_name(f))
+        let count = index.counts.lookup(key) ?? 0u64
+        f.compiler_ambiguous = count > 1
+        f.compiler_evidence = count == 1
+        if count == 1 { f.compiler_name = index.names.lookup(key) ?? "" }
+    }
+}
+
+// A namespace is exactly `word ("." word)*`. Stop at the first token outside
+// that grammar so a following declaration's `pub`, `priv`, `fn` and name do
+// not become part of the namespace.
+priv fn similar_namespace(tokens: [SourceToken]) -> str {
+    let i = 1u64
+    while i < tokens.len() {
+        if tokens[i - 1].value == "namespace" {
+            if !tokens[i].word { return "" }
+            let name = tokens[i].value.clone()
+            let at = i + 1
+            while at + 1 < tokens.len() && tokens[at].value == "." && tokens[at + 1].word {
+                name.push(".")
+                name.push(tokens[at + 1].value)
+                at += 2
+            }
+            return name
+        }
+        i += 1
+    }
+    ""
+}
+
+fn similar_scan_source(path: str, text: str, floor: u64, short_max: u64, changed: bool,
+    file_index: u64, mut inv: SimilarInventory) -> str {
+    let scan = source_scan(text)
+    let space = similar_namespace(scan.tokens)
+    let i: u64 = 0
+    while i < scan.tokens.len() {
+        if scan.tokens[i].value == "fn" {
+            if source_header(scan.tokens, i) is .Some(header) {
+                let stats = source_body(scan.tokens, header.open)
+                if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
+                let start = header.open + 1
+                let count = stats.end - start
+                let short = count >= 15 && count <= short_max && short_implementation(scan.tokens, start, stats.end)
+                let regular = count > floor || count >= 80
+                let exact = if short || regular { exact_body_key(scan.tokens, start, stats.end) } else { "" }
+                let renamed = if regular { renamed_body_key(scan.tokens, start, stats.end) } else { "" }
+                inv.functions.push(SimilarFunction {
+                    name: header.name.clone(), space: space.clone(), path: path.clone(), file: file_index,
+                    open: header.open, end: stats.end, body: count,
+                    line: scan.tokens[header.start].line, column: scan.tokens[header.start].column,
+                    exact: move exact, renamed: move renamed, short: short, regular: regular,
+                    changed: changed, compiler_name: "", compiler_evidence: false,
+                    compiler_ambiguous: false,
+                })
+                i = stats.end
+            }
+        }
+        i += 1
+    }
+    inv.files.push(SimilarFile { path: path.clone(), tokens: move scan.tokens })
+    ""
+}
+
+/// Testable inventory builder. Paths and texts are parallel and must be in
+/// the same order. A changed path marks every function in that file.
+fn similar_inventory_texts(paths: Vec<str>, texts: Vec<str>, floor: u64, short_max: u64,
+    changed: Set<str>) -> Result<SimilarInventory, str> {
+    if paths.len() != texts.len() { return .Err("mismatched source inventory") }
+    let inv = SimilarInventory { files: [], functions: [] }
+    for i in 0..paths.len() {
+        let problem = similar_scan_source(paths[i].clone(), texts[i].clone(), floor, short_max,
+            changed.contains(paths[i]), i, mut inv)
+        if !problem.is_empty() { return .Err(problem) }
+    }
+    .Ok(move inv)
+}
+
+fn similar_source_inventory(root: str, policy: Policy, changed: Set<str>) -> Result<SimilarInventory, str> needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let issue = source_files(root, "", policy, mut paths)
+    if !issue.is_empty() { return .Err(issue) }
+    paths.sort()
+    let exact_max = rule_maximum(policy, "R001", 49)
+    let floor = std.num.min(exact_max, rule_maximum(policy, "R002", 49))
+    let short_max = std.num.min(49, exact_max)
+    let texts: Vec<str> = []
+    for path in paths {
+        let file = std.path.join(root, path)
+        let text = (try std.sys.Fs.read_text(file)).ok() ?? return .Err("cannot read Blood source $file")
+        texts.push(move text)
+    }
+    similar_inventory_texts(paths, texts, floor, short_max, changed)
+}
+
+fn similar_changed_paths(root: str, revision: str) -> Result<Set<str>, str> needs { std.sys.Process } {
+    let tree = match history_tree(root, revision, true) {
+        .Err(problem) => return .Err(problem),
+        .Ok(oid) => oid,
+    }
+    let paths: Set<str> = Set.new()
+    let diff = history_git(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--relative", "--name-only", "-z", "--end-of-options", tree, "--", "."], true)
+    let names = match diff { .Err(problem) => return .Err(problem), .Ok(value) => value }
+    if names != "" && !names.ends_with("\0") { return .Err("incomplete Git diff path list") }
+    for path in names.split("\0") {
+        if !path.is_empty() { let _ = paths.insert(path.clone()) }
+    }
+    // `git diff` cannot see untracked files. Include untracked nonignored
+    // files explicitly so change mode never silently misses new clones.
+    let others = history_git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], true)
+    let extra = match others { .Err(problem) => return .Err(problem), .Ok(value) => value }
+    if extra != "" && !extra.ends_with("\0") { return .Err("incomplete Git untracked path list") }
+    for path in extra.split("\0") {
+        if !path.is_empty() { let _ = paths.insert(path.clone()) }
+    }
+    .Ok(move paths)
+}
+
+fn similar_ambiguous_error(symbol: str, inv: SimilarInventory, ids: Vec<u64>) -> str {
+    let shown: Vec<str> = []
+    for id in ids {
+        if shown.len() >= 8 { break }
+        let f = inv.functions[id]
+        shown.push("${f.name} (${f.path}:${f.line})")
+    }
+    let suffix = if ids.len() > shown.len() { "; ..." } else { "" }
+    "ambiguous symbol '$symbol': ${std.text.join(shown, ", ")}$suffix"
+}
+
+fn similar_symbol_targets(inv: SimilarInventory, symbol: str) -> Result<Vec<u64>, str> {
+    let ids: Vec<u64> = []
+    let seen: Set<u64> = Set.new()
+    let short_query = !symbol.contains(".")
+    for i in 0..inv.functions.len() {
+        let f = inv.functions[i]
+        let direct = f.name == symbol
+        let short = short_query && similar_short_name(f.name) == symbol
+        let full = f.compiler_name == symbol
+        let compiler_short = short_query && !f.compiler_name.is_empty() && similar_short_name(f.compiler_name) == symbol
+        if (direct || short || full || compiler_short) && seen.insert(i) { ids.push(i) }
+    }
+    if ids.is_empty() { return .Err("unknown symbol: $symbol") }
+    if ids.len() > 1 { return .Err(similar_ambiguous_error(symbol, inv, ids)) }
+    .Ok(move ids)
+}
+
+fn similar_changed_targets(inv: SimilarInventory) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for i in 0..inv.functions.len() {
+        if inv.functions[i].changed { ids.push(i) }
+    }
+    ids
+}
+
+/// Test files are intentionally absent from Blood's production outline.
+/// Other target functions must have exactly one compiler definition.
+fn similar_validate_targets(inv: SimilarInventory, targets: Vec<u64>) -> str {
+    for id in targets {
+        let f = inv.functions[id]
+        if !dead_production(f.path) { continue }
+        if f.compiler_ambiguous {
+            return "ambiguous compiler evidence for ${f.name} at ${f.path}:${f.line}"
+        }
+        if !f.compiler_evidence {
+            return "no validated compiler evidence for ${f.name} at ${f.path}:${f.line}"
+        }
+    }
+    ""
+}
+
+fn similar_effective_limit(opts: Cli) -> u64 {
+    if opts.limit == 0 { SIMILAR_DEFAULT_LIMIT } else { opts.limit }
+}
+
+fn similar_report(move matches: Vec<SimilarMatch>, truncated: bool, limit: u64) -> SimilarReport {
+    SimilarReport {
+        schema_version: 1,
+        count: matches.len(),
+        matches: move matches,
+        truncated: truncated,
+        limit: limit,
+        limitations: [
+            "Matches are token-based and do not establish semantic equivalence.",
+            "Exact and renamed eligibility uses the R001/R002/R003 policy thresholds; near uses the R004 range and score.",
+            "Partial matches require at least 40 contiguous tokens; near and partial skip bodies over 16384 tokens.",
+            "The near index keeps two bounded pages and four anchors per body; partial indexing caps anchors, occurrences and candidates.",
+            "Test-only functions are matched lexically because Blood's production outline omits test files.",
+            "Change mode includes tracked changes and untracked nonignored files from Git; ignored files are not scanned.",
+            "Truncation means more matches may exist beyond the effective --limit.",
+        ],
+    }
+}
+
+fn similar_render_json(report: SimilarReport) -> str {
+    "${std.json.encode(report)}\n"
+}
+
+priv fn similar_location_text(path: str, line: u64, column: u64) -> str {
+    if line > 0 && column > 0 { "$path:$line:$column" } else { path.clone() }
+}
+
+fn similar_render_human(report: SimilarReport) -> str {
+    let label = if report.count == 1 { "match" } else { "matches" }
+    let out = "Urubu similar: ${report.count} $label"
+    if report.truncated { out.push(" (truncated at ${report.limit})") }
+    out.push("\n")
+    for m in report.matches {
+        let left = similar_location_text(m.left.path, m.left.line, m.left.column)
+        let right = similar_location_text(m.right.path, m.right.line, m.right.column)
+        out.push("${m.kind} ${m.score}% $left ${m.left.symbol} <-> $right ${m.right.symbol}\n")
+        out.push("  evidence: ${m.evidence}\n")
+        if !m.differences.is_empty() {
+            out.push("  differences: ${std.text.join(m.differences, "; ")}\n")
+        }
+        if !m.limitations.is_empty() {
+            out.push("  limitations: ${std.text.join(m.limitations, "; ")}\n")
+        }
+    }
+    out.push("Limitations:\n")
+    for limitation in report.limitations { out.push("  - $limitation\n") }
+    out
+}
+
+fn similar_content(opts: Cli, config_path: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let policy = match cli_policy(opts, config_path)? {
+        .Err(problem) => return .Err(problem),
+        .Ok(value) => value,
+    }
+    let changed: Set<str> = if opts.revision == "" { Set.new() } else {
+        match similar_changed_paths(opts.root, opts.revision) {
+            .Err(problem) => return .Err(problem),
+            .Ok(paths) => paths,
+        }
+    }
+    let defs = match similar_compiler_definitions(opts.root) {
+        .Err(problem) => return .Err(problem),
+        .Ok(value) => value,
+    }
+    let inv_result = similar_source_inventory(opts.root, policy, changed)
+    let inv = match inv_result {
+        .Err(problem) => return .Err(problem),
+        .Ok(value) => value,
+    }
+    let compiler = similar_compiler_index(inv, defs)
+    similar_attach_compiler(mut inv, compiler)
+    let targets = if opts.revision == "" {
+        match similar_symbol_targets(inv, opts.target) {
+            .Err(problem) => return .Err(problem),
+            .Ok(ids) => ids,
+        }
+    } else { similar_changed_targets(inv) }
+    let target_problem = similar_validate_targets(inv, targets)
+    if !target_problem.is_empty() { return .Err(target_problem) }
+    let limit = similar_effective_limit(opts)
+    let result = similar_collect(inv, targets, limit)
+    let report = similar_report(move result.matches, result.truncated, limit)
+    if opts.format == "json" { .Ok(similar_render_json(report)) } else { .Ok(similar_render_human(report)) }
+}

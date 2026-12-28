@@ -1,0 +1,448 @@
+namespace urubu
+
+struct SimilarGroups {
+    heads: Map<str, u64>
+    next: Vec<u64>
+}
+
+struct SimilarBucket {
+    matches: Vec<SimilarMatch>
+    overflow: bool
+}
+
+@derive(Copy)
+struct SimilarAnchor {
+    hash: u64
+    offset: u64
+}
+
+struct SimilarAnchorIndex {
+    heads: Map<u64, u64>
+    counts: Map<u64, u64>
+    functions: Vec<u64>
+    offsets: Vec<u64>
+    next: Vec<u64>
+    per_function: Vec<Vec<SimilarAnchor>>
+}
+
+@derive(Copy)
+struct SimilarCandidate {
+    function: u64
+    target_offset: u64
+    other_offset: u64
+}
+
+fn similar_pair_key(a: u64, b: u64) -> str {
+    let lo = std.num.min(a, b)
+    let hi = std.num.max(a, b)
+    "$lo:$hi"
+}
+
+fn similar_groups_new(size: u64) -> SimilarGroups {
+    SimilarGroups { heads: Map.new(), next: Vec.filled(size, u64.MAX) }
+}
+
+fn similar_group_add(mut groups: SimilarGroups, key: str, id: u64) {
+    if groups.heads.lookup(key) is .Some(head) { groups.next[id] = head }
+    groups.heads.insert(key.clone(), id)
+}
+
+fn similar_bucket_add(mut bucket: SimilarBucket, mut seen: Set<str>, cap: u64,
+    left: u64, right: u64, move m: SimilarMatch) -> bool {
+    let key = similar_pair_key(left, right)
+    if seen.contains(key) { return true }
+    let _ = seen.insert(key)
+    if bucket.matches.len() >= cap {
+        bucket.overflow = true
+        return false
+    }
+    bucket.matches.push(move m)
+    true
+}
+
+fn similar_location(inv: SimilarInventory, id: u64, line: u64, column: u64) -> SimilarLocation {
+    let f = inv.functions[id]
+    SimilarLocation {
+        path: f.path.clone(),
+        line: if line == 0 { f.line } else { line },
+        column: if column == 0 { f.column } else { column },
+        symbol: f.name.clone(),
+        tokens: f.body,
+        function_line: f.line,
+        function_column: f.column,
+    }
+}
+
+fn similar_make_match(kind: str, score: u64, matched: u64, move left: SimilarLocation,
+    move right: SimilarLocation, move evidence: str, move differences: Vec<str>, move limitations: Vec<str>) -> SimilarMatch {
+    SimilarMatch {
+        kind: kind.clone(), score: score, matched_tokens: matched,
+        left: move left, right: move right, evidence: move evidence,
+        differences: move differences, limitations: move limitations,
+    }
+}
+
+fn similar_renamed_differences(inv: SimilarInventory, left: u64, right: u64) -> Vec<str> {
+    let a = inv.functions[left]
+    let b = inv.functions[right]
+    let ta = inv.files[a.file].tokens
+    let tb = inv.files[b.file].tokens
+    let pairs: Map<str, str> = Map.new()
+    let i: u64 = 0
+    while i < a.body {
+        let av = ta[a.open + 1 + i].value
+        let bv = tb[b.open + 1 + i].value
+        if av != bv && !pairs.contains(av) { pairs.insert(av.clone(), bv.clone()) }
+        i += 1
+    }
+    let names: Vec<str> = []
+    for name in pairs.keys_view() { names.push(name.clone()) }
+    names.sort()
+    let out: Vec<str> = []
+    for name in names {
+        out.push("$name -> ${pairs.lookup(name) ?? ""}")
+    }
+    if out.is_empty() { out.push("identifier normalization matched") }
+    if out.len() > 16 {
+        let more = out.len() - 16
+        out = out.slice(0, 16)
+        out.push("$more more identifier mappings")
+    }
+    out
+}
+
+fn similar_near_differences(inv: SimilarInventory, left: u64, right: u64, score: u64) -> Vec<str> {
+    let a = inv.functions[left]
+    let b = inv.functions[right]
+    let out: Vec<str> = ["$score% five-token Dice similarity"]
+    if a.body != b.body { out.push("body token counts differ: ${a.body} vs ${b.body}") }
+    let ta = inv.files[a.file].tokens
+    let tb = inv.files[b.file].tokens
+    let n = std.num.min(a.body, b.body)
+    let different: u64 = 0
+    for i in 0..n {
+        if ta[a.open + 1 + i].value != tb[b.open + 1 + i].value { different += 1 }
+    }
+    out.push("$different of $n aligned token positions differ")
+    out
+}
+
+fn similar_exact_bucket(inv: SimilarInventory, targets: Vec<u64>, cap: u64,
+    mut seen: Set<str>) -> SimilarBucket {
+    let bucket = SimilarBucket { matches: [], overflow: false }
+    let groups = similar_groups_new(inv.functions.len())
+    for i in 0..inv.functions.len() {
+        let f = inv.functions[i]
+        if f.short || f.regular { similar_group_add(mut groups, f.exact, i) }
+    }
+    for target in targets {
+        let f = inv.functions[target]
+        if !f.short && !f.regular { continue }
+        let head = groups.heads.lookup(f.exact) ?? continue
+        let current = head
+        while current != u64.MAX {
+            if current != target {
+                let left = similar_location(inv, target, 0, 0)
+                let right = similar_location(inv, current, 0, 0)
+                let count = f.body
+                let evidence = "identical body token sequence ($count tokens)"
+                let m = similar_make_match("exact", 100, count, left, right, evidence, [], [])
+                if !similar_bucket_add(mut bucket, mut seen, cap, target, current, move m) { return bucket }
+            }
+            current = groups.next[current]
+        }
+    }
+    bucket
+}
+
+fn similar_renamed_bucket(inv: SimilarInventory, targets: Vec<u64>, cap: u64,
+    mut seen: Set<str>) -> SimilarBucket {
+    let bucket = SimilarBucket { matches: [], overflow: false }
+    let groups = similar_groups_new(inv.functions.len())
+    for i in 0..inv.functions.len() {
+        let f = inv.functions[i]
+        if f.regular { similar_group_add(mut groups, f.renamed, i) }
+    }
+    for target in targets {
+        let f = inv.functions[target]
+        if !f.regular { continue }
+        let head = groups.heads.lookup(f.renamed) ?? continue
+        let current = head
+        while current != u64.MAX {
+            if current != target {
+                let differences = similar_renamed_differences(inv, target, current)
+                let left = similar_location(inv, target, 0, 0)
+                let right = similar_location(inv, current, 0, 0)
+                let count = f.body
+                let evidence = "identifier-normalized body match ($count tokens)"
+                let limitations: Vec<str> = ["Only identifier names differ; literals and token order are preserved."]
+                let m = similar_make_match("renamed", 100, count, left, right, evidence, differences, limitations)
+                if !similar_bucket_add(mut bucket, mut seen, cap, target, current, move m) { return bucket }
+            }
+            current = groups.next[current]
+        }
+    }
+    bucket
+}
+
+fn similar_near_bucket(inv: SimilarInventory, targets: Vec<bool>, cap: u64,
+    mut seen: Set<str>) -> SimilarBucket {
+    let bucket = SimilarBucket { matches: [], overflow: false }
+    let index = SimilarityIndex {}
+    for id in 0..inv.functions.len() {
+        let f = inv.functions[id]
+        if f.body < 80 || f.body > SIMILAR_PARTIAL_MAX { continue }
+        let ts = inv.files[f.file].tokens
+        let grams = token_grams(ts, f.open + 1, f.end)
+        let seeds = gram_anchors(grams)
+        let (score, origin) = similar_origin(index, grams, seeds)
+        if score >= 90 && !origin.is_empty() {
+            let other = std.num.parse_u64(origin) ?? u64.MAX
+            if other < inv.functions.len() {
+                let left_id = if targets[id] { id } else if targets[other] { other } else { u64.MAX }
+                if left_id != u64.MAX {
+                    let right_id = if left_id == id { other } else { id }
+                    let differences = similar_near_differences(inv, left_id, right_id, score)
+                    let left = similar_location(inv, left_id, 0, 0)
+                    let right = similar_location(inv, right_id, 0, 0)
+                    let evidence = "$score% similar five-token sequences"
+                    let limitations: Vec<str> = ["A five-token multiset score is not proof of equivalent behavior."]
+                    let m = similar_make_match("near", score, std.num.min(f.body, inv.functions[other].body),
+                        left, right, evidence, differences, limitations)
+                    if !similar_bucket_add(mut bucket, mut seen, cap, left_id, right_id, move m) { return bucket }
+                }
+            }
+        }
+        if index.recent.size + grams.len() > 262144 {
+            index.older = std.mem.replace(mut index.recent, SimilarityPage {})
+        }
+        for seed in seeds { index.recent.anchors.insert(seed, index.recent.grams.len()) }
+        index.recent.size += grams.len()
+        index.recent.grams.push(move grams)
+        index.recent.origins.push("$id")
+    }
+    bucket
+}
+
+@overflow(wrap)
+priv fn similar_hash_mul(a: u64, b: u64) -> u64 { a * b }
+
+@overflow(wrap)
+priv fn similar_hash_step(hash: u64, incoming: u64) -> u64 {
+    hash * 131 + incoming
+}
+
+@overflow(wrap)
+priv fn similar_hash_roll(hash: u64, outgoing: u64, incoming: u64, power: u64) -> u64 {
+    (hash - outgoing * power) * 131 + incoming
+}
+
+fn similar_anchor_list(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<SimilarAnchor> {
+    let anchors: Vec<SimilarAnchor> = []
+    let n = end - start
+    if n < SIMILAR_PARTIAL_MIN { return anchors }
+    let hashes = Vec.with_capacity(n)
+    for i in start..end { hashes.push(std.hash.fnv1a(ts[i].value)) }
+    let power: u64 = 1
+    for _ in 1..SIMILAR_GRAM { power = similar_hash_mul(power, 131) }
+    let hash: u64 = 0
+    for i in 0..SIMILAR_GRAM { hash = similar_hash_step(hash, hashes[i]) }
+    let grams = Vec.with_capacity(n - SIMILAR_GRAM + 1)
+    grams.push(hash)
+    for i in SIMILAR_GRAM..n {
+        hash = similar_hash_roll(hash, hashes[i - SIMILAR_GRAM], hashes[i], power)
+        grams.push(hash)
+    }
+    let last: u64 = u64.MAX
+    let i: u64 = 0
+    while i < grams.len() {
+        let stop = std.num.min(i + SIMILAR_WINDOW, grams.len())
+        let best = i
+        let j = i + 1
+        while j < stop {
+            if grams[j] < grams[best] { best = j }
+            j += 1
+        }
+        if best != last {
+            anchors.push(SimilarAnchor { hash: grams[best], offset: best })
+            last = best
+        }
+        i += 1
+    }
+    if anchors.len() > SIMILAR_MAX_ANCHORS {
+        let sampled = Vec.with_capacity(SIMILAR_MAX_ANCHORS)
+        let stride = (anchors.len() + SIMILAR_MAX_ANCHORS - 1) / SIMILAR_MAX_ANCHORS
+        let at: u64 = 0
+        while at < anchors.len() {
+            sampled.push(anchors[at])
+            at += stride
+        }
+        return sampled
+    }
+    anchors
+}
+
+fn similar_anchor_index(inv: SimilarInventory, targets: Vec<bool>) -> SimilarAnchorIndex {
+    let index = SimilarAnchorIndex {
+        heads: Map.new(), counts: Map.new(), functions: [], offsets: [], next: [],
+        per_function: Vec.filled(inv.functions.len(), []),
+    }
+    for id in 0..inv.functions.len() {
+        let f = inv.functions[id]
+        if f.body < SIMILAR_PARTIAL_MIN || f.body > SIMILAR_PARTIAL_MAX { continue }
+        let ts = inv.files[f.file].tokens
+        let anchors = similar_anchor_list(ts, f.open + 1, f.end)
+        for anchor in anchors {
+            if targets[id] { index.per_function[id].push(anchor) }
+            let count = index.counts.lookup(anchor.hash) ?? 0u64
+            index.counts.insert(anchor.hash, count + 1)
+            if count >= SIMILAR_MAX_OCCURRENCES { continue }
+            let at = index.functions.len()
+            index.functions.push(id)
+            index.offsets.push(anchor.offset)
+            if index.heads.lookup(anchor.hash) is .Some(head) {
+                index.next.push(head)
+            } else {
+                index.next.push(u64.MAX)
+            }
+            index.heads.insert(anchor.hash, at)
+        }
+    }
+    index
+}
+
+fn similar_partial_candidates(index: SimilarAnchorIndex, target: u64) -> Vec<SimilarCandidate> {
+    let out: Vec<SimilarCandidate> = []
+    let seen: Map<u64, u64> = Map.new()
+    for anchor in index.per_function[target] {
+        let current = index.heads.lookup(anchor.hash) ?? continue
+        let at = current
+        while at != u64.MAX {
+            let other = index.functions[at]
+            let count = seen.lookup(other) ?? 0u64
+            if other != target && count < 3 {
+                seen.insert(other, count + 1)
+                out.push(SimilarCandidate { function: other, target_offset: anchor.offset,
+                    other_offset: index.offsets[at] })
+                if out.len() >= SIMILAR_MAX_CANDIDATES { return out }
+            }
+            at = index.next[at]
+        }
+    }
+    out
+}
+
+fn similar_partial_region(inv: SimilarInventory, left: u64, candidate: SimilarCandidate) -> Option<(u64, u64, u64)> {
+    let a = inv.functions[left]
+    let b = inv.functions[candidate.function]
+    let ao = candidate.target_offset
+    let bo = candidate.other_offset
+    if ao + SIMILAR_GRAM > a.body || bo + SIMILAR_GRAM > b.body { return .None }
+    let ta = inv.files[a.file].tokens
+    let tb = inv.files[b.file].tokens
+    for i in 0..SIMILAR_GRAM {
+        if ta[a.open + 1 + ao + i].value != tb[b.open + 1 + bo + i].value { return .None }
+    }
+    let left_extra: u64 = 0
+    while ao > left_extra && bo > left_extra {
+        if ta[a.open + 1 + ao - left_extra - 1].value != tb[b.open + 1 + bo - left_extra - 1].value { break }
+        left_extra += 1
+    }
+    let right_end = SIMILAR_GRAM
+    while ao + right_end < a.body && bo + right_end < b.body {
+        if ta[a.open + 1 + ao + right_end].value != tb[b.open + 1 + bo + right_end].value { break }
+        right_end += 1
+    }
+    let matched = left_extra + right_end
+    if matched < SIMILAR_PARTIAL_MIN { return .None }
+    .Some((ao - left_extra, bo - left_extra, matched))
+}
+
+fn similar_partial_bucket(inv: SimilarInventory, targets: Vec<u64>, cap: u64,
+    mut seen: Set<str>) -> SimilarBucket {
+    let bucket = SimilarBucket { matches: [], overflow: false }
+    let flags = Vec.filled(inv.functions.len(), false)
+    for id in targets { flags[id] = true }
+    let index = similar_anchor_index(inv, flags)
+    for target in targets {
+        let candidates = similar_partial_candidates(index, target)
+        for candidate in candidates {
+            let (left_offset, right_offset, matched) = similar_partial_region(inv, target, candidate) ?? continue
+            let a = inv.functions[target]
+            let b = inv.functions[candidate.function]
+            let ta = inv.files[a.file].tokens
+            let tb = inv.files[b.file].tokens
+            let left_token = ta[a.open + 1 + left_offset]
+            let right_token = tb[b.open + 1 + right_offset]
+            let left = similar_location(inv, target, left_token.line, left_token.column)
+            let right = similar_location(inv, candidate.function, right_token.line, right_token.column)
+            let larger = std.num.max(a.body, b.body)
+            let score = if larger == 0 { 0 } else { matched * 100 / larger }
+            let evidence = "$matched contiguous matching tokens"
+            let differences: Vec<str> = [
+                "matched region covers ${a.body - matched} tokens outside the left match",
+                "matched region covers ${b.body - matched} tokens outside the right match",
+            ]
+            let limitations: Vec<str> = ["Only this contiguous region is identical; surrounding code may differ."]
+            let m = similar_make_match("partial", score, matched, left, right, evidence, differences, limitations)
+            if !similar_bucket_add(mut bucket, mut seen, cap, target, candidate.function, move m) { return bucket }
+        }
+    }
+    bucket
+}
+
+fn similar_sort_matches(mut matches: Vec<SimilarMatch>) {
+    matches.sort_by { a, b =>
+        a.left.path.cmp(b.left.path).then(a.left.line.cmp(b.left.line))
+            .then(a.left.column.cmp(b.left.column)).then(a.left.symbol.cmp(b.left.symbol))
+            .then(a.right.path.cmp(b.right.path)).then(a.right.line.cmp(b.right.line))
+            .then(a.right.column.cmp(b.right.column))
+    }
+}
+
+fn similar_target_flags(inv: SimilarInventory, targets: Vec<u64>) -> Vec<bool> {
+    let flags = Vec.filled(inv.functions.len(), false)
+    for id in targets { flags[id] = true }
+    flags
+}
+
+fn similar_collect(inv: SimilarInventory, targets: Vec<u64>, limit: u64) -> SimilarResult {
+    let flags = similar_target_flags(inv, targets)
+    let seen: Set<str> = Set.new()
+    let all: Vec<SimilarMatch> = []
+    let truncated = false
+    if targets.is_empty() {
+        return SimilarResult { matches: move all, truncated: false }
+    }
+
+    let exact = similar_exact_bucket(inv, targets, limit, mut seen)
+    all = exact.matches
+    truncated = exact.overflow
+    similar_sort_matches(mut all)
+
+    if !truncated {
+        let remaining = limit - all.len()
+        let renamed = similar_renamed_bucket(inv, targets, remaining, mut seen)
+        let renamed_matches = renamed.matches
+        similar_sort_matches(mut renamed_matches)
+        for m in move renamed_matches { all.push(move m) }
+        truncated = renamed.overflow
+    }
+    if !truncated {
+        let remaining = limit - all.len()
+        let near = similar_near_bucket(inv, flags, remaining, mut seen)
+        let near_matches = near.matches
+        similar_sort_matches(mut near_matches)
+        for m in move near_matches { all.push(move m) }
+        truncated = near.overflow
+    }
+    if !truncated {
+        let remaining = limit - all.len()
+        let partial = similar_partial_bucket(inv, targets, remaining, mut seen)
+        let partial_matches = partial.matches
+        similar_sort_matches(mut partial_matches)
+        for m in move partial_matches { all.push(move m) }
+        truncated = partial.overflow
+    }
+    SimilarResult { matches: move all, truncated: truncated }
+}
