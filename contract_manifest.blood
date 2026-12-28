@@ -1,0 +1,155 @@
+namespace urubu
+
+struct ManifestCaps {
+    name: str = ""
+    // Omitted `caps` means all host capabilities. An explicit empty list
+    // means none. `test_caps` omitted adds nothing.
+    caps_all: bool = false
+    caps: Set<str> = Set.new()
+    test_caps: Set<str> = Set.new()
+}
+
+struct ManifestDelta {
+    caps: Vec<str> = []
+    caps_all: bool = false
+    test_caps: Vec<str> = []
+    test_caps_all: bool = false
+}
+
+fn contract_cap_name(ts: [SourceToken], start: u64, end: u64) -> Option<str> {
+    // Blood 0.0.25 capabilities are single .Name entries. Rejecting dotted
+    // or bare forms avoids accepting text the compiler would reject.
+    if start + 2 != end || ts[start].value != "." || !ts[start + 1].word { return .None }
+    .Some(".${ts[start + 1].value}")
+}
+
+/// Parse a `[.A, .B]` capability list. Returns the set and the index after
+/// the closing bracket; malformed or computed values are evidence errors.
+fn contract_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Set<str>, u64), str> {
+    let open = colon + 1
+    if open >= ts.len() || ts[open].value != "[" { return .Err("expected capability list in $manifest") }
+    let caps = Set.new<str>()
+    let i = open + 1
+    let start = i
+    while i < ts.len() {
+        let value = ts[i].value.clone()
+        if value == "]" {
+            if i > start {
+                let name = contract_cap_name(ts, start, i) ?? return .Err("invalid capability in $manifest")
+                let _ = caps.insert(name)
+            }
+            return .Ok((move caps, i + 1))
+        }
+        if value == "," {
+            if i > start {
+                let name = contract_cap_name(ts, start, i) ?? return .Err("invalid capability in $manifest")
+                let _ = caps.insert(name)
+            }
+            start = i + 1
+        } else if value == "[" || value == "{" {
+            return .Err("unsupported capability expression in $manifest")
+        }
+        i += 1
+    }
+    .Err("unterminated capability list in $manifest")
+}
+
+/// Read only top-level Package fields. Nested Dep.caps/grants are not part
+/// of H017.
+fn contract_manifest_caps(dir: str, manifest: str, text: str) -> Result<ManifestCaps, str> {
+    let ts = source_scan(text).tokens
+    if ts.len() < 2 || ts[0].value != "Package" || ts[1].value != "{" {
+        return .Err("unsupported package manifest: $manifest")
+    }
+    let pkg = dep_package(dir, text) ?? return .Err("unsupported package identity: $manifest")
+    let parsed = ManifestCaps { name: pkg.name.clone() }
+    let depth: u64 = 1
+    let caps_seen = false
+    let test_seen = false
+    let i: u64 = 2
+    while i < ts.len() {
+        let value = ts[i].value.clone()
+        if value == "{" { depth += 1; i += 1; continue }
+        if value == "}" {
+            if depth == 0 { return .Err("unbalanced package manifest: $manifest") }
+            depth -= 1
+            i += 1
+            if depth == 0 { break }
+            continue
+        }
+        if depth == 1 && (value == "caps" || value == "test_caps") &&
+            i + 1 < ts.len() && ts[i + 1].value == ":" {
+            let is_caps = value == "caps"
+            if (is_caps && caps_seen) || (!is_caps && test_seen) {
+                return .Err("duplicate $value in $manifest")
+            }
+            if is_caps { caps_seen = true } else { test_seen = true }
+            let (names, next) = match contract_cap_list(ts.view_of(), i + 1, manifest) {
+                .Ok(result) => result,
+                .Err(reason) => return .Err(reason.clone()),
+            }
+            if is_caps { parsed.caps = move names } else { parsed.test_caps = move names }
+            i = next
+            continue
+        }
+        i += 1
+    }
+    parsed.caps_all = !caps_seen
+    .Ok(move parsed)
+}
+
+fn contract_set_union(left: Set<str>, right: Set<str>) -> Set<str> {
+    let out = left.clone()
+    for entry in right.items_view() { let _ = out.insert(entry.clone()) }
+    out
+}
+
+/// Effective production/test authority. Omitting caps is unrestricted and
+/// therefore cannot gain capabilities. Omitted test_caps adds nothing.
+fn contract_manifest_delta(old: Option<ManifestCaps>, new: ManifestCaps) -> ManifestDelta {
+    let delta = ManifestDelta {}
+    let old_all = old is .Some(prior) && prior.caps_all
+    let old_caps = if old is .Some(prior) { prior.caps.clone() } else { Set.new<str>() }
+    let old_test = if old is .Some(prior) { prior.test_caps.clone() } else { Set.new<str>() }
+
+    if !old_all {
+        if new.caps_all {
+            delta.caps_all = true
+        } else {
+            delta.caps = contract_added(old_caps, new.caps)
+        }
+    }
+
+    // Tests can use production caps plus test_caps. Do not report a
+    // test-only addition that is already covered by the old test authority.
+    let old_test_all = old_all
+    let old_test_set = contract_set_union(old_caps, old_test)
+    let new_test_set = contract_set_union(new.caps, new.test_caps)
+    if !old_test_all {
+        if new.caps_all {
+            if !delta.caps_all { delta.test_caps_all = true }
+        } else {
+            let added = contract_added(old_test_set, new_test_set)
+            for entry in added {
+                if !delta.caps.contains(entry) { delta.test_caps.push(entry.clone()) }
+            }
+        }
+    }
+    delta
+}
+
+fn contract_manifest_message(delta: ManifestDelta) -> str {
+    let parts: Vec<str> = []
+    if delta.caps_all { parts.push("caps: all host capabilities") }
+    else if !delta.caps.is_empty() { parts.push("caps: ${std.text.join(delta.caps, ", ")}") }
+    if delta.test_caps_all { parts.push("test_caps: all host capabilities") }
+    else if !delta.test_caps.is_empty() { parts.push("test_caps: ${std.text.join(delta.test_caps, ", ")}") }
+    std.text.join(parts, "; ")
+}
+
+fn contract_manifest_count(delta: ManifestDelta) -> u64 {
+    let n = delta.caps.len() + delta.test_caps.len()
+    if delta.caps_all { n += 1 }
+    if delta.test_caps_all { n += 1 }
+    n
+}

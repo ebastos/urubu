@@ -78,7 +78,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `stats` | Show collected threshold metrics, including nonviolations and retained opt-in measurements. Not a quality gate or a complete symbol inventory. |
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV. H006/H007 growth findings are opt-in. Equivalent to `check --changed-since REV`. |
-| `diff REV [PATH] --compare` | Also compare complexity, exact duplication and reachability with the old tree. |
+| `diff REV [PATH] --compare` | Also compare complexity, duplication, dead code and historical contract changes with the old tree. |
 | `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Deprecated alias for `check`, retained for transition. |
@@ -179,19 +179,26 @@ actually got worse, request historical checks explicitly:
 ```sh
 ./urubu diff HEAD~1 --compare
 ./urubu diff HEAD~1 --select H001,H002,H003,H008,H009,H010,H011,H016 --fail-on warning
+./urubu diff HEAD~1 --select H012,H013,H014,H017 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
-Use the second command for **only regressions**. The first also reports
-ordinary findings. Selecting H alone does not reconstruct history. H003
-and H008 can report an unchanged file if its last production caller was
-removed elsewhere. Use the same policy for both sides. Stage new files to
+Use the second and third commands for **only regressions**. The first also
+reports ordinary findings. Selecting H alone does not reconstruct history.
+H003 and H008 can report an unchanged file if its last production caller was
+removed elsewhere. H012/H013/H014 compare compiler-validated public signatures,
+effect/failure sets and public declarations. H017 compares package `caps` and
+`test_caps` without treating an omitted `caps` field as an empty one. See
+[historical contract checks](docs/contracts.md) for matching, ambiguity and
+capability semantics. Use the same policy for both sides. Stage new files to
 include them.
 
 Urubu reads one Git tree into a private temporary directory without
-checking it out or running the target application. H001, H003, H008 and H009
-request frozen compiler reports using an isolated historical store. H002 alone
-reads historical tokens without typechecking them. See [comparison
+checking it out or running the target application. H001, H003, H008, H009 and
+the contract checks request frozen compiler reports using an isolated
+historical store. H002 alone reads historical tokens without typechecking
+them. Contract checks also validate manifest evidence and skip ambiguous
+symbols instead of guessing. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
 
@@ -260,8 +267,9 @@ To restore Git's default hook lookup, run `git config --local --unset core.hooks
 
 Run `bash tests/integration.sh` and `bash tests/advanced.sh` with Bash, Git,
 Node and Blood on PATH. They check disposable projects, including invalid code,
-output safety, threshold equality, Git comparisons and machine-readable reports.
-Use [the rule guide](docs/rules.md) for implemented behavior and limitations.
+output safety, threshold equality, Git comparisons, contract regressions and
+machine-readable reports. Use [the rule guide](docs/rules.md) and [historical
+contract checks](docs/contracts.md) for implemented behavior and limitations.
 [SPEC.md](SPEC.md) records the design contract.
 
 From a source checkout, run `scripts/package.sh` to build a native release

@@ -1,0 +1,144 @@
+namespace urubu
+
+// Compiler-normalized signature facts for contract comparison. The
+// canonical form is token-based so formatting changes do not look like API
+// changes. needs/fails are separate sets and are not part of the canonical
+// H012 signature.
+struct ContractSignature {
+    canonical: str = ""
+    needs: Set<str> = Set.new()
+    fails: Set<str> = Set.new()
+}
+
+fn contract_token_text(ts: [SourceToken], start: u64, end: u64) -> str {
+    let text = ""
+    for i in start..end { text.push(ts[i].value) }
+    text
+}
+
+fn contract_parameter_close(ts: [SourceToken]) -> Option<u64> {
+    let angle: u64 = 0
+    let i: u64 = 0
+    while i < ts.len() {
+        let value = ts[i].value.clone()
+        if value == "<" { angle += 1 }
+        else if value == ">" { if angle > 0 { angle -= 1 } }
+        else if value == "(" && angle == 0 {
+            let depth: u64 = 0
+            for j in i..ts.len() {
+                if ts[j].value == "(" { depth += 1 }
+                else if ts[j].value == ")" {
+                    if depth == 0 { return .None }
+                    depth -= 1
+                    if depth == 0 { return .Some(j) }
+                }
+            }
+            return .None
+        }
+        i += 1
+    }
+    .None
+}
+
+fn contract_clause_end(ts: [SourceToken], open: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for i in open..ts.len() {
+        if ts[i].value == "{" { depth += 1 }
+        else if ts[i].value == "}" {
+            if depth == 0 { return .None }
+            depth -= 1
+            if depth == 0 { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// Split a needs/fails body at top-level commas. Generic brackets and
+/// parenthesized type arguments stay inside one entry.
+fn contract_clause_entries(ts: [SourceToken], open: u64, close: u64) -> Vec<str> {
+    let entries: Vec<str> = []
+    let depth: u64 = 0
+    let start = open + 1
+    for i in start..close {
+        let value = ts[i].value.clone()
+        if depth == 0 && value == "," {
+            if i > start { entries.push(contract_token_text(ts, start, i)) }
+            start = i + 1
+            continue
+        }
+        if value == "(" || value == "[" || value == "{" || value == "<" { depth += 1 }
+        else if value == ")" || value == "]" || value == "}" || value == ">" {
+            if depth > 0 { depth -= 1 }
+        }
+    }
+    if start < close { entries.push(contract_token_text(ts, start, close)) }
+    entries
+}
+
+/// Read the compiler signature once. H012 compares everything except the
+/// needs/fails clauses; H013 compares those clauses as sets. `requires` and
+/// any future compiler-emitted postcondition remain in the canonical form.
+fn contract_signature(sig: str) -> Result<ContractSignature, str> {
+    let ts = source_scan(sig).tokens
+    let close = contract_parameter_close(ts.view_of()) ?? return .Err("compiler signature has no parameter list")
+    let parsed = ContractSignature {}
+    let ranges: Vec<u64> = []
+    let depth: u64 = 0
+    let i = close + 1
+    while i < ts.len() {
+        let value = ts[i].value.clone()
+        if depth == 0 && (value == "requires" || value == "ensures") { break }
+        if depth == 0 && (value == "needs" || value == "fails") &&
+            i + 1 < ts.len() && ts[i + 1].value == "{" {
+            let end = contract_clause_end(ts.view_of(), i + 1) ?? return .Err("unterminated effect clause")
+            let entries = contract_clause_entries(ts.view_of(), i + 1, end)
+            if value == "needs" {
+                for entry in entries { let _ = parsed.needs.insert(entry.clone()) }
+            } else {
+                for entry in entries { let _ = parsed.fails.insert(entry.clone()) }
+            }
+            ranges.push(i)
+            ranges.push(end)
+            i = end + 1
+            continue
+        }
+        if value == "(" || value == "[" || value == "<" { depth += 1 }
+        else if value == ")" || value == "]" || value == ">" { if depth > 0 { depth -= 1 } }
+        i += 1
+    }
+    let canonical = ""
+    let at: u64 = 0
+    let range: u64 = 0
+    while at < ts.len() {
+        if range < ranges.len() && at == ranges[range] {
+            at = ranges[range + 1] + 1
+            range += 2
+            continue
+        }
+        let value = ts[at].value.clone()
+        canonical.push("${value.len()}:$value")
+        at += 1
+    }
+    parsed.canonical = move canonical
+    .Ok(move parsed)
+}
+
+fn contract_added(old: Set<str>, new: Set<str>) -> Vec<str> {
+    let added: Vec<str> = []
+    for entry in new.items_view() {
+        if !old.contains(entry) { added.push(entry.clone()) }
+    }
+    added.sort()
+    added
+}
+
+/// Strict superset only. Replacing one required service/error with another
+/// is a change, but not a widening.
+fn contract_widened(old: Set<str>, new: Set<str>) -> Vec<str> {
+    let added = contract_added(old, new)
+    if added.is_empty() { return added }
+    for entry in old.items_view() {
+        if !new.contains(entry) { return [] }
+    }
+    added
+}

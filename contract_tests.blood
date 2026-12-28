@@ -1,0 +1,286 @@
+namespace urubu
+
+fn contract_test_definition(path: str, name: str, kind: str, sig: str) -> ContractDefinition {
+    ContractDefinition { path: path.clone(), name: name.clone(), kind: kind.clone(), sig: sig.clone() }
+}
+
+fn contract_test_signature(sig: str) -> ContractSignature {
+    match contract_signature(sig) {
+        .Ok(parsed) => parsed,
+        .Err(reason) => {
+            assert false
+            ContractSignature {}
+        },
+    }
+}
+
+fn contract_test_h012(old: ContractIndex, new: ContractIndex, root: str, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let lines = Map.new<str, Map<str, u64>>()
+    contract_h012(old, new, root, mut lines, mut out)
+}
+
+fn contract_test_h013(old: ContractIndex, new: ContractIndex, root: str, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let lines = Map.new<str, Map<str, u64>>()
+    contract_h013(old, new, root, mut lines, mut out)
+}
+
+test "contract signature: formatting does not change the canonical form" {
+    let compact = contract_test_signature("pub fn f(a:i64,b:str)->i64 needs { std.sys.Fs } fails { std.sys.IoError }")
+    let spaced = contract_test_signature("pub fn f(a: i64, b: str) -> i64 needs { std.sys.Fs } fails { std.sys.IoError }")
+    assert compact.canonical == spaced.canonical
+    assert compact.needs == spaced.needs && compact.fails == spaced.fails
+    assert compact.needs.contains("std.sys.Fs") && compact.fails.contains("std.sys.IoError")
+}
+
+test "contract signature: ownership, parameter and result types are significant" {
+    let base = contract_test_signature("pub fn f(x: i64) -> i64")
+    let ownership = contract_test_signature("pub fn f(mut x: i64) -> i64")
+    let moved = contract_test_signature("pub fn f(move x: i64) -> i64")
+    let renamed = contract_test_signature("pub fn f(y: i64) -> i64")
+    let result = contract_test_signature("pub fn f(x: i64) -> u64")
+    let extra = contract_test_signature("pub fn f(x: i64, y: i64) -> i64")
+    assert base.canonical != ownership.canonical
+    assert ownership.canonical != moved.canonical
+    assert base.canonical != renamed.canonical
+    assert base.canonical != result.canonical
+    assert base.canonical != extra.canonical
+}
+
+test "contract signature: needs and fails are sets, not H012 text" {
+    let one = contract_test_signature("pub fn f() needs { std.sys.Fs } fails { std.sys.IoError }")
+    let two = contract_test_signature("pub fn f() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed }")
+    let reordered = contract_test_signature("pub fn f() needs { std.sys.Env, std.sys.Fs } fails { std.Malformed, std.sys.IoError }")
+    assert one.canonical == two.canonical
+    assert one.needs != two.needs && one.fails != two.fails
+    assert two.needs == reordered.needs && two.fails == reordered.fails
+    let added_needs = contract_widened(one.needs, two.needs)
+    let added_fails = contract_widened(one.fails, two.fails)
+    assert added_needs.len() == 1 && added_needs[0] == "std.sys.Env"
+    assert added_fails.len() == 1 && added_fails[0] == "std.Malformed"
+}
+
+test "contract signature: strict widening ignores replacement, narrowing and empty clauses" {
+    let fs = contract_test_signature("fn f() needs { std.sys.Fs } fails { std.sys.IoError }")
+    let env = contract_test_signature("fn f() needs { std.sys.Env } fails { std.Malformed }")
+    let narrowed = contract_test_signature("fn f() needs { std.sys.Fs }")
+    let both = contract_test_signature("fn f() needs { std.sys.Fs, std.sys.Env }")
+    let empty = contract_test_signature("fn f() needs { } fails { }")
+    let absent = contract_test_signature("fn f()")
+    assert contract_widened(fs.needs, env.needs).is_empty()
+    assert contract_widened(fs.fails, env.fails).is_empty()
+    assert contract_widened(env.needs, fs.needs).is_empty()
+    assert contract_widened(fs.needs, both.needs).len() == 1
+    assert contract_widened(fs.needs, narrowed.needs).is_empty()
+    assert empty.needs == absent.needs && empty.fails == absent.fails
+    assert contract_widened(fs.needs, absent.needs).is_empty()
+}
+
+test "contract signature: generic error entries keep comma boundaries" {
+    let parsed = contract_test_signature("fn f() fails { Foo<A, B>, Bar<C, D> }")
+    assert parsed.fails.len() == 2
+    assert parsed.fails.contains("Foo<A,B>") && parsed.fails.contains("Bar<C,D>")
+}
+
+test "contract signature: requires clauses participate in H012" {
+    let positive = contract_test_signature("pub fn f(x: i64) -> i64 requires x > 0")
+    let nonnegative = contract_test_signature("pub fn f(x: i64) -> i64 requires x >= 0")
+    let formatted = contract_test_signature("pub fn f(x: i64) -> i64 requires x>0")
+    assert positive.canonical == formatted.canonical
+    assert positive.canonical != nonnegative.canonical
+}
+
+test "contract H012: formatting only is clean, ownership is a finding" {
+  provide { std.sys.MemFs } {
+    let old = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f(x:i64)->i64")], true)
+    let formatted = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f(x: i64) -> i64")], true)
+    let changed = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f(mut x: i64) -> i64")], true)
+    let out: Vec<Finding> = []
+    assert contract_test_h012(old, formatted, ".", mut out) == ""
+    assert out.is_empty()
+    assert contract_test_h012(old, changed, ".", mut out) == ""
+    assert out.len() == 1 && out[0].rule == "H012" && out[0].symbol == "demo.f"
+    assert out[0].actual == 1 && out[0].limit == 0
+  }
+}
+
+test "contract H012: needs-only changes belong to H013" {
+  provide { std.sys.MemFs } {
+    let old = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f()")], true)
+    let new = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f() needs { std.sys.Fs }")], true)
+    let out: Vec<Finding> = []
+    assert contract_test_h012(old, new, ".", mut out) == ""
+    assert out.is_empty()
+  }
+}
+
+test "contract H013: private function widening and strict replacement" {
+  provide { std.sys.MemFs } {
+    let old = contract_location_index([contract_test_definition("a.blood", "demo.hidden", "fn",
+        "priv fn hidden() needs { std.sys.Fs } fails { std.sys.IoError }")], ComparisonScope {}, true)
+    let widened = contract_location_index([contract_test_definition("a.blood", "demo.hidden", "fn",
+        "priv fn hidden() needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.Malformed }")], ComparisonScope {}, false)
+    let out: Vec<Finding> = []
+    assert contract_test_h013(old, widened, ".", mut out) == ""
+    assert out.len() == 1 && out[0].rule == "H013" && out[0].symbol == "demo.hidden"
+    assert out[0].actual == 2 && out[0].message.contains("Needs") && out[0].message.contains("fails")
+    let replaced = contract_location_index([contract_test_definition("a.blood", "demo.hidden", "fn",
+        "priv fn hidden() needs { std.sys.Process }")], ComparisonScope {}, false)
+    out.clear()
+    assert contract_test_h013(old, replaced, ".", mut out) == ""
+    assert out.is_empty()
+  }
+}
+
+test "contract H013: ambiguous locations are skipped" {
+  provide { std.sys.MemFs } {
+    let def = contract_test_definition("a.blood", "demo.hidden", "fn", "priv fn hidden()")
+    let old = contract_location_index([def.clone(), def.clone()], ComparisonScope {}, true)
+    let new = contract_location_index([def.clone()], ComparisonScope {}, false)
+    assert old.ambiguous.len() == 1
+    let out: Vec<Finding> = []
+    assert contract_test_h013(old, new, ".", mut out) == ""
+    assert out.is_empty()
+  }
+}
+
+test "contract H014: removed, demoted and kind-changed public API" {
+    let old = contract_index(contract_public([
+        contract_test_definition("a.blood", "demo.gone", "fn", "pub fn gone()"),
+        contract_test_definition("a.blood", "demo.demoted", "fn", "pub fn demoted()"),
+        contract_test_definition("a.blood", "demo.kind", "fn", "pub fn kind()"),
+        contract_test_definition("a.blood", "demo.kept", "struct", "pub struct Kept"),
+    ], false), true)
+    let new = contract_index(contract_public([
+        contract_test_definition("a.blood", "demo.demoted", "fn", "priv fn demoted()"),
+        contract_test_definition("a.blood", "demo.kind", "struct", "pub struct kind"),
+        contract_test_definition("a.blood", "demo.kept", "struct", "pub struct Kept"),
+    ], false), true)
+    let out: Vec<Finding> = []
+    contract_h014(old, new, ComparisonScope {}, mut out)
+    assert out.len() == 3
+    let rules = Set.new<str>()
+    for f in out { let _ = rules.insert(f.symbol.clone()) }
+    assert rules.contains("demo.gone") && rules.contains("demo.demoted") && rules.contains("demo.kind")
+}
+
+test "contract H014: moving a public API does not remove it" {
+    let old = contract_index(contract_public([
+        contract_test_definition("old.blood", "demo.api", "fn", "pub fn api()"),
+        contract_test_definition("old.blood", "demo.other", "fn", "pub fn other()"),
+    ], false), true)
+    let new = contract_index(contract_public([
+        contract_test_definition("new.blood", "demo.api", "fn", "pub fn api()"),
+    ], false), true)
+    let scope = ComparisonScope {}
+    scope.renames.insert("old.blood", "new.blood")
+    let out: Vec<Finding> = []
+    contract_h014(old, new, scope, mut out)
+    assert out.len() == 1 && out[0].symbol == "demo.other" && out[0].path == "new.blood"
+}
+
+test "contract H014: duplicate public identities are ambiguous" {
+    let def = contract_test_definition("a.blood", "demo.api", "fn", "pub fn api()")
+    let old = contract_index(contract_public([def.clone(), def.clone()], false), true)
+    let new = contract_index([], true)
+    let out: Vec<Finding> = []
+    contract_h014(old, new, ComparisonScope {}, mut out)
+    assert out.is_empty()
+}
+
+test "contract manifest: top-level caps and test_caps, nested Dep caps ignored" {
+    let text = r#"Package {
+        name: "demo"
+        caps: [.Fs, .Stdio] // host caps
+        deps: [Dep { name: "other", caps: [.Net] }]
+        test_caps: [.Process]
+    }"#
+    let .Ok(parsed) = contract_manifest_caps(".", "package.blood", text) else { assert false; return }
+    assert parsed.name == "demo"
+    assert !parsed.caps_all && parsed.caps.len() == 2
+    assert parsed.caps.contains(".Fs") && parsed.caps.contains(".Stdio")
+    assert parsed.test_caps.len() == 1 && parsed.test_caps.contains(".Process")
+}
+
+test "contract manifest: omitted caps is unrestricted, explicit empty is none" {
+    let omitted = contract_manifest_caps(".", "package.blood", r#"Package { name: "demo" }"#)
+    let empty = contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [] }"#)
+    let .Ok(all) = omitted else { assert false; return }
+    let .Ok(none) = empty else { assert false; return }
+    assert all.caps_all && all.caps.is_empty()
+    assert !none.caps_all && none.caps.is_empty()
+    assert all.test_caps.is_empty() && none.test_caps.is_empty()
+}
+
+test "contract manifest: malformed lists and duplicate fields are evidence errors" {
+    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs] } trailing"#).is_ok()
+    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs], caps: [.Net] }"#).is_err()
+    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs }"#).is_err()
+    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [Fs] }"#).is_err()
+    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs .Net] }"#).is_err()
+}
+
+test "contract H017: added caps and test_caps" {
+    let old = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
+    old.caps.insert(".Fs")
+    old.test_caps.insert(".Net")
+    let new = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
+    new.caps.insert(".Fs")
+    new.caps.insert(".Env")
+    new.test_caps.insert(".Net")
+    new.test_caps.insert(".Process")
+    let delta = contract_manifest_delta(.Some(old), new)
+    assert delta.caps.len() == 1 && delta.caps[0] == ".Env"
+    assert delta.test_caps.len() == 1 && delta.test_caps[0] == ".Process"
+    assert contract_manifest_count(delta) == 2
+    assert contract_manifest_message(delta).contains("caps: .Env")
+    assert contract_manifest_message(delta).contains("test_caps: .Process")
+}
+
+test "contract H017: omitted caps is not a gain, removing the restriction is" {
+    let restricted = ManifestCaps { name: "demo", caps: Set.new() }
+    restricted.caps.insert(".Fs")
+    let unrestricted = ManifestCaps { name: "demo", caps_all: true }
+    let narrowed = ManifestCaps { name: "demo", caps: Set.new() }
+    narrowed.caps.insert(".Fs")
+    let gained = contract_manifest_delta(.Some(restricted), unrestricted)
+    assert gained.caps_all && contract_manifest_count(gained) == 1
+    let lost = contract_manifest_delta(.Some(unrestricted.clone()), narrowed)
+    assert contract_manifest_count(lost) == 0
+    let tests = ManifestCaps { name: "demo", caps_all: true, test_caps: Set.new() }
+    tests.test_caps.insert(".Net")
+    assert contract_manifest_count(contract_manifest_delta(.Some(unrestricted), tests)) == 0
+}
+
+test "contract H017: effective test authority avoids duplicate and false additions" {
+    let old = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
+    old.caps.insert(".Fs")
+    old.test_caps.insert(".Net")
+    let moved = ManifestCaps { name: "demo", caps: Set.new() }
+    moved.caps.insert(".Fs")
+    moved.caps.insert(".Net")
+    let delta = contract_manifest_delta(.Some(old.clone()), moved)
+    assert delta.caps.len() == 1 && delta.caps[0] == ".Net"
+    assert delta.test_caps.is_empty() && contract_manifest_count(delta) == 1
+
+    let added = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
+    added.caps.insert(".Fs")
+    added.caps.insert(".Env")
+    added.test_caps.insert(".Net")
+    let both = contract_manifest_delta(.Some(old), added)
+    assert both.caps.len() == 1 && both.caps[0] == ".Env"
+    assert both.test_caps.is_empty()
+}
+
+test "contract H017: a new package compares against no prior authority" {
+    let new = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
+    new.caps.insert(".Fs")
+    new.test_caps.insert(".Net")
+    let delta = contract_manifest_delta(.None, new)
+    assert delta.caps.len() == 1 && delta.caps[0] == ".Fs"
+    assert delta.test_caps.len() == 1 && delta.test_caps[0] == ".Net"
+    assert contract_manifest_count(delta) == 2
+    let all = ManifestCaps { name: "demo", caps_all: true }
+    let unrestricted = contract_manifest_delta(.None, all)
+    assert unrestricted.caps_all && !unrestricted.test_caps_all
+    assert contract_manifest_count(unrestricted) == 1
+}

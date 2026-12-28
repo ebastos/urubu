@@ -1,0 +1,7 @@
+Package {
+    name: "fixture"
+    src: "."
+    entry: "fixture.main"
+    caps: [.Fs, .Env]
+    test_caps: [.Net, .Process]
+}

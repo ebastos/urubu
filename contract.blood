@@ -1,0 +1,330 @@
+namespace urubu
+
+struct ContractDefinition {
+    path: str
+    name: str
+    kind: str
+    sig: str
+}
+
+struct ContractInventory {
+    definitions: Vec<ContractDefinition> = []
+    manifests: Map<str, ManifestCaps> = Map.new()
+}
+
+struct ContractIndex {
+    values: Map<str, ContractDefinition> = Map.new()
+    ambiguous: Set<str> = Set.new()
+}
+
+fn contract_rules_selected(rules: Vec<str>) -> bool {
+    rules.contains("H012") || rules.contains("H013") || rules.contains("H014") || rules.contains("H017")
+}
+
+fn contract_symbol_key(name: str, kind: str) -> str {
+    "${name.len()}:$name${kind.len()}:$kind"
+}
+
+fn contract_api_kind(kind: str) -> bool {
+    match kind {
+        "fn" | "struct" | "enum" | "const" | "type" | "refined" | "trait" | "effect" => true,
+        _ => false,
+    }
+}
+
+fn contract_definition(d: Definition) -> ContractDefinition {
+    ContractDefinition { path: d.file.clone(), name: d.name.clone(), kind: d.kind.clone(), sig: d.sig.clone() }
+}
+
+fn contract_compiler_definitions(root: str, historical: bool) -> Result<Vec<ContractDefinition>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let options = CompilerMode { previous: historical, compare: !historical }
+    let mode = match resolved_compiler_mode(options) {
+        .Ok(resolved) => resolved,
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    try {
+        let reports = compiler_inventory(root, mode)?
+        let (outline, dead) = match reports {
+            .Ok(found) => found,
+            .Err(reason) => return .Err(reason.clone()),
+        }
+        let _ = dead
+        let definitions: Vec<ContractDefinition> = []
+        for d in outline.outline { definitions.push(contract_definition(d)) }
+        .Ok(move definitions)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
+    }
+}
+
+fn contract_index(definitions: Vec<ContractDefinition>, symbols: bool) -> ContractIndex {
+    let index = ContractIndex {}
+    for d in definitions {
+        let key = if symbols { contract_symbol_key(d.name, d.kind) } else { comparison_key(d.path, d.name) }
+        if index.values.contains(key) { let _ = index.ambiguous.insert(key.clone()) }
+        index.values.insert(key.clone(), d.clone())
+    }
+    index
+}
+
+fn contract_location_index(definitions: Vec<ContractDefinition>, scope: ComparisonScope, old: bool) -> ContractIndex {
+    let index = ContractIndex {}
+    for d in definitions {
+        let path = if old { scope.renames.lookup(d.path) ?? d.path.clone() } else { d.path.clone() }
+        let key = comparison_key(path, d.name)
+        if index.values.contains(key) { let _ = index.ambiguous.insert(key.clone()) }
+        index.values.insert(key, d.clone())
+    }
+    index
+}
+
+fn contract_public(definitions: Vec<ContractDefinition>, functions: bool) -> Vec<ContractDefinition> {
+    let selected: Vec<ContractDefinition> = []
+    for d in definitions {
+        if !d.sig.starts_with("pub ") { continue }
+        if functions {
+            if d.kind == "fn" { selected.push(d.clone()) }
+        } else if contract_api_kind(d.kind) {
+            selected.push(d.clone())
+        }
+    }
+    selected
+}
+
+fn contract_functions(definitions: Vec<ContractDefinition>) -> Vec<ContractDefinition> {
+    let selected: Vec<ContractDefinition> = []
+    for d in definitions {
+        if d.kind == "fn" { selected.push(d.clone()) }
+    }
+    selected
+}
+
+fn contract_eligible(definitions: Vec<ContractDefinition>, scope: ComparisonScope, policy: Policy, current: bool) -> Vec<ContractDefinition> {
+    let selected: Vec<ContractDefinition> = []
+    for d in definitions {
+        if excluded(policy, d.path) { continue }
+        if current && !scope.tracked.contains(d.path) { continue }
+        selected.push(d.clone())
+    }
+    selected
+}
+
+fn contract_line(root: str, path: str, name: str, mut cache: Map<str, Map<str, u64>>) -> u64 needs { std.sys.Fs } {
+    if !cache.contains(path) {
+        let text = std.sys.Fs.read_text(std.path.join(root, path)) ?? ""
+        cache.insert(path.clone(), scan_fn_lines(text))
+    }
+    let lines = cache.get_view(path) ?? return 0
+    let parts = name.split(".")
+    lines.lookup(parts[parts.len() - 1]) ?? 0
+}
+
+fn contract_h012(old: ContractIndex, new: ContractIndex, root: str,
+    mut lines: Map<str, Map<str, u64>>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    for key in old.values.keys_view() {
+        if old.ambiguous.contains(key) || new.ambiguous.contains(key) { continue }
+        let before = old.values.lookup(key) ?? continue
+        let after = new.values.lookup(key) ?? continue
+        let prior_sig = match contract_signature(before.sig) {
+            .Ok(sig) => sig,
+            .Err(reason) => return "invalid compiler signature for ${before.name}: $reason",
+        }
+        let current_sig = match contract_signature(after.sig) {
+            .Ok(sig) => sig,
+            .Err(reason) => return "invalid compiler signature for ${after.name}: $reason",
+        }
+        if prior_sig.canonical == current_sig.canonical { continue }
+        out.push(Finding {
+            rule: "H012",
+            path: after.path.clone(),
+            line: contract_line(root, after.path, after.name, mut lines),
+            column: 0,
+            symbol: after.name.clone(),
+            message: "Explicitly public function signature changed; review parameters, ownership, result and contract clauses.",
+            severity: "warning",
+            actual: 1,
+            limit: 0,
+        })
+    }
+    ""
+}
+
+fn contract_h013(old: ContractIndex, new: ContractIndex, root: str,
+    mut lines: Map<str, Map<str, u64>>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    for key in old.values.keys_view() {
+        if old.ambiguous.contains(key) || new.ambiguous.contains(key) { continue }
+        let before = old.values.lookup(key) ?? continue
+        let after = new.values.lookup(key) ?? continue
+        let prior_sig = match contract_signature(before.sig) {
+            .Ok(sig) => sig,
+            .Err(reason) => return "invalid compiler signature for ${before.name}: $reason",
+        }
+        let current_sig = match contract_signature(after.sig) {
+            .Ok(sig) => sig,
+            .Err(reason) => return "invalid compiler signature for ${after.name}: $reason",
+        }
+        let needs = contract_widened(prior_sig.needs, current_sig.needs)
+        let fails = contract_widened(prior_sig.fails, current_sig.fails)
+        if needs.is_empty() && fails.is_empty() { continue }
+        let added = needs.len() + fails.len()
+        let message = if !needs.is_empty() && !fails.is_empty() {
+            "Needs and fails sets widened: needs ${std.text.join(needs, ", ")}; fails ${std.text.join(fails, ", ")}."
+        } else if !needs.is_empty() {
+            "Needs set widened: ${std.text.join(needs, ", ")}."
+        } else {
+            "Fails set widened: ${std.text.join(fails, ", ")}."
+        }
+        out.push(Finding {
+            rule: "H013",
+            path: after.path.clone(),
+            line: contract_line(root, after.path, after.name, mut lines),
+            column: 0,
+            symbol: after.name.clone(),
+            message: move message,
+            severity: "warning",
+            actual: added,
+            limit: 0,
+        })
+    }
+    ""
+}
+
+fn contract_h014(old: ContractIndex, new: ContractIndex, scope: ComparisonScope, mut out: Vec<Finding>) {
+    for key in old.values.keys_view() {
+        if old.ambiguous.contains(key) || new.ambiguous.contains(key) { continue }
+        if new.values.contains(key) { continue }
+        let gone = old.values.lookup(key) ?? continue
+        let path = scope.renames.lookup(gone.path) ?? gone.path.clone()
+        out.push(Finding {
+            rule: "H014",
+            path: move path,
+            line: 0,
+            column: 0,
+            symbol: gone.name.clone(),
+            message: "Explicitly public ${gone.kind} was removed or is no longer public.",
+            severity: "warning",
+            actual: 1,
+            limit: 0,
+        })
+    }
+}
+
+fn contract_manifest_paths(scope: ComparisonScope, policy: Policy) -> Vec<str> {
+    let paths: Vec<str> = []
+    for path in scope.tracked.items_view() {
+        if path != "package.blood" && !path.ends_with("/package.blood") { continue }
+        if excluded(policy, path) { continue }
+        paths.push(path.clone())
+    }
+    paths.sort()
+    paths
+}
+
+fn contract_previous_path(scope: ComparisonScope, path: str) -> Result<str, str> {
+    let prior = path.clone()
+    for old in scope.renames.keys_view() {
+        if scope.renames.lookup(old) != .Some(path.clone()) { continue }
+        if prior != path && prior != old { return .Err("ambiguous manifest rename for $path") }
+        prior = old.clone()
+    }
+    .Ok(move prior)
+}
+
+fn contract_manifest_inventory(root: str, paths: Vec<str>, scope: ComparisonScope, current: bool,
+    mut inventory: ContractInventory) -> str needs { std.sys.Fs } {
+    for path in paths {
+        let prior = if current { path.clone() } else {
+            match contract_previous_path(scope, path) {
+                .Ok(old) => old,
+                .Err(reason) => return reason.clone(),
+            }
+        }
+        let exists = std.sys.Fs.exists(std.path.join(root, prior)) ?? false
+        if !exists {
+            if current { return "cannot read current manifest: $path" }
+            continue
+        }
+        let text = std.sys.Fs.read_text(std.path.join(root, prior)) ?? return "cannot read manifest: $prior"
+        let parent = std.path.parent(path) ?? "."
+        let dir = if parent.is_empty() { "." } else { parent }
+        match contract_manifest_caps(dir, path, text) {
+            .Ok(caps) => { inventory.manifests.insert(path.clone(), move caps); },
+            .Err(reason) => return reason.clone(),
+        }
+    }
+    ""
+}
+
+priv fn contract_inventory(root: str, historical: bool, manifests: bool, manifest_paths: Vec<str>,
+    scope: ComparisonScope) -> Result<ContractInventory, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let definitions = match contract_compiler_definitions(root, historical) {
+        .Ok(found) => found,
+        .Err(reason) => return .Err(reason.clone()),
+    }
+    let inventory = ContractInventory { definitions: move definitions }
+    if !manifests { return .Ok(move inventory) }
+    let problem = contract_manifest_inventory(root, manifest_paths, scope, !historical, mut inventory)
+    if !problem.is_empty() { return .Err(move problem) }
+    .Ok(move inventory)
+}
+
+fn contract_h017(paths: Vec<str>, old: ContractInventory, new: ContractInventory, mut out: Vec<Finding>) {
+    for path in paths {
+        let after = new.manifests.lookup(path) ?? continue
+        let before = old.manifests.lookup(path)
+        let delta = contract_manifest_delta(before, after)
+        let count = contract_manifest_count(delta)
+        if count == 0 { continue }
+        out.push(Finding {
+            rule: "H017",
+            path: path.clone(),
+            line: 0,
+            column: 0,
+            symbol: after.name.clone(),
+            message: "Manifest capabilities added: ${contract_manifest_message(delta)}.",
+            severity: "warning",
+            actual: count,
+            limit: 0,
+        })
+    }
+}
+
+/// Compare both compiler-validated inventories. All candidates are matched
+/// conservatively: ambiguous keys are skipped rather than guessed.
+fn compare_contracts(root: str, previous_root: str, scope: ComparisonScope, policy: Policy,
+    rules: Vec<str>, mut out: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let wants_manifests = rules.contains("H017")
+    let manifest_paths = if wants_manifests { contract_manifest_paths(scope, policy) } else { [] }
+    let before = match contract_inventory(previous_root, true, wants_manifests, manifest_paths, scope) {
+        .Ok(inventory) => inventory,
+        .Err(reason) => return "historical contract evidence unavailable: $reason",
+    }
+    let after = match contract_inventory(root, false, wants_manifests, manifest_paths, scope) {
+        .Ok(inventory) => inventory,
+        .Err(reason) => return "current contract evidence unavailable: $reason",
+    }
+    let old_eligible = contract_eligible(before.definitions, scope, policy, false)
+    let new_eligible = contract_eligible(after.definitions, scope, policy, true)
+    let lines = Map.new<str, Map<str, u64>>()
+
+    if rules.contains("H012") {
+        let old_public = contract_index(contract_public(old_eligible, true), true)
+        let new_public = contract_index(contract_public(new_eligible, true), true)
+        let problem = contract_h012(old_public, new_public, root, mut lines, mut out)
+        if !problem.is_empty() { return problem }
+    }
+    if rules.contains("H013") {
+        let old_functions = contract_location_index(contract_functions(old_eligible), scope, true)
+        let new_functions = contract_location_index(contract_functions(new_eligible), scope, false)
+        let problem = contract_h013(old_functions, new_functions, root, mut lines, mut out)
+        if !problem.is_empty() { return problem }
+    }
+    if rules.contains("H014") {
+        let old_api = contract_index(contract_public(old_eligible, false), true)
+        let new_api = contract_index(contract_public(new_eligible, false), true)
+        contract_h014(old_api, new_api, scope, mut out)
+    }
+    if wants_manifests { contract_h017(manifest_paths, before, after, mut out) }
+    ""
+}

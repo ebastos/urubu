@@ -56,6 +56,23 @@ findings() {
                 assert.ok(f.actual >= 70);
                 assert.match(f.message, /main\.blood:\d+ \(second\)/);
             }
+            if (f.rule === "H012") {
+                assert.ok(["api", "positive"].some(n => f.symbol.endsWith("." + n)));
+                assert.deepEqual([f.actual, f.limit], [1, 0]);
+            }
+            if (f.rule === "H013") {
+                assert.ok(["api", "helper"].some(n => f.symbol.endsWith("." + n)));
+                assert.equal(f.path, "main.blood");
+            }
+            if (f.rule === "H014") {
+                assert.ok(["removed", "demoted"].some(n => f.symbol.endsWith("." + n)));
+                assert.deepEqual([f.actual, f.limit], [1, 0]);
+            }
+            if (f.rule === "H017") {
+                assert.deepEqual([f.path, f.symbol, f.actual, f.limit], ["package.blood", "fixture", 2, 0]);
+                assert.match(f.message, /caps: \.Env/);
+                assert.match(f.message, /test_caps: \.Process/);
+            }
         }
     ' "$@" <"$tmp/out"
 }
@@ -419,7 +436,45 @@ clone_history_rules() {
     cp "$fixtures/clone_after.txt" "$app/main.blood"
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history; fi
+contracts() {
+    local app="$tmp/contract comparison" bad before
+    local -x TMPDIR="$tmp/contract-scratch"
+    mkdir "$TMPDIR"
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+    git init -q "$app"
+    cp "$fixtures/contract_old_package.txt" "$app/package.blood"
+    cp tests/broken.txt "$app/main.blood"
+    git -C "$app" add package.blood main.blood
+    bad=$(snapshot "$app")
+    cp "$fixtures/contract_before.txt" "$app/main.blood"
+    git -C "$app" add package.blood main.blood
+    before=$(snapshot "$app")
+    cp "$fixtures/contract_new_package.txt" "$app/package.blood"
+    cp "$fixtures/contract_after.txt" "$app/main.blood"
+    git -C "$app" add package.blood main.blood
+
+    # Formatting, a needs replacement and narrowing do not report. H012
+    # follows ownership and requires; H013 includes the private helper.
+    expect 1 diff "$before" "$app" --select H012,H013,H014,H017 --fail-on info
+    findings H012 H012 H013 H013 H014 H014 H017
+    expect 0 baseline create "$app" --changed-since "$before" --select H012,H013,H014,H017 -o "$tmp/contract-debt.json"
+    expect 0 diff "$before" "$app" --select H012,H013,H014,H017 --baseline "$tmp/contract-debt.json" --fail-on info
+    findings
+    expect 2 diff "$bad" "$app" --select H012,H013,H014,H017 --fail-on never
+    expect 2 check "$app" --select H012 --fail-on never
+
+    # Ordinary diff does not request historical contract analysis.
+    expect 0 diff "$before" "$app" --fail-on never
+    node -e '
+        const assert = require("node:assert/strict");
+        const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+        assert.equal(doc.schema_version, 1);
+        assert.equal(doc.findings.some(f => ["H012", "H013", "H014", "H017"].includes(f.rule)), false);
+    ' <"$tmp/out"
+    test -z "$(find "$TMPDIR" -name '.urubu.blood-tmp-*' -print -quit)"
+}
+
+if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history contracts; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
@@ -430,6 +485,7 @@ for area in "$@"; do
         added-complexity) added_complexity ;;
         boundaries) boundary_history ;;
         clone_history) clone_history_rules ;;
+        contracts) contracts ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

@@ -1,0 +1,15 @@
+namespace fixture
+
+pub fn stable(a: i64, b: str) -> i64 { a }
+
+pub fn api(mut value: i64) -> i64 needs { std.sys.Fs, std.sys.Env } fails { std.Malformed } { value }
+
+pub fn swap() needs { std.sys.Env } { }
+
+priv fn helper(x: i64) -> i64 needs { std.sys.Fs, std.sys.Env } { x }
+
+priv fn demoted(value: i64) -> i64 { value }
+
+pub fn positive(x: i64) -> i64 requires x >= 0 { x }
+
+pub fn main() { }

@@ -19,7 +19,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008-H011,H016 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H014,H016,H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help

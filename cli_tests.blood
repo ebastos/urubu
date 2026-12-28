@@ -89,7 +89,7 @@ test "CLI respects warning and disabled gates" {
 }
 
 test "CLI historical comparison requires a single revision and a compatible command" {
-    for id in ["H001", "h002", "H003", "H008", "H009", "H010", "H011", "H016"] {
+    for id in ["H001", "h002", "H003", "H008", "H009", "H010", "H011", "H012", "H013", "H014", "H016", "H017"] {
         assert parse_cli(["check", "--select", id.clone()]).is_err()
     }
     assert parse_cli(["--compare"]).is_err()
@@ -116,7 +116,7 @@ test "CLI comparison selection deduplicates, filters ignored IDs and rejects emp
     let all = Cli { command: "diff", revision: "HEAD", compare: true }
     let .Ok(filtered) = parse_policy("", PolicyOptions { ignore: "H002" }) else { assert false; return }
     let .Ok(enabled) = comparison_rules(all, filtered) else { assert false; return }
-    assert enabled.len() == 7 && !enabled.contains("H002") && enabled.contains("H008") && enabled.contains("H009") && enabled.contains("H010") && enabled.contains("H011") && enabled.contains("H016")
+    assert enabled.len() == 11 && !enabled.contains("H002") && enabled.contains("H008") && enabled.contains("H009") && enabled.contains("H010") && enabled.contains("H011") && enabled.contains("H016")
     let .Ok(disabled) = parse_policy("", PolicyOptions { ignore: "H" }) else { assert false; return }
     assert comparison_rules(all, disabled).is_err()
 }
