@@ -7,7 +7,8 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
        urubu stats|report [PATH] [OPTIONS]
        urubu diff REV [PATH] | baseline create [PATH] [-o FILE]
-       urubu review [PATH] [--base REV] [--staged]
+       urubu review [PATH] [--base REV] [--staged] [--save FILE]
+       urubu verify FILE [PATH]
        urubu impact SYMBOL [PATH] [--format human|json] [--limit N]
        urubu similar SYMBOL [PATH] | similar --changed-since REV [PATH]
        urubu init [PATH] | doctor | rules | explain RULE
@@ -24,6 +25,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
+  --save FILE           Save a new review snapshot for verify (review only)
   --limit N             Impact/similar result bound (200/100, maximum 1000)
   --quiet, -q           Suppress stdout
   --help, -h            Show this help
@@ -153,13 +155,17 @@ priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     }
 }
 
-priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { std.sys.Fs }
+priv fn cli_config_text(opts: Cli, config_path: str) -> Result<str, str> needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed } {
-    let config = ""
     if opts.config != "" || std.sys.Fs.exists(config_path)? {
-        config = std.sys.Fs.read_text(config_path)?
+        let config = std.sys.Fs.read_text(config_path)?
         if config.trim().is_empty() { return .Err("empty config: $config_path") }
+        return .Ok(config)
     }
+    .Ok("")
+}
+
+priv fn cli_policy_text(opts: Cli, config: str) -> Result<Policy, str> {
     let parsed = parse_policy(config, PolicyOptions {
         select: opts.select.clone(), ignore: opts.ignore.clone(), severity: opts.severity.clone(),
         focus: cli_family(opts.command),
@@ -174,6 +180,15 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
         }
     }
     parsed
+}
+
+priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed } {
+    let config = match cli_config_text(opts, config_path)? {
+        .Err(e) => return .Err(e),
+        .Ok(text) => text,
+    }
+    cli_policy_text(opts, config)
 }
 
 priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
@@ -198,17 +213,13 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
     .Ok(suppress_findings(opts.root, raw))
 }
 
-// Review is a dedicated historical-regression scan: ordinary findings and
-// growth metrics never enter the report, and the base defaults to HEAD.
-priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
+// Review one immutable base tree with the enabled historical regression set.
+// The tree is resolved by the caller so verify can pin it exactly once.
+fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let rules = match review_plan(policy) {
         .Err(e) => return .Err(e),
         .Ok(v) => v,
-    }
-    let tree = match history_tree(opts.root, opts.revision, true) {
-        .Err(e) => return .Err(e),
-        .Ok(oid) => oid,
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
@@ -223,6 +234,17 @@ priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fi
     if compared != "" { return .Err(compared) }
     raw.retain { f => rules.contains(f.rule) }
     .Ok(suppress_findings(opts.root, raw))
+}
+
+// Review is a dedicated historical-regression scan: ordinary findings and
+// growth metrics never enter the report, and the base defaults to HEAD.
+priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let tree = match history_tree(opts.root, opts.revision, true) {
+        .Err(e) => return .Err(e),
+        .Ok(oid) => oid,
+    }
+    review_at_tree(opts, policy, config_path, tree)
 }
 
 // Write a new baseline to stdout ("-"), the chosen file or the default
@@ -255,7 +277,11 @@ priv fn cli_report(opts: Cli, policy: Policy, ready: Vec<Finding>, baseline: str
 priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
     if opts.command == "review" && opts.staged { return cli_staged_scan(opts) }
-    let policy = match cli_policy(opts, config_path)? {
+    let config = match cli_config_text(opts, config_path)? {
+        .Err(e) => return cli_error(e),
+        .Ok(text) => text,
+    }
+    let policy = match cli_policy_text(opts, config) {
         .Err(e) => return cli_error(e),
         .Ok(p) => p,
     }
@@ -264,7 +290,7 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
         baseline = std.sys.Fs.read_text(opts.baseline)?
         if baseline.trim().is_empty() { return cli_error("empty baseline: ${opts.baseline}") }
     }
-    let selected = if opts.command == "review" { cli_review(opts, policy, config_path) } else { cli_scope(opts, policy, config_path) }
+    let selected = cli_selected(opts, policy, config_path, config, baseline)
     match selected {
         .Err(e) => cli_error(e),
         .Ok(ready) => cli_report(opts, policy, ready, baseline)?,
@@ -273,6 +299,7 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
 
 priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
+    if opts.command == "verify" { return verify_command(opts)? }
     let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
     let content = match opts.command {
         "version" => "urubu 0.2.4\n",

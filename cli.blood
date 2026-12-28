@@ -15,10 +15,13 @@ struct Cli {
     base: str = "",
     target: str = "",
     limit: u64 = 0,
+    save: str = "",
+    verify_file: str = "",
     compare: bool = false,
     staged: bool = false,
     quiet: bool = false,
     gate_explicit: bool = false,
+    root_explicit: bool = false,
 }
 
 fn cli_option(mut opts: Cli, key: str, value: str) -> str {
@@ -37,6 +40,7 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
         "--baseline" => opts.baseline = value.clone(),
         "--changed-since" => opts.revision = value.clone(),
         "--base" => opts.base = value.clone(),
+        "--save" => opts.save = value.clone(),
         "--limit" => {
             let n = (try std.num.parse_u64(value)).ok() ?? return "invalid --limit: $value"
             opts.limit = n
@@ -70,6 +74,8 @@ priv fn check_destination(opts: Cli) -> str {
     if opts.command == "baseline" && opts.output != "" && opts.baseline != "" {
         return "use either --output or --baseline for baseline create"
     }
+    let save_problem = verify_save_destination(opts)
+    if save_problem != "" { return save_problem }
     let path = report_destination(opts)
     if path == "" || path == "-" { return "" }
     if protected_path(path) || (opts.config != "" && std.path.normalize(path) == std.path.normalize(opts.config)) {
@@ -153,6 +159,11 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
             if opts.revision != "" { return "review uses --base REV, not --changed-since" }
             opts.revision = if opts.base.is_empty() { "HEAD" } else { opts.base.clone() }
         },
+        "verify" => {
+            if words.len() < 2 || words.len() > 3 { return "expected verify FILE [PATH]" }
+            opts.verify_file = words[1].clone()
+            start = 2
+        },
         "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
         "hotspots" | "stats" | "report" | "init" => {},
         "doctor" | "rules" | "help" | "version" => {
@@ -167,6 +178,7 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     if words.len() <= start { return "" }
     if words.len() > start + 1 { return "unexpected argument: ${words[start + 1]}" }
     opts.root = words[start].clone()
+    opts.root_explicit = true
     ""
 }
 
@@ -197,10 +209,19 @@ priv fn family_select_problem(command: str, select: str) -> str {
     ""
 }
 
+priv fn review_mode_problem(opts: Cli) -> str {
+    if opts.command == "review" && opts.staged && opts.save != "" {
+        return "--save is not supported with --staged"
+    }
+    ""
+}
+
 priv fn validate_command_modes(opts: Cli) -> str {
+    let problem = verify_command_problem(opts)
+    if problem != "" { return problem }
     if opts.command != "review" && opts.base != "" { return "--base applies only to review" }
     if opts.command != "review" && opts.staged { return "--staged applies only to review" }
-    ""
+    review_mode_problem(opts)
 }
 
 priv fn validate_command(opts: Cli) -> str {

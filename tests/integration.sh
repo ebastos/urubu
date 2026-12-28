@@ -276,5 +276,59 @@ conflict_index=$(git -C "$conflict" --no-optional-locks ls-files --stage -z | gi
 expect 2 review "$conflict" --staged --format json
 grep -q 'unmerged Git index entry' "$tmp/err"
 test "$conflict_index" = "$(git -C "$conflict" --no-optional-locks ls-files --stage -z | git hash-object --stdin)"
+# review --save and verify use one pinned base and fail closed on drift.
+verify="$tmp/verify project"
+mkdir "$verify"
+git -C "$verify" init -q
+git -C "$verify" config user.name Fixture
+git -C "$verify" config user.email fixture@example.invalid
+cp tests/package.txt "$verify/package.blood"
+cp tests/advanced/before.txt "$verify/main.blood"
+cp tests/advanced/stable.txt "$verify/stable.blood"
+git -C "$verify" add .
+git -C "$verify" commit -qm base
+verify_base=$(git -C "$verify" rev-parse HEAD)
+cp tests/advanced/after.txt "$verify/main.blood"
+expect 1 review "$verify" --base "$verify_base" --select H001 --save "$tmp/review.json" --format json
+json H001
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    assert.equal(doc.schema_version, 1);
+    assert.equal(doc.kind, "urubu.review");
+    assert.equal(doc.findings.length, 1);
+    assert.equal(doc.findings[0].rule, "H001");
+' "$tmp/review.json"
+expect 1 verify "$tmp/review.json" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.schema_version, 1);
+    assert.equal(doc.kind, "urubu.verify");
+    assert.equal(doc.gate_reached, true);
+    assert.deepEqual(doc.counts, { resolved: 0, improved: 0, unchanged: 1, introduced: 0, worsened: 0 });
+' <"$tmp/out"
+cp tests/advanced/before.txt "$verify/main.blood"
+expect 0 verify "$tmp/review.json" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.gate_reached, false);
+    assert.deepEqual(doc.counts, { resolved: 1, improved: 0, unchanged: 0, introduced: 0, worsened: 0 });
+' <"$tmp/out"
+cp tests/advanced/after.txt "$verify/main.blood"
+printf 'namespace fixture\n' >"$verify/extra.blood"
+expect 2 verify "$tmp/review.json" --format json
+grep -q 'coverage changed' "$tmp/err"
+rm "$verify/extra.blood"
+printf '%s\n' '{"rules":{}}' >"$verify/urubu.json"
+expect 2 verify "$tmp/review.json" --format json
+grep -q 'configuration changed' "$tmp/err"
+rm "$verify/urubu.json"
+expect 2 review "$verify" --base "$verify_base" --select H001 --save "$tmp/review.json" --format json
+printf '{\n' >"$tmp/bad-review.json"
+expect 2 verify "$tmp/bad-review.json"
+expect 2 review "$verify" --staged --save "$tmp/staged-review.json"
+
 
 echo "Urubu integration checks passed"

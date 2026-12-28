@@ -330,3 +330,13 @@ never checks out files, runs filters, changes the index or reads unstaged edits
 or untracked files. Unmerged entries, symlinks/gitlinks and unsafe manifests are
 analysis errors. See [docs/staged.md](docs/staged.md) for scope, limits and
 failure behavior.
+
+## Saved review verification
+
+`urubu review --save FILE` writes a new versioned snapshot of the review scope,
+pinned base tree, policy, baseline, suppressions and stable finding identities.
+`urubu verify FILE [PATH]` reruns that pinned review and reports `resolved`,
+`improved`, `unchanged`, `introduced` and `worsened` findings in human or JSON
+form. Verify fails closed on policy, baseline, coverage or suppression drift
+and never overwrites the snapshot or changes source. `--save` is not supported
+with `--staged`. See [docs/verify.md](docs/verify.md).

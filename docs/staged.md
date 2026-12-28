@@ -15,7 +15,8 @@ urubu review path/to/package --staged --select H001,H003
 `--base` accepts one ordinary Git revision, not a range. Review reports only
 enabled historical regression rules from the shared `historical_ids()`
 family, with the review default gate of `warning`. All ordinary report, policy
-and output options still apply.
+and output options still apply. `--save` is not supported for staged reviews,
+because a saved snapshot records the working-tree review scope.
 
 ## What is evaluated
 

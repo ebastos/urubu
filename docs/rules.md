@@ -230,3 +230,15 @@ repository. H011 uses the validated graph captured from that staged snapshot,
 not a graph reconstructed from formatted findings. Staged review reports a
 configuration, Git, compiler, validation or cleanup failure instead of a clean
 result.
+
+## Saved review verification
+
+`review --save FILE` records the immutable base tree, enabled historical rules,
+configuration, baseline, source coverage and suppression anchors. `verify`
+reuses that exact scope and reports resolved, improved, unchanged, introduced
+and worsened findings. Identity is rule, path and symbol, so line movement does
+not make a finding new. Policy, baseline, coverage or suppression drift, and
+severity/limit changes that would look like fixes, are errors rather than a
+clean comparison. This includes H015 policy history: verify rechecks the
+recorded configuration path and text, so an added suppression, relaxed rule or
+new exclusion cannot be presented as a resolved finding.

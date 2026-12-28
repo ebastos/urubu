@@ -1,0 +1,329 @@
+namespace urubu
+
+fn verify_test_finding(rule: str, path: str, symbol: str, actual: u64, limit: u64) -> Finding {
+    Finding {
+        rule: rule.clone(), path: path.clone(), line: 12, column: 3,
+        symbol: symbol.clone(), message: "presentation text",
+        severity: "warning", actual: actual, limit: limit,
+    }
+}
+
+fn verify_test_snapshot(rule: str, path: str, symbol: str, actual: u64, limit: u64) -> VerifySnapshot {
+    let policy = VerifyPolicySnapshot {
+        select: rule.clone(), ignore: "", severity: "",
+        config_explicit: false, config_path: "", config_text: "",
+    }
+    let id = verify_id(rule, path, symbol)
+    VerifySnapshot {
+        schema_version: 1,
+        kind: "urubu.review",
+        root: ".",
+        base: VerifyBase { revision: "HEAD", tree: "0123456789012345678901234567890123456789" },
+        gate: "warning",
+        rules: [rule.clone()],
+        policy: policy,
+        baseline: VerifyBaselineSnapshot { present: false, path: "", text: "" },
+        coverage: [],
+        suppressions: [],
+        findings: [VerifyFinding {
+            id: id, rule: rule.clone(), path: path.clone(), symbol: symbol.clone(),
+            severity: "warning", actual: actual, limit: limit,
+        }],
+    }
+}
+
+test "verify CLI parses a saved file and an optional project path" {
+    let .Ok(v) = parse_cli(["verify", "review.json"]) else { assert false; return }
+    assert v.command == "verify" && v.verify_file == "review.json"
+    assert v.root == "." && !v.root_explicit
+    let .Ok(p) = parse_cli(["verify", "review.json", "project"]) else { assert false; return }
+    assert p.root == "project" && p.root_explicit
+    let .Ok(r) = parse_cli(["review", ".", "--base", "HEAD~1", "--save", "review.json"]) else { assert false; return }
+    assert r.command == "review" && r.save == "review.json" && r.revision == "HEAD~1"
+}
+
+test "verify CLI rejects missing operands and unsupported combinations" {
+    assert parse_cli(["verify"]).is_err()
+    assert parse_cli(["verify", "a", "b", "c"]).is_err()
+    assert parse_cli(["verify", "a", "--staged"]).is_err()
+    assert parse_cli(["verify", "a", "--format", "sarif"]).is_err()
+    assert parse_cli(["verify", "a", "--base", "HEAD"]).is_err()
+    assert parse_cli(["verify", "a", "--changed-since", "HEAD"]).is_err()
+    assert parse_cli(["verify", "a", "--select", "H001"]).is_err()
+    assert parse_cli(["verify", "a", "--config", "other.json"]).is_err()
+    assert parse_cli(["verify", "a", "--baseline", "debt.json"]).is_err()
+    assert parse_cli(["verify", "a", "--fail-on", "error"]).is_err()
+    assert parse_cli(["review", "--save", "x.json", "--compare"]).is_err()
+    assert parse_cli(["review", "--staged", "--save", "x.json"]).is_err()
+    assert parse_cli(["check", "--save", "x.json"]).is_err()
+    assert parse_cli(["review", "--save", "main.blood"]).is_err()
+    assert parse_cli(["review", "--save", "urubu.json"]).is_err()
+    assert parse_cli(["review", "--save", "-"]).is_err()
+    assert parse_cli(["review", "--save", "same", "-o", "same"]).is_err()
+    assert parse_cli(["verify", "a", "-o", "main.blood"]).is_err()
+}
+
+test "verify identity ignores coordinates and presentation text" {
+    let a = verify_test_finding("H001", "main.blood", "demo.f", 4, 3)
+    let b = a.clone()
+    b.line = 99
+    b.column = 7
+    b.message = "different prose"
+    assert verify_id(a.rule, a.path, a.symbol) == verify_id(b.rule, b.path, b.symbol)
+    assert verify_id("H001", "a.blood", "bc") != verify_id("H001", "ab.blood", "c")
+}
+
+test "saved review snapshot is versioned and independent of presentation" {
+    let snapshot = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    let .Ok(encoded) = verify_encode(snapshot) else { assert false; return }
+    assert encoded.contains("\"schema_version\":1")
+    assert encoded.contains("\"kind\":\"urubu.review\"")
+    assert !encoded.contains("\"line\"") && !encoded.contains("\"message\"")
+    assert !encoded.contains("presentation text")
+    let .Ok(decoded) = verify_decode(encoded) else { assert false; return }
+    assert decoded.findings.len() == 1
+    assert decoded.findings[0].id == verify_id("H001", "main.blood", "demo.f")
+    assert decoded.findings[0].actual == 4 && decoded.findings[0].limit == 3
+}
+
+test "saved review validation rejects malformed envelopes and fields" {
+    assert verify_decode("{}").is_err()
+    assert verify_decode("{\"schema_version\":1}").is_err()
+    let valid = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    let .Ok(encoded) = verify_encode(valid) else { assert false; return }
+    assert verify_decode(encoded.replace("\"kind\":\"urubu.review\"", "\"kind\":\"other\"")).is_err()
+    assert verify_decode(encoded.replace("\"schema_version\":1", "\"schema_version\":2")).is_err()
+    assert verify_decode(encoded.replace("0123456789012345678901234567890123456789", "xyz")).is_err()
+    assert verify_decode(encoded.replace("\"gate\":\"warning\"", "\"gate\":\"loud\"")).is_err()
+    assert verify_decode(encoded.replace("\"rules\":[\"H001\"]", "\"rules\":[\"H002\"]")).is_err()
+    assert verify_decode(encoded.replace("\"severity\":\"warning\"", "\"severity\":\"fatal\"")).is_err()
+    assert verify_decode(encoded.replace("\"id\":\"", "\"id\":\"bad")).is_err()
+    let bad_baseline = encoded.replace(
+        "\"baseline\":{\"present\":false,\"path\":\"\",\"text\":\"\"}",
+        "\"baseline\":{\"present\":false,\"path\":\"x\",\"text\":\"\"}")
+    assert verify_decode(bad_baseline).is_err()
+}
+
+test "saved review validation rejects duplicate identities and invalid policy" {
+    let snapshot = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    let duplicate = VerifySnapshot {
+        schema_version: snapshot.schema_version,
+        kind: snapshot.kind.clone(),
+        root: snapshot.root.clone(),
+        base: VerifyBase { revision: snapshot.base.revision.clone(), tree: snapshot.base.tree.clone() },
+        gate: snapshot.gate.clone(),
+        rules: snapshot.rules.clone(),
+        policy: VerifyPolicySnapshot {
+            select: snapshot.policy.select.clone(), ignore: "", severity: "",
+            config_explicit: false, config_path: "", config_text: "",
+        },
+        baseline: VerifyBaselineSnapshot { present: false, path: "", text: "" },
+        coverage: [],
+        suppressions: [],
+        findings: [snapshot.findings[0].clone(), snapshot.findings[0].clone()],
+    }
+    let .Ok(encoded) = verify_encode(duplicate) else { assert false; return }
+    assert verify_decode(encoded).is_err()
+    let bad_policy = VerifySnapshot {
+        schema_version: 1,
+        kind: "urubu.review",
+        root: ".",
+        base: VerifyBase { revision: "HEAD", tree: "0123456789012345678901234567890123456789" },
+        gate: "warning",
+        rules: ["H001"],
+        policy: VerifyPolicySnapshot {
+            select: "H001", ignore: "", severity: "loud",
+            config_explicit: false, config_path: "", config_text: "",
+        },
+        baseline: VerifyBaselineSnapshot { present: false, path: "", text: "" },
+        coverage: [],
+        suppressions: [],
+        findings: [],
+    }
+    let .Ok(encoded_bad) = verify_encode(bad_policy) else { assert false; return }
+    assert verify_decode(encoded_bad).is_err()
+}
+
+test "verify comparison reports resolved improved unchanged introduced and worsened" {
+    let saved: Vec<VerifyFinding> = [
+        VerifyFinding { id: verify_id("H003", "gone.blood", "demo.gone"), rule: "H003", path: "gone.blood",
+            symbol: "demo.gone", severity: "error", actual: 0, limit: 0 },
+        VerifyFinding { id: verify_id("H001", "better.blood", "demo.better"), rule: "H001", path: "better.blood",
+            symbol: "demo.better", severity: "warning", actual: 5, limit: 3 },
+        VerifyFinding { id: verify_id("H002", "same.blood", "demo.same"), rule: "H002", path: "same.blood",
+            symbol: "demo.same", severity: "warning", actual: 2, limit: 0 },
+        VerifyFinding { id: verify_id("H001", "worse.blood", "demo.worse"), rule: "H001", path: "worse.blood",
+            symbol: "demo.worse", severity: "warning", actual: 1, limit: 3 },
+    ]
+    let current: Vec<Finding> = [
+        verify_test_finding("H001", "better.blood", "demo.better", 3, 3),
+        verify_test_finding("H002", "same.blood", "demo.same", 2, 0),
+        verify_test_finding("H001", "worse.blood", "demo.worse", 4, 3),
+        verify_test_finding("H003", "new.blood", "demo.new", 0, 0),
+    ]
+    let .Ok(changes) = verify_compare(saved, current) else { assert false; return }
+    let counts = verify_counts(changes)
+    assert counts.resolved == 1 && counts.improved == 1 && counts.unchanged == 1
+    assert counts.introduced == 1 && counts.worsened == 1
+    assert changes.len() == 5
+    for change in changes {
+        if change.status == "improved" { assert change.previous_actual == 5 && change.current_actual == 3 }
+        if change.status == "worsened" { assert change.previous_actual == 1 && change.current_actual == 4 }
+        if change.status == "resolved" { assert change.line == 0 && change.message.is_empty() }
+    }
+}
+
+test "verify comparison fails on duplicate current identities or policy-shaped changes" {
+    let saved: Vec<VerifyFinding> = [
+        VerifyFinding { id: verify_id("H001", "a.blood", "demo.f"), rule: "H001", path: "a.blood",
+            symbol: "demo.f", severity: "warning", actual: 2, limit: 3 },
+    ]
+    let f = verify_test_finding("H001", "a.blood", "demo.f", 2, 3)
+    assert verify_compare(saved, [f.clone(), f.clone()]).is_err()
+    let changed = f.clone()
+    changed.limit = 4
+    assert verify_compare(saved, [changed]).is_err()
+}
+
+test "verify canonical rules and coverage path boundaries" {
+    assert verify_canonical_rules(" h002, H001,h002,, ") == "H001,H002"
+    assert verify_coverage_path("src/main.blood")
+    assert verify_coverage_path("package.lock")
+    assert verify_coverage_path("nested/blood-lint.json")
+    assert !verify_coverage_path("README.md")
+    assert !verify_coverage_path("../escape.blood")
+    assert !verify_coverage_path("/absolute.blood")
+    assert !verify_coverage_path(".git/config.blood")
+}
+
+test "suppression fingerprints survive line movement but not rule or target changes" {
+    provide { std.sys.MemFs } {
+        let original = "namespace demo\n\nfn f() -> i64 {\n    // urubu:ignore H001 - reason\n    let x = 1\n    x\n}\n"
+        let moved = "namespace demo\n\n// leading comment\n\nfn f() -> i64 {\n\n    // urubu:ignore H001 - reason\n    let x = 1\n    x\n}\n"
+        let other_rule = "namespace demo\n\nfn f() -> i64 {\n    // urubu:ignore H002 - reason\n    let x = 1\n    x\n}\n"
+        let other_target = "namespace demo\n\nfn f() -> i64 {\n    // urubu:ignore H001 - reason\n    let y = 2\n    y\n}\n"
+        let coverage: Vec<str> = ["a.blood"]
+        std.sys.write_text("/a.blood", original)?
+        let .Ok(first) = verify_suppressions("/", coverage) else { assert false; return }
+        assert first.len() == 1 && first[0].rules == "H001"
+        std.sys.write_text("/a.blood", moved)?
+        let .Ok(shifted) = verify_suppressions("/", coverage) else { assert false; return }
+        assert verify_same_suppressions(first, shifted)
+        std.sys.write_text("/a.blood", other_rule)?
+        let .Ok(rule_changed) = verify_suppressions("/", coverage) else { assert false; return }
+        assert !verify_same_suppressions(first, rule_changed)
+        std.sys.write_text("/a.blood", other_target)?
+        let .Ok(target_changed) = verify_suppressions("/", coverage) else { assert false; return }
+        assert !verify_same_suppressions(first, target_changed)
+    }
+}
+
+test "verify comparison handles zero-measure historical rules without false fixes" {
+    let saved: Vec<VerifyFinding> = [
+        VerifyFinding { id: verify_id("H008", "stable.blood", "fixture.tested_live"), rule: "H008",
+            path: "stable.blood", symbol: "fixture.tested_live", severity: "warning", actual: 0, limit: 0 },
+    ]
+    let current = verify_test_finding("H008", "stable.blood", "fixture.tested_live", 0, 0)
+    let .Ok(same) = verify_compare(saved, [current.clone()]) else { assert false; return }
+    assert verify_counts(same).unchanged == 1
+    let .Ok(gone) = verify_compare(saved, []) else { assert false; return }
+    assert verify_counts(gone).resolved == 1
+    let policy_change = verify_test_finding("H008", "stable.blood", "fixture.tested_live", 0, 1)
+    assert verify_compare(saved, [policy_change]).is_err()
+}
+
+test "verify snapshots carry zero-measure H008 findings" {
+    let snapshot = verify_test_snapshot("H008", "stable.blood", "fixture.tested_live", 0, 0)
+    let .Ok(encoded) = verify_encode(snapshot) else { assert false; return }
+    let .Ok(decoded) = verify_decode(encoded) else { assert false; return }
+    assert decoded.rules == ["H008"]
+    assert decoded.findings[0].actual == 0 && decoded.findings[0].limit == 0
+}
+
+test "verify report keeps JSON v1 envelope and gate status" {
+    let snapshot = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    let current = verify_test_finding("H001", "main.blood", "demo.f", 2, 3)
+    let .Ok(changes) = verify_compare(snapshot.findings, [current]) else { assert false; return }
+    let report = verify_report(snapshot, changes, true)
+    let json = verify_json(report)
+    assert json.contains("\"schema_version\":1")
+    assert json.contains("\"kind\":\"urubu.verify\"")
+    assert json.contains("\"count\":1")
+    assert json.contains("\"gate_reached\":true")
+    assert json.contains("\"improved\":1")
+    let human = verify_human(report)
+    assert human.contains("1 improved")
+    assert human.contains("Gate: warning reached")
+}
+
+test "suppression fingerprints use full target line and containing definition" {
+    provide { std.sys.MemFs } {
+        let original = "namespace demo\n\nfn first() -> i64 {\n    // urubu:ignore H001 - reason\n    let value = 1\n    value\n}\n\nfn second() -> i64 {\n    let value = 1\n    value\n}\n"
+        let shifted = "namespace demo\n\n// leading comment\nfn first() -> i64 {\n\n    // urubu:ignore H001 - reason\n    let value = 1\n    value\n}\n\nfn second() -> i64 {\n    let value = 1\n    value\n}\n"
+        // The old four-token prefix cannot distinguish these targets.
+        let changed_tail = original.replace("let value = 1", "let value = 10")
+        let other_def = "namespace demo\n\nfn first() -> i64 {\n    let value = 1\n    value\n}\n\nfn second() -> i64 {\n    // urubu:ignore H001 - reason\n    let value = 1\n    value\n}\n"
+        let both = "namespace demo\n\nfn first() -> i64 {\n    // urubu:ignore H001 - reason\n    let value = 1\n    value\n}\n\nfn second() -> i64 {\n    // urubu:ignore H001 - reason\n    let value = 1\n    value\n}\n"
+        let repeated = "namespace demo\n\nfn first() -> i64 {\n    // urubu:ignore H001 - reason\n    let value = 1\n    let value = 1\n    value\n}\n"
+        let coverage: Vec<str> = ["a.blood"]
+        std.sys.write_text("/a.blood", original)?
+        let .Ok(first) = verify_suppressions("/", coverage) else { assert false; return }
+        assert first.len() == 1
+        std.sys.write_text("/a.blood", shifted)?
+        let .Ok(moved) = verify_suppressions("/", coverage) else { assert false; return }
+        assert verify_same_suppressions(first, moved)
+        std.sys.write_text("/a.blood", changed_tail)?
+        let .Ok(changed) = verify_suppressions("/", coverage) else { assert false; return }
+        assert !verify_same_suppressions(first, changed)
+        std.sys.write_text("/a.blood", other_def)?
+        let .Ok(other) = verify_suppressions("/", coverage) else { assert false; return }
+        assert !verify_same_suppressions(first, other)
+        // Identical target lines in different definitions are unambiguous.
+        std.sys.write_text("/a.blood", both)?
+        let .Ok(two) = verify_suppressions("/", coverage) else { assert false; return }
+        assert two.len() == 2
+        // The same target twice in one definition must fail closed.
+        std.sys.write_text("/a.blood", repeated)?
+        assert verify_suppressions("/", coverage).is_err()
+    }
+}
+
+test "verify coverage intersects scope with files that exist now" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo")?
+        std.sys.write_text("/repo/package.blood", "Package { name: \"app\", src: \".\" }\n")?
+        std.sys.write_text("/repo/main.blood", "namespace app\n")?
+        std.sys.write_text("/repo/untracked.blood", "namespace app\n")?
+        std.sys.write_text("/repo/ignored.blood", "namespace app\n")?
+        std.sys.write_text("/repo/package.lock", "Lock { deps: [] }\n")?
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let scope = ComparisonScope {}
+        for path in ["main.blood", "deleted.blood", "untracked.blood", "package.lock", "blood-lint.json"] {
+            let _ = scope.tracked.insert(path.clone())
+        }
+        let .Ok(paths) = verify_current_coverage("/repo", policy, scope) else { assert false; return }
+        assert paths == ["main.blood", "package.lock", "untracked.blood"]
+    }
+}
+
+test "saved review accepts root module finding paths and rejects empty rule sets" {
+    let snapshot = verify_test_snapshot("H001", ".", ".", 4, 3)
+    let .Ok(encoded) = verify_encode(snapshot) else { assert false; return }
+    let .Ok(decoded) = verify_decode(encoded) else { assert false; return }
+    assert decoded.findings[0].path == "." && decoded.findings[0].symbol == "."
+    let .Ok(rows) = verify_snapshot_findings([verify_test_finding("H001", ".", ".", 4, 3)]) else { assert false; return }
+    assert rows.len() == 1 && rows[0].path == "."
+    let empty_rules = encoded.replace("\"rules\":[\"H001\"]", "\"rules\":[]")
+    assert verify_decode(empty_rules).is_err()
+}
+
+test "verify load rejects malformed and missing snapshots" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/bad.json", "{}\n")?
+        assert verify_load("/bad.json").is_err()
+        std.sys.write_text("/empty.json", "")?
+        assert verify_load("/empty.json").is_err()
+        assert verify_load("").is_err()
+        assert verify_load("-").is_err()
+    }
+}
