@@ -136,6 +136,126 @@ grep -q 'ambiguous impact symbol' "$tmp/err"
 expect 2 impact demo.helper "$app" --limit 1001
 expect 2 check "$app" --limit 1
 
+# Workspace packages may give the same qualified name to private functions.
+# Expansion must keep their file identity instead of querying an ambiguous name.
+ws="$tmp/workspace"
+mkdir -p "$ws/app" "$ws/lib"
+cat >"$ws/workspace.blood" <<'EOF'
+Workspace { members: ["app", "lib"] }
+EOF
+cat >"$ws/app/package.blood" <<'EOF'
+Package {
+    name: "app"
+    src: "."
+    entry: "shared.main"
+}
+EOF
+cat >"$ws/lib/package.blood" <<'EOF'
+Package {
+    name: "lib"
+    src: "."
+    deps: [Dep { name: "app" }]
+}
+EOF
+cat >"$ws/app/main.blood" <<'EOF'
+namespace shared
+
+pub fn main() -> i64 {
+    private_caller(1)
+}
+
+pub fn target(x: i64) -> i64 {
+    x
+}
+
+priv fn private_caller(x: i64) -> i64 {
+    target(x)
+}
+EOF
+cat >"$ws/lib/lib.blood" <<'EOF'
+namespace shared
+
+pub fn call_target(x: i64) -> i64 {
+    private_caller(x)
+}
+
+priv fn private_caller(x: i64) -> i64 {
+    target(x)
+}
+EOF
+cat >"$ws/app/app_tests.blood" <<'EOF'
+namespace shared
+
+priv fn test_private(x: i64) -> i64 {
+    target(x)
+}
+
+fn run_a(x: i64) -> i64 {
+    test_private(x)
+}
+
+test "app private caller" {
+    assert run_a(1) == 1
+}
+EOF
+cat >"$ws/lib/lib_tests.blood" <<'EOF'
+namespace shared
+
+priv fn test_private(x: i64) -> i64 {
+    target(x)
+}
+
+fn run_b(x: i64) -> i64 {
+    test_private(x)
+}
+
+test "lib private caller" {
+    assert run_b(1) == 1
+}
+EOF
+expect 0 impact shared.target "$ws" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.file, "app/main.blood");
+    assert.equal(doc.count, 10);
+    const production = doc.callers.filter(c => c.name === "shared.private_caller");
+    assert.deepEqual(production.map(c => c.file).sort(), ["app/main.blood", "lib/lib.blood"]);
+    assert(production.every(c => c.depth === 1 && !c.test_only));
+    const tests = doc.callers.filter(c => c.name === "shared.test_private");
+    assert.deepEqual(tests.map(c => c.file).sort(), ["app/app_tests.blood", "lib/lib_tests.blood"]);
+    assert(tests.every(c => c.depth === 1 && c.test_only));
+    assert.deepEqual([doc.scope.production_callers, doc.scope.test_callers], [4, 6]);
+    assert.deepEqual(doc.scope.modules, ["app", "lib"]);
+    assert.deepEqual(doc.scope.entry_points, ["shared.main"]);
+' <"$tmp/out"
+
+# Log real compiler argv without changing it: each private expansion must be
+# file-qualified, including same-name private helpers in test files.
+real_blood=$(command -v blood)
+mkdir -p "$tmp/wrapbin"
+cat >"$tmp/wrapbin/blood" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$IMPACT_LOG"
+exec "$REAL_BLOOD" "$@"
+EOF
+chmod +x "$tmp/wrapbin/blood"
+: >"$tmp/private-calls"
+PATH="$tmp/wrapbin:$PATH" REAL_BLOOD="$real_blood" IMPACT_LOG="$tmp/private-calls" \
+    expect 0 impact shared.target "$ws" --format json
+for operand in \
+    app/app_tests.blood:shared.test_private \
+    app/main.blood:shared.private_caller \
+    lib/lib.blood:shared.private_caller \
+    lib/lib_tests.blood:shared.test_private
+do
+    if ! grep -F -- "$operand" "$tmp/private-calls" >/dev/null; then
+        printf 'Missing file-qualified private operand: %s\n' "$operand" >&2
+        cat "$tmp/private-calls" >&2
+        exit 1
+    fi
+done
+
 # Output uses exclusive creation and leaves existing files untouched.
 expect 0 impact demo.helper "$app" --format json -o "$tmp/impact report.json"
 test -s "$tmp/impact report.json"
@@ -157,10 +277,25 @@ rm "$app/broken.blood"
 mkdir "$tmp/fakebin"
 cat >"$tmp/fakebin/blood" <<'EOF'
 #!/bin/sh
+all=false
+case " $* " in *" --all "*) all=true ;; esac
 case "$2" in
     map)
         case " $* " in
-            *" --kind test "*) printf '%s\n' '[]' ;;
+            *" --kind test "*)
+                if [ "$all" = true ]; then
+                    printf '%s\n' '[{"name":"demo.helper test","file":"main.blood"}]'
+                else
+                    printf '%s\n' '{"truncated":true,"groups":[]}'
+                fi
+                ;;
+            *" --kind fn "*)
+                if [ "$all" = true ]; then
+                    printf '%s\n' '[]'
+                else
+                    printf '%s\n' '{"truncated":true,"groups":[]}'
+                fi
+                ;;
             *) printf '%s\n' '{"outline":[{"name":"demo.helper","file":"main.blood","module":".","kind":"fn","sig":"fn helper()","cc":1,"exprs":1,"callers":0,"callees":0,"wrapper":false}],"skipped":0}' ;;
         esac
         ;;
@@ -184,10 +319,25 @@ mkdir -p "$tmp/fakebin"
 cat >"$tmp/fakebin/blood" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$2" >>"$IMPACT_LOG"
+all=false
+case " $* " in *" --all "*) all=true ;; esac
 case "$2" in
     map)
         case " $* " in
-            *" --kind test "*) printf '%s\n' '[]' ;;
+            *" --kind test "*)
+                if [ "$all" = true ]; then
+                    printf '%s\n' '[{"name":"demo.fake test","file":"fake_tests.blood"}]'
+                else
+                    printf '%s\n' '{"truncated":true,"groups":[]}'
+                fi
+                ;;
+            *" --kind fn "*)
+                if [ "$all" = true ]; then
+                    printf '%s\n' '[]'
+                else
+                    printf '%s\n' '{"truncated":true,"groups":[]}'
+                fi
+                ;;
             *) printf '%s\n' '{"outline":[{"name":"demo.target","file":"main.blood","module":".","kind":"fn","sig":"fn target()","cc":1,"exprs":1,"callers":0,"callees":0,"wrapper":false},{"name":"demo.a","file":"a.blood","module":".","kind":"fn","sig":"fn a()","cc":1,"exprs":1,"callers":0,"callees":0,"wrapper":false},{"name":"demo.b","file":"b.blood","module":".","kind":"fn","sig":"fn b()","cc":1,"exprs":1,"callers":0,"callees":0,"wrapper":false},{"name":"demo.c","file":"c.blood","module":".","kind":"fn","sig":"fn c()","cc":1,"exprs":1,"callers":0,"callees":0,"wrapper":false}],"skipped":0}' ;;
         esac
         ;;

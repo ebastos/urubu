@@ -25,6 +25,18 @@ target application or its tests.
   blocks (`kind=test`) are roots and are reported but not expanded. Calls to
   an already visited function, including recursion and cycles, do not create
   duplicates. Other caller kinds are reported but not expanded.
+* Private functions are expanded with the compiler's `<file>:<qualified-name>`
+  operand form. This keeps file identity when workspace packages declare the
+  same qualified private name, including private helpers in test files. Such
+  same-name callers remain separate records; a plain private name would be
+  ambiguous to the compiler.
+* Test helpers are discovered from compiler JSON. Test blocks enumerate their
+  files, then `map --outline --kind fn --all --file ...` supplies the functions
+  in those files. Both compiler probes pass `--all`; without it Blood 0.0.25
+  may return a truncated grouped index instead of an array for a large result.
+  A grouped or otherwise malformed inventory is an error, not an empty set.
+  Files that contain no test blocks are not in this inventory, so private
+  helpers in those files are not specially indexed.
 * Callers are classified as `test_only` when the compiler reports a test
   block or the file is a test file (`tests/`, `_tests.blood`, `_test.blood`,
   `_spec.blood`, `tests.blood`). Other callers are production callers. This

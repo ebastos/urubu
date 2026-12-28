@@ -53,6 +53,7 @@ priv struct ImpactFailure {
 priv struct ImpactNamedDefinition {
     name: str,
     file: str,
+    @std.Json(default: true) sig: str,
 }
 
 priv struct ImpactQuery {
@@ -120,6 +121,7 @@ priv struct ImpactIndex {
     by_key: Map<str, u64> = Map.new(),
     file_modules: Map<str, str> = Map.new(),
     entries: Set<str> = Set.new(),
+    private_tests: Set<str> = Set.new(),
 }
 
 priv struct ImpactState {
@@ -284,7 +286,7 @@ priv fn impact_entry_names(root: str) -> Result<Vec<str>, str> needs { std.sys.F
     .Ok(impact_unique_sorted(names))
 }
 
-priv fn impact_index(graph: ImpactGraph, entries: [str]) -> ImpactIndex {
+priv fn impact_index(graph: ImpactGraph, entries: [str], tests: [ImpactNamedDefinition]) -> ImpactIndex {
     let idx = ImpactIndex {}
     for i in 0..graph.outline.len() {
         let d = graph.outline[i]
@@ -292,6 +294,11 @@ priv fn impact_index(graph: ImpactGraph, entries: [str]) -> ImpactIndex {
         if !idx.file_modules.contains(d.file) { idx.file_modules.insert(d.file.clone(), d.module.clone()) }
     }
     for entry in entries { idx.entries.insert(entry.clone()) }
+    for test_def in tests {
+        if test_def.sig.starts_with("priv ") {
+            idx.private_tests.insert(dead_key(test_def.file, test_def.name))
+        }
+    }
     idx
 }
 
@@ -400,6 +407,17 @@ priv fn impact_query_for(def: Option<Definition>, file: str, name: str, binding:
     ImpactQuery { operand: impact_query_operand(def, file, name, binding), name: name.clone() }
 }
 
+// Private functions in test files are absent from the production outline.
+// Use the compiler's test-file function inventory to keep their file identity;
+// plain names are ambiguous when workspace packages declare the same private.
+priv fn impact_indexed_query_for(idx: ImpactIndex, def: Option<Definition>, file: str,
+    name: str, binding: str) -> ImpactQuery {
+    if def is .None && idx.private_tests.contains(dead_key(file, name)) {
+        return ImpactQuery { operand: "$file:$name", name: name.clone() }
+    }
+    impact_query_for(def, file, name, binding)
+}
+
 priv fn impact_valid_direct(report: ImpactCallerReport, target: str) -> bool {
     if report.target != target || report.mode != "direct" || report.edges != "calls" ||
         report.count != report.callers.len() { return false }
@@ -493,7 +511,7 @@ priv fn impact_collect_report(graph: ImpactGraph, idx: ImpactIndex, mut st: Impa
     for direct in callers {
         if st.truncated { return }
         let def = impact_definition(graph, idx, direct.file, direct.name)
-        let query = impact_query_for(def, direct.file, direct.name, direct.binding)
+        let query = impact_indexed_query_for(idx, def, direct.file, direct.name, direct.binding)
         let caller = impact_make_caller(idx, direct, st.depth, def)
         impact_record_caller(mut st, move caller, direct.kind == "fn", query, mut next)
     }
@@ -622,7 +640,7 @@ priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
         .Ok(v) => v,
     }
     if name.starts_with("-") { return .Err("unsafe impact symbol: $name") }
-    let idx = impact_index(graph, entries)
+    let idx = impact_index(graph, entries, tests)
     let target = impact_make_target(idx, name, target_def)
     let query = impact_query_for(target_def, target.file, name, "")
     let state = ImpactState { limit: impact_effective_limit(opts.limit), depth: 1 }
