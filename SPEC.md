@@ -23,26 +23,37 @@ No composite quality score. Every diagnostic needs an actionable reason.
 
 ## CLI contract
 
-`urubu check [PATH]` is the default scan. Focused commands: `dead`,
-`complexity`, `duplicates`, `architecture`, `smells`, `hotspots`, `stats`.
-`check` supports human, JSON, SARIF, Markdown and self-contained HTML;
-`--output PATH` redirects the report. `report` is a deprecated alias for
-`check`, and Markdown and self-contained HTML are deprecated formats; all
-remain functional during the transition. Prefer human, JSON or SARIF for new
-integrations. The legacy `--no-color` flag remains accepted but is hidden from
-help. `rules` and `explain ID` describe implemented checks. `doctor` verifies
-dependencies. `init` must not overwrite configuration. `baseline create`
-records existing debt. `diff REF` scopes review to changes; changed files
-alone are not evidence of metric regression.
+`urubu check [PATH]` is the default scan. Focused commands include `dead`,
+`complexity`, `duplicates`, `architecture`, `smells`, `hotspots` and `stats`.
+`rules` and `explain ID` describe implemented checks. `doctor` verifies
+dependencies. `init` preserves existing configuration. `baseline create`
+records existing debt. `diff REF` scopes ordinary checks to changed tracked
+files. Add `--compare` for historical checks.
 
-Exit 0: completed below the gate. Exit 1: completed with findings meeting
-the gate. Exit 2: invalid invocation, configuration or analysis failure.
-Default gate: error. `--fail-on never` never masks a failed scan.
+`review` reports regressions against HEAD or `--base REV`, including nonignored
+untracked sources. Changes to callers can affect unchanged definitions.
+`--staged` evaluates the index in isolation. A working-tree review can
+`--save FILE` for later `verify FILE`. Verification compares stable identities
+against the pinned base and rejects drift in policy, baseline, suppressions
+or source coverage. `impact SYMBOL` traces callers. `similar` finds token
+matches for one symbol or files changed since a revision. Both queries
+report bounds and leave target execution to the caller.
+
+Exit 0 means the result is below the gate. Exit 1 means the gate was reached.
+Exit 2 indicates invalid usage, invalid configuration or analysis failure.
+Ordinary checks default to error, review to warning, and verification to
+the saved gate. `--fail-on never` never masks a failed scan.
 Use `--select` and `--ignore` with IDs or family prefixes, `--severity` for
 minimum displayed severity and `--config` / `--baseline` for explicit files.
 CLI settings take precedence over project settings, then built-in defaults.
 
-JSON v1 has numeric schema_version and a findings array. Each finding has
+`review` defaults to grouped text. JSON v2 groups related evidence and
+reports provenance, coverage, gate status and totals. Apply `--limit` after
+gating. Human text, SARIF and flat JSON v1 remain available. The `report`
+alias, Markdown and standalone HTML are deprecated. The legacy `--no-color`
+option stays accepted. `--output PATH` writes a new file.
+
+Scan JSON v1 has numeric schema_version and a findings array. Each finding has
 rule, severity, path, line, column, symbol, message, actual and limit.
 Use exact integer metrics; do not fabricate coordinates. Escape untrusted
 source names for each output format. Never mix progress logs with JSON.
@@ -68,6 +79,9 @@ and real evidence. A missing fact is not zero.
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
 | H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
+| H009 | Identify new functions exceeding the configured C001 complexity limit. |
+| H010, H016 | Find growth in normalized copies beyond exact duplication and divergence among formerly identical functions. |
+| H011 | Report newly forbidden dependencies and newly introduced dependency cycles. |
 | H012–H014, H017 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API and added manifest capabilities; share compiler reports and skip ambiguous identities and non-widening edits. H017 needs manifests only. |
 | H015 | Compare inline suppressions and effective policy so deliberate weakening is visible even when new exclusions would hide it. |
 

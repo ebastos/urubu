@@ -7,6 +7,24 @@ reachability and dependency data with token-based source checks and optional
 Git analysis. It never runs the target application or its tests. The Blood
 toolchain can update its own project store during a scan.
 
+## Review a change
+
+From a Blood project root, run `urubu review` for regressions against
+HEAD. It includes nonignored new sources and returns 1 at warning severity
+or above. Use `--staged` for the Git index or `--base REV` for a branch.
+
+```sh
+urubu review --format json-v2 --limit 10
+urubu impact app.parse_header --format json
+urubu similar --changed-since HEAD --format json
+```
+
+Replace `app.parse_header` with a symbol from the project. Read
+`gate_reached` and `omitted_groups` before acting on a limited report.
+To check a fix, run `urubu review --save FILE` **before editing** with a new
+private file path, then `urubu verify FILE --format json` after the edit.
+Verification uses the saved base tree, even if HEAD has moved.
+
 ## Install
 
 Install the latest release for your platform:
@@ -79,7 +97,11 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV. H006/H007 growth findings are opt-in. Equivalent to `check --changed-since REV`. |
 | `diff REV [PATH] --compare` | Also compare complexity, duplication, dead code, contract and policy changes with the old tree. |
-| `review [PATH] [--base REV]` | Only enabled historical regression checks, defaulting to HEAD and a warning gate. |
+| `review [PATH] [--base REV]` | Grouped regressions against HEAD or REV. Use `--staged` for the index. |
+| `review [PATH] --save FILE` | Record the working-tree review for later verification. |
+| `verify FILE [PATH]` | Check which findings improved, worsened, appeared, disappeared or stayed the same. |
+| `impact SYMBOL [PATH]` | Trace callers, entry points and tests. |
+| `similar SYMBOL [PATH]` | Find related implementations. Use `--changed-since REV` in place of SYMBOL to inspect changed files. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Deprecated alias for `check`, retained for transition. |
 | `init [PATH]` | Create a minimal urubu.json without replacing an existing file. |
@@ -157,8 +179,9 @@ before the next line of code. Give exact rule IDs and a nonempty reason:
 ```
 
 Exit **0** means below the gate, **1** means findings at or above the gate,
-and **2** means invalid usage, invalid data or failed analysis. The default
-gate is error. `--fail-on never` disables only the findings gate. Baseline
+and **2** means invalid usage, invalid data or failed analysis. Ordinary scans
+gate at error. Review gates at warning and verify uses the saved gate.
+`--fail-on never` disables only the findings gate. Baseline
 creation records findings without applying a gate. Report and baseline paths
 must be new files. To refresh a baseline, write to a different path, review
 the changes and replace the old file yourself.
@@ -167,7 +190,8 @@ Baselines match rule, path, symbol or context, and occurrence within that
 identity. They ignore line movement and let new or worse findings through.
 Use comparable selections and thresholds. A changed file is not necessarily
 a regression: diff compares tracked paths to a single Git tree, not two
-compiler runs. Stage new files to include them. Use a baseline to distinguish
+compiler runs. Use `review` to include new sources without staging them.
+Use a baseline to distinguish
 existing problems from new ones. Churn uses available history, so shallow
 clones can undercount it.
 
@@ -228,8 +252,9 @@ error gates; use `--fail-on info` to gate on it.
 `urubu review [PATH] [--base REV]` is the focused historical-regression
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a
 warning gate unless `--fail-on` is explicit. Unlike ordinary `diff`, review
-also analyzes nonignored untracked Blood source files. Ignored files, hidden
-paths, symlinks, manifests and build output remain excluded. Review reports
+also analyzes nonignored untracked Blood source files. The ordinary source
+index skips hidden paths, symlinks, manifests and build output. H017 reads
+package manifests separately. Review reports
 only historical findings, never ordinary findings or growth metrics, and
 exits 2 when the base cannot be resolved or no historical rule is enabled.
 Project policy, rule selection, inline suppressions and baselines still apply.
@@ -275,8 +300,20 @@ as do failed checks or incomplete analysis. Existing warnings alone do not.
 The first commit has no comparison base, so it uses `urubu check .` instead.
 To restore Git's default hook lookup, run `git config --local --unset core.hooksPath`.
 
-Run `bash tests/integration.sh` and `bash tests/advanced.sh` with Bash, Git,
-Node and Blood on PATH. They check disposable projects, including invalid code,
+Run the integration suites sequentially with Bash, Python 3, Git, Node and
+Blood on PATH. They build the local checkout and use disposable projects.
+
+```sh
+bash tests/integration.sh
+bash tests/advanced.sh
+bash tests/impact.sh
+bash tests/similar.sh
+node --test tests/evaluation/*.test.mjs
+node tests/evaluation/evaluate.mjs --urubu ./urubu
+```
+
+The [50-case evaluation](docs/evaluation.md) measures review accuracy and
+latency on curated edits. The integration suites cover invalid code,
 output safety, threshold equality, Git comparisons, contract regressions,
 policy history and machine-readable reports. Use [the rule guide](docs/rules.md)
 and [historical contract checks](docs/contracts.md) for implemented behavior
