@@ -1,0 +1,16 @@
+namespace fixture
+
+fn second(x: u64) -> u64 {
+    let a = x * 2
+    let b = a + 3
+    a = a + b
+    b = b * x
+    a = a - b
+    b = b + 7
+    a = a + b
+    a
+}
+
+pub fn main() {
+    if first(second(seed(3))) > 0 { return }
+}

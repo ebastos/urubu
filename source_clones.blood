@@ -32,7 +32,7 @@ fn exact_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
 }
 
 /// Number identifiers by first occurrence so repeated uses must agree.
-priv fn renamed_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
+pub fn renamed_body_key(ts: Vec<SourceToken>, start: u64, end: u64) -> str {
     let names: Map<str, u64> = Map.new()
     let renamed = std.bytes.Bytes.with_capacity((end - start) * 8)
     for i in start..end {

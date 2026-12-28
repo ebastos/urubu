@@ -1,0 +1,36 @@
+namespace urubu
+
+priv fn dice_test_values(end: u64) -> Vec<u64> {
+    let values: Vec<u64> = []
+    for n in 1..end { values.push(n) }
+    values
+}
+
+test "dice similarity: uneven lengths retain scores throughout the H016 range" {
+    let ten = dice_test_values(11)
+    assert clone_similarity(ten, dice_test_values(9)) == 88
+
+    let fifteen = dice_test_values(15)
+    fifteen.push(21)
+    assert clone_similarity(dice_test_values(21), fifteen) == 80
+
+    let twenty_five = dice_test_values(26)
+    let fourteen_plus_one = dice_test_values(15)
+    fourteen_plus_one.push(26)
+    assert clone_similarity(twenty_five, fourteen_plus_one) == 70
+
+    assert clone_similarity(dice_test_values(17), dice_test_values(14)) == 89
+}
+
+test "dice similarity: empty and disjoint vectors score zero" {
+    let empty: Vec<u64> = []
+    assert clone_similarity(empty, empty) == 0
+    assert clone_similarity(empty, [1u64, 2u64]) == 0
+    assert clone_similarity([1u64, 2u64, 3u64], [4u64, 5u64, 6u64, 7u64]) == 0
+}
+
+test "dice similarity: R004 score cutoff remains ninety" {
+    let eleven = dice_test_values(12)
+    assert clone_similarity(eleven, dice_test_values(10)) == 90
+    assert clone_similarity(dice_test_values(17), dice_test_values(14)) == 89
+}

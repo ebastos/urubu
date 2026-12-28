@@ -1,0 +1,102 @@
+namespace urubu
+
+/// One function body observed in the old or current comparison inventory.
+/// Paths on the old side are mapped through Git renames, so identity is
+/// directly comparable with the current side.
+struct CloneOccurrence {
+    identity: str
+    path: str
+    name: str
+    line: u64
+    column: u64
+    exact: str
+    normalized: str
+    tokens: u64
+    grams: Vec<u64> = []
+}
+
+/// Shared old/current inventory used by H010 and H016. H002 continues to
+/// use its own streaming counters; both are filled by the same source scan.
+struct CloneHistory {
+    enabled: bool = false
+    old: Vec<CloneOccurrence> = []
+    current: Vec<CloneOccurrence> = []
+    old_identities: Set<str> = Set.new()
+    current_identities: Set<str> = Set.new()
+    old_ambiguous: Set<str> = Set.new()
+    current_ambiguous: Set<str> = Set.new()
+    candidates: Vec<CloneCandidateGroup> = []
+    similarity_identities: Set<str> = Set.new()
+    gram_budget: u64 = 524288
+}
+
+/// A repeated path/name identity cannot be matched reliably across trees.
+fn clone_history_usable(history: CloneHistory, identity: str) -> bool {
+    !history.old_ambiguous.contains(identity) && !history.current_ambiguous.contains(identity)
+}
+
+fn clone_history_record(mut history: CloneHistory, old: bool, path: str, name: str,
+    at: SourceToken, ts: Vec<SourceToken>, start: u64, end: u64, exact: str, normalized: str) {
+    if !history.enabled { return }
+    let identity = comparison_key(path, name)
+    let occurrence = CloneOccurrence {
+        identity: identity.clone(), path: path.clone(), name: name.clone(),
+        line: at.line, column: at.column, exact: exact.clone(), normalized: normalized.clone(),
+        tokens: end - start,
+    }
+    if old {
+        if !history.old_identities.insert(identity.clone()) {
+            let _ = history.old_ambiguous.insert(identity)
+        }
+        history.old.push(move occurrence)
+        return
+    }
+    if !history.current_identities.insert(identity.clone()) {
+        let _ = history.current_ambiguous.insert(identity.clone())
+    }
+    if history.similarity_identities.contains(identity) {
+        let grams = clone_grams(ts, start, end)
+        if grams.len() <= history.gram_budget {
+            history.gram_budget -= grams.len()
+            occurrence.grams = move grams
+        }
+    }
+    history.current.push(move occurrence)
+}
+
+fn clone_history_location(occurrence: CloneOccurrence) -> str {
+    if occurrence.line > 0 { return "${occurrence.path}:${occurrence.line} (${occurrence.name})" }
+    "${occurrence.path} (${occurrence.name})"
+}
+
+fn clone_history_requested(rules: Vec<str>) -> bool {
+    rules.contains("H002") || rules.contains("H010") || rules.contains("H016")
+}
+
+fn clone_history_scan(root: str, previous_root: str, scope: ComparisonScope,
+    policy: Policy, rules: Vec<str>, mut groups: ComparisonClones) -> str needs { std.sys.Fs } {
+    let old = comparison_inventory(previous_root, true, scope, policy, mut groups)
+    if !old.is_empty() { return "historical source evidence unavailable: $old" }
+    if rules.contains("H016") { clone_history_prepare(mut groups.history) }
+    let current = comparison_inventory(root, false, scope, policy, mut groups)
+    if !current.is_empty() { return current }
+    ""
+}
+
+/// Shared H002/H010/H016 source comparison. Keeping inventory and reporting
+/// dispatch here avoids growing compare_snapshot's decision count.
+fn compare_clone_history(root: str, previous_root: str, scope: ComparisonScope,
+    policy: Policy, rules: Vec<str>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    if !clone_history_requested(rules) { return "" }
+    let groups = ComparisonClones {}
+    groups.history.enabled = rules.contains("H010") || rules.contains("H016")
+    let issue = clone_history_scan(root, previous_root, scope, policy, rules, mut groups)
+    if !issue.is_empty() { return issue }
+    if rules.contains("H002") {
+        let problem = comparison_duplicates(groups, mut out)
+        if !problem.is_empty() { return problem }
+    }
+    if rules.contains("H010") { clone_history_growth(groups.history, groups, mut out) }
+    if rules.contains("H016") { clone_history_divergence(groups.history, mut out) }
+    ""
+}

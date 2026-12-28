@@ -53,9 +53,9 @@ priv fn gram_anchors(grams: Vec<u64>) -> Vec<u64> {
     seeds
 }
 
-priv fn dice_percent(a: Vec<u64>, b: Vec<u64>) -> u64 {
+priv fn dice_percent(a: [u64], b: [u64]) -> u64 {
+    if a.is_empty() || b.is_empty() { return 0 }
     let total = a.len() + b.len()
-    if std.num.min(a.len(), b.len()) * 200 < total * 90 { return 0 }
     let i: u64 = 0
     let j: u64 = 0
     let common: u64 = 0
@@ -80,6 +80,15 @@ priv fn similar_origin(index: SimilarityIndex, grams: Vec<u64>, seeds: Vec<u64>)
         }
     }
     (best, move origin)
+}
+
+/// Five-token multiset and Dice helpers for bounded historical comparisons.
+pub fn clone_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
+    token_grams(ts, start, end)
+}
+
+pub fn clone_similarity(a: [u64], b: [u64]) -> u64 {
+    dice_percent(a, b)
 }
 
 fn similar_body(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>,

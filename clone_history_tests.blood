@@ -1,0 +1,187 @@
+namespace urubu
+
+priv fn clone_test_join(parts: Vec<str>) -> str {
+    let out = ""
+    for part in parts { out.push(part) }
+    out
+}
+
+priv fn clone_test_body(name: str, first: str, second: str) -> str {
+    clone_test_join([
+        "fn $name(x: u64) -> u64 {\n",
+        "    let $first = x * 2\n",
+        "    let $second = $first + 3\n",
+        "    $first = $first + $second\n",
+        "    $second = $second * x\n",
+        "    $first = $first - $second\n",
+        "    $second = $second + 7\n",
+        "    $first = $first + $second\n",
+        "    $first\n",
+        "}\n",
+    ])
+}
+
+priv fn clone_test_other(name: str) -> str {
+    clone_test_join([
+        "fn $name(x: u64) -> u64 {\n",
+        "    let q = x + 100\n",
+        "    if q > 50 { q = q * 3 } else { q = q - 9 }\n",
+        "    while q > 200 { q = q - 11 }\n",
+        "    q\n",
+        "}\n",
+    ])
+}
+
+priv fn clone_test_scan(path: str, text: str, old: bool, mut groups: ComparisonClones) {
+    assert comparison_bodies(path, text, old, 3, mut groups) == ""
+}
+
+test "clone history: H010 reports identifier-normalized growth only" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    let old = clone_test_body("seed", "a", "b")
+    clone_test_scan("a.blood", old, true, mut groups)
+    let current = clone_test_join([old, clone_test_body("copy", "alpha", "beta")])
+    clone_test_scan("a.blood", current, false, mut groups)
+    let exact: Vec<Finding> = []
+    assert comparison_duplicates(groups, mut exact) == ""
+    assert exact.is_empty()
+    let out: Vec<Finding> = []
+    clone_history_growth(groups.history, groups, mut out)
+    assert out.len() == 1 && out[0].rule == "H010" && out[0].path == "a.blood"
+    assert out[0].symbol == "copy" && out[0].actual == 1 && out[0].limit == 0
+    assert out[0].severity == "warning" && out[0].message.contains("Related:")
+}
+
+test "clone history: H010 leaves exact-only growth to H002" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    let body = clone_test_body("seed", "a", "b")
+    clone_test_scan("a.blood", body, true, mut groups)
+    clone_test_scan("a.blood", clone_test_join([body, clone_test_body("copy", "a", "b")]), false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_growth(groups.history, groups, mut out)
+    assert out.is_empty()
+    let exact: Vec<Finding> = []
+    assert comparison_duplicates(groups, mut exact) == "" && exact.len() == 1
+    assert exact[0].rule == "H002"
+}
+
+test "clone history: H010 subtracts exact growth and anchors a normalized-only copy" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    clone_test_scan("a.blood", clone_test_body("seed", "a", "b"), true, mut groups)
+    let current = clone_test_join([
+        clone_test_body("seed", "a", "b"),
+        clone_test_body("exact_copy", "a", "b"),
+        clone_test_body("renamed", "alpha", "beta"),
+    ])
+    clone_test_scan("a.blood", current, false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_growth(groups.history, groups, mut out)
+    assert out.len() == 1 && out[0].rule == "H010"
+    assert out[0].symbol == "renamed" && out[0].actual == 1
+    assert out[0].message.contains("exact H002")
+}
+
+test "clone history: H010 anchor index may equal the group size" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    clone_test_scan("a.blood", clone_test_body("seed", "a", "b"), true, mut groups)
+    // The normalized group's current occurrences are global indices 1 and 2,
+    // so the valid fresh anchor at index 2 equals the group size of 2.
+    let current = clone_test_join([
+        clone_test_other("other"),
+        clone_test_body("seed", "a", "b"),
+        clone_test_body("renamed", "alpha", "beta"),
+    ])
+    clone_test_scan("a.blood", current, false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_growth(groups.history, groups, mut out)
+    assert out.len() == 1 && out[0].rule == "H010"
+    assert out[0].symbol == "renamed" && out[0].actual == 1
+    assert out[0].message.contains("seed")
+}
+
+test "clone history: H010 skips ambiguous identities" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    let duplicate = clone_test_body("dup", "a", "b")
+    clone_test_scan("a.blood", clone_test_join([duplicate.clone(), duplicate.clone()]), true, mut groups)
+    let current = clone_test_join([duplicate.clone(), duplicate, clone_test_body("copy", "alpha", "beta")])
+    clone_test_scan("a.blood", current, false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_growth(groups.history, groups, mut out)
+    assert out.is_empty()
+}
+
+test "clone history: H016 reports diverged copies with related locations" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    let body = clone_test_body("placeholder", "a", "b")
+    let old = clone_test_join([clone_test_body("first", "a", "b"), clone_test_body("second", "a", "b")])
+    clone_test_scan("stable.blood", old, true, mut groups)
+    clone_history_prepare(mut groups.history)
+    let changed = clone_test_body("second", "a", "b").replace("a = a + b", "a = a - b")
+    clone_test_scan("stable.blood", clone_test_join([body.replace("placeholder", "first"), changed]), false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_divergence(groups.history, mut out)
+    assert out.len() == 1 && out[0].rule == "H016" && out[0].severity == "info"
+    assert out[0].symbol == "first" && out[0].actual >= 70 && out[0].limit == 0
+    assert out[0].message.contains("stable.blood:") && out[0].message.contains("second")
+}
+
+test "clone history: H016 requires current divergence and substantial similarity" {
+    let body = clone_test_join([clone_test_body("first", "a", "b"), clone_test_body("second", "a", "b")])
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    clone_test_scan("a.blood", body, true, mut groups)
+    clone_history_prepare(mut groups.history)
+    clone_test_scan("a.blood", body, false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_divergence(groups.history, mut out)
+    assert out.is_empty()
+    let rewritten = clone_test_join([clone_test_body("first", "a", "b"), clone_test_other("second")])
+    let other = ComparisonClones {}
+    other.history.enabled = true
+    clone_test_scan("a.blood", body, true, mut other)
+    clone_history_prepare(mut other.history)
+    clone_test_scan("a.blood", rewritten, false, mut other)
+    clone_history_divergence(other.history, mut out)
+    assert out.is_empty()
+}
+
+test "clone history: H016 skips missing and ambiguous identities" {
+    let old = clone_test_join([clone_test_body("first", "a", "b"), clone_test_body("second", "a", "b")])
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    clone_test_scan("a.blood", old, true, mut groups)
+    clone_history_prepare(mut groups.history)
+    clone_test_scan("a.blood", clone_test_body("first", "a", "b"), false, mut groups)
+    let out: Vec<Finding> = []
+    clone_history_divergence(groups.history, mut out)
+    assert out.is_empty()
+    let ambiguous = ComparisonClones {}
+    ambiguous.history.enabled = true
+    clone_test_scan("a.blood", old, true, mut ambiguous)
+    clone_history_prepare(mut ambiguous.history)
+    let changed = clone_test_body("second", "a", "b").replace("a = a + b", "a = a - b")
+    clone_test_scan("a.blood", clone_test_join([
+        clone_test_body("first", "a", "b"),
+        clone_test_body("first", "a", "b"),
+        changed,
+    ]), false, mut ambiguous)
+    clone_history_divergence(ambiguous.history, mut out)
+    assert out.is_empty()
+}
+
+test "clone history: H016 candidate groups are bounded" {
+    let groups = ComparisonClones {}
+    groups.history.enabled = true
+    let old = ""
+    for i in 0..10 { old.push(clone_test_body("fn$i", "a", "b")) }
+    clone_test_scan("a.blood", old, true, mut groups)
+    clone_history_prepare(mut groups.history)
+    assert groups.history.candidates.len() == 1
+    assert groups.history.candidates[0].identities.len() == 8
+}

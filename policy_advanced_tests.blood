@@ -2,7 +2,7 @@ namespace urubu
 
 test "policy: all advanced IDs have descriptions, selectors and severity controls" {
     let catalogue = cli_rules()
-    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H001", "H002", "H003", "H008", "H009", "H011"] {
+    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H001", "H002", "H003", "H008", "H009", "H010", "H011", "H016"] {
         assert known_rule(id)
         let .Some(description) = catalogue.get_view(id) else { assert false; return }
         assert !description.is_empty()
@@ -19,7 +19,7 @@ test "policy: all advanced IDs have descriptions, selectors and severity control
 }
 
 test "policy: nonmetric advanced rules reject max, unrelated thresholds remain configurable" {
-    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H002", "H003", "H008", "H009", "H011"] {
+    for id in ["D003", "D004", "D005", "D006", "R003", "M005", "M009", "H002", "H003", "H008", "H009", "H010", "H011", "H016"] {
         let config = "{\"rules\":{\"$id\":{\"max\":5}}}"
         let .Err(problem) = parse_policy(config, PolicyOptions {}) else { assert false; return }
         assert problem == "rules.$id: not a threshold rule"

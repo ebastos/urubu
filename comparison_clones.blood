@@ -6,6 +6,7 @@ struct ComparisonClones {
     after: Map<u64, u64> = Map.new()
     remaining: Map<str, u64> = Map.new()
     anchors: Map<u64, Finding> = Map.new()
+    history: CloneHistory = CloneHistory {}
 }
 
 // Consume matched occurrences rather than comparing R001 diagnostics: R001
@@ -42,6 +43,12 @@ fn comparison_bodies(path: str, text: str, old: bool, floor: u64, mut groups: Co
                 if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
                 if stats.end - header.open - 1 > floor {
                     let body = exact_body_key(scan.tokens, header.open + 1, stats.end)
+                    if groups.history.enabled {
+                        let normalized = renamed_body_key(scan.tokens, header.open + 1, stats.end)
+                        clone_history_record(mut groups.history, old, path, header.name,
+                            scan.tokens[header.start], scan.tokens, header.open + 1, stats.end,
+                            body, normalized)
+                    }
                     compare_occurrence(mut groups, old, body, path, header.name, scan.tokens[header.start])
                 }
                 i = stats.end

@@ -1,0 +1,23 @@
+namespace fixture
+
+fn first(x: u64) -> u64 {
+    let a = x * 2
+    let b = a + 3
+    a = a + b
+    b = b * x
+    a = a - b
+    b = b + 7
+    a = a + b
+    a
+}
+
+fn seed(x: u64) -> u64 {
+    let alpha = x * 4
+    let beta = alpha + 11
+    alpha = alpha + beta
+    beta = beta * x
+    alpha = alpha - beta
+    beta = beta + 13
+    alpha = alpha + beta
+    alpha
+}

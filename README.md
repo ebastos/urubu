@@ -159,7 +159,7 @@ actually got worse, request historical checks explicitly:
 
 ```sh
 ./urubu diff HEAD~1 --compare
-./urubu diff HEAD~1 --select H001,H002,H003,H008,H009,H011 --fail-on warning
+./urubu diff HEAD~1 --select H001,H002,H003,H008,H009,H010,H011,H016 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
@@ -189,6 +189,14 @@ and newly introduced dependency cycles, canonicalizes cycle membership and
 reports project-relative module names. Existing edges/cycles and excluded
 endpoints are not findings. See [boundary history](docs/boundary-history.md).
 
+H010 reports identifier-normalized clone growth, subtracting growth already
+covered by exact H002 so the same copies are not reported twice. H016 is
+informational: it reports previously identical routines that now differ but
+retain at least 70% shared five-token logic. Both use the H002 source
+inventory, skip ambiguous identities and include concrete related locations.
+See [clone history](docs/clone-history.md). H016 does not fail warning or
+error gates; use `--fail-on info` to gate on it.
+
 `urubu review [PATH] [--base REV]` is the focused historical-regression
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a
 warning gate unless `--fail-on` is explicit. Unlike ordinary `diff`, review
@@ -196,6 +204,9 @@ also analyzes nonignored untracked Blood source files. Ignored files, hidden
 paths, symlinks, manifests and build output remain excluded. Review reports
 only historical findings, never ordinary findings or growth metrics, and
 exits 2 when the base cannot be resolved or no historical rule is enabled.
+Project policy, rule selection, inline suppressions and baselines still apply.
+Review never stages files or writes the Git index; use a full `check` when
+untracked files also need ordinary checks.
 
 Formats: human, JSON, SARIF 2.1.0, Markdown and standalone HTML. For automation
 use `--format json`: the v1 object has schema_version, count and findings.

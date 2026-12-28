@@ -45,6 +45,8 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API.")
     rules.insert("H008", "Production-reachable definition is now reachable only from tests. Check for a removed production caller. Requires explicit selection and a revision.")
     rules.insert("H009", "New function cyclomatic complexity exceeds the configured C001 limit. Skip matched names, same-name moves and ambiguous symbols. Requires explicit selection and a revision.")
+    rules.insert("H010", "Identifier-normalized clone group gained redundant copies beyond exact H002 growth. Check for shared logic. Requires explicit selection and a revision.")
+    rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Requires explicit selection and a revision.")
     rules.insert("H011", "Newly introduced forbidden dependency or dependency cycle. Compare architecture graphs. Requires explicit selection and a revision.")
     rules
 }

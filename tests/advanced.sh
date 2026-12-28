@@ -47,6 +47,15 @@ findings() {
                 assert.match(f.symbol, /(^|\.)tested_live$/);
                 assert.deepEqual([f.actual, f.limit, f.severity], [0, 0, "warning"]);
             }
+            if (f.rule === "H010") {
+                assert.deepEqual([f.path, f.symbol, f.actual], ["main.blood", "copy", 1]);
+                assert.match(f.message, /Related: .*seed/);
+            }
+            if (f.rule === "H016") {
+                assert.deepEqual([f.path, f.symbol, f.severity], ["a_stable.blood", "first", "info"]);
+                assert.ok(f.actual >= 70);
+                assert.match(f.message, /main\.blood:\d+ \(second\)/);
+            }
         }
     ' "$@" <"$tmp/out"
 }
@@ -385,7 +394,32 @@ EOF
     expect 2 review "$app" --base A..B
 }
 
-if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries; fi
+clone_history_rules() {
+    local app="$tmp/clone history" before
+    mkdir "$app"
+    cp tests/package.txt "$app/package.blood"
+    cp "$fixtures/clone_stable.txt" "$app/a_stable.blood"
+    cp "$fixtures/clone_before.txt" "$app/main.blood"
+    printf '%s\n' '{"rules":{"R001":{"max":20}}}' >"$app/urubu.json"
+    git init -q "$app"
+    git -C "$app" add package.blood urubu.json a_stable.blood main.blood
+    before=$(snapshot "$app")
+    cp "$fixtures/clone_after.txt" "$app/main.blood"
+    git -C "$app" add main.blood
+    expect 1 diff "$before" "$app" --select H010,H016 --fail-on info
+    findings H010 H016
+    expect 1 review "$app" --base "$before" --select H010,H016 --fail-on info
+    findings H010 H016
+    # H016 is informational: it is visible but does not fail a warning gate.
+    expect 0 diff "$before" "$app" --select H016 --fail-on warning
+    findings H016
+    cp tests/broken.txt "$app/main.blood"
+    expect 2 diff "$before" "$app" --select H010,H016 --fail-on never
+    cmp tests/broken.txt "$app/main.blood"
+    cp "$fixtures/clone_after.txt" "$app/main.blood"
+}
+
+if (( $# == 0 )); then set -- reachability dependencies source history review added-complexity boundaries clone_history; fi
 for area in "$@"; do
     case "$area" in
         reachability) reachability ;;
@@ -395,6 +429,7 @@ for area in "$@"; do
         review) review_regressions; review_untracked_clones; review_policy_and_errors ;;
         added-complexity) added_complexity ;;
         boundaries) boundary_history ;;
+        clone_history) clone_history_rules ;;
         *) echo "unknown test area: $area" >&2; exit 2 ;;
     esac
     echo "Advanced checks passed: $area"

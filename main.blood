@@ -15,11 +15,11 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --select IDS          Comma-separated rule IDs or family prefixes
   --ignore IDS          Exclude rules or families
   --severity LEVEL      Minimum level: info, warning or error
-  --fail-on LEVEL       Gate: info, warning, error (default) or never
+  --fail-on LEVEL       Gate: info, warning, error or never (error; review: warning)
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008,H009,H011 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H011,H016 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --quiet, -q           Suppress stdout
   --no-color            Plain text (default)
@@ -84,12 +84,12 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
 }
 
 priv fn indirect_regression(rule: str) -> bool {
-    rule == "H003" || rule == "H008" || rule == "H011"
+    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H016"
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
-    // Removing a caller or changing an architectural edge can implicate an
-    // unchanged file/module; H011 reports the graph change, not a diff hunk.
+    // Removing a caller or changing one clone can implicate an unchanged
+    // file/module; these rules report relationships, not diff hunks.
     if indirect_regression(f.rule) { return true }
     if paths.contains(f.path) { return true }
     if f.rule == "A001" {

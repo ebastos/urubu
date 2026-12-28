@@ -1,6 +1,6 @@
 # Urubu 0.2.4 rule guide
 
-`urubu rules` lists the 44 implemented checks. Numeric limits below are
+`urubu rules` lists the 46 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -119,10 +119,12 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
 | H011 | Newly introduced forbidden dependency or dependency cycle under the same policy. | Compare validated old/current compiler module graphs. Existing edges or canonical cycles are not new; exclusions apply to every endpoint/member. |
+| H010 | A normalized clone group gains redundant copies beyond exact H002 growth. | Compare the H002 source inventory; identifiers are numbered by first use, exact growth is subtracted, and ambiguous identities are skipped. |
+| H016 | Previously identical routines now differ but retain at least 70% five-token Dice similarity. | Informational. Bounded matching with concrete related locations; ambiguous identities are skipped. |
 
 Use `hotspots` for churn and `diff REV` for growth. A normal check does not
 require Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
-H009 or H011 with a revision. H002 measures max(group size minus one, zero), not a count
+H009, H010, H011 or H016 with a revision. H002 measures max(group size minus one, zero), not a count
 of R001 messages. H001 skips added and ambiguous symbols rather than assuming
 zero prior complexity. H008 requires a prior outline definition in an explicit
 executable and absence from both the old dead and test-only inventories; a
@@ -135,7 +137,8 @@ path-scoped, so a rename to a new symbol can look new even though a same-name
 file move cannot. H009 uses the C001 maximum and has no independent max
 setting; its severity can be configured. H011 uses compiler module names,
 canonicalizes cycle membership and never reports absolute or parent-traversing
-paths. These checks do not infer semantic equivalence.
+paths. H010 and H016 use the same source inventory as H002; H016 is an
+informational heuristic. These checks do not infer semantic equivalence.
 
 ### Comparison limits
 
@@ -158,7 +161,7 @@ Unsupported evidence is an analysis error, not a clean result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003/H008/H009/H011 family as `diff --compare`) against one base
+rules (the same H001-H003/H008-H011/H016 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean

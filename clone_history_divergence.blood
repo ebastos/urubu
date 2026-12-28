@@ -1,0 +1,116 @@
+namespace urubu
+
+/// An old exact-clone group selected for bounded divergence matching.
+struct CloneCandidateGroup {
+    identities: Vec<str> = []
+}
+
+struct CloneDivergenceChoice {
+    anchor: u64 = 0
+    best: u64 = 0
+    related: Vec<str> = []
+    count: u64 = 0
+}
+
+/// Choose old exact groups for H016 before the current scan. Bounds keep a
+/// large clone family from causing quadratic matching or unbounded storage.
+fn clone_history_prepare(mut history: CloneHistory) {
+    if !history.enabled { return }
+    let ids: Map<str, u64> = Map.new()
+    let members: Vec<Vec<str>> = []
+    for i in 0..history.old.len() {
+        let occurrence = history.old.get_view(i) ?? continue
+        if !clone_history_usable(history, occurrence.identity) { continue }
+        let id = ids.lookup(occurrence.exact) ?? ids.len()
+        if id == ids.len() {
+            ids.insert(occurrence.exact.clone(), id)
+            members.push([])
+        }
+        members[id].push(occurrence.identity.clone())
+    }
+    let selected: u64 = 0
+    for id in 0..members.len() {
+        if selected >= 32 { break }
+        if members[id].len() < 2 { continue }
+        let group = CloneCandidateGroup {}
+        for i in 0..members[id].len() {
+            if group.identities.len() >= 8 { break }
+            let identity = members[id][i].clone()
+            group.identities.push(identity.clone())
+            let _ = history.similarity_identities.insert(identity)
+        }
+        history.candidates.push(move group)
+        selected += 1
+    }
+}
+
+fn clone_history_relations(history: CloneHistory, members: Vec<u64>, i: u64) -> CloneDivergenceChoice {
+    let choice = CloneDivergenceChoice {}
+    let a = history.current.get_view(members[i]) ?? return choice
+    if a.grams.is_empty() { return choice }
+    for j in 0..members.len() {
+        if i == j { continue }
+        let b = history.current.get_view(members[j]) ?? continue
+        if b.grams.is_empty() || a.exact == b.exact { continue }
+        let score = clone_similarity(a.grams.view_of(), b.grams.view_of())
+        if score < 70 { continue }
+        choice.count += 1
+        if score > choice.best { choice.best = score }
+        if choice.related.len() < 4 {
+            choice.related.push("${clone_history_location(b)} $score%")
+        }
+    }
+    choice
+}
+
+fn clone_history_best_relation(history: CloneHistory, members: Vec<u64>) -> CloneDivergenceChoice {
+    let best = CloneDivergenceChoice {}
+    for i in 0..members.len() {
+        let choice = clone_history_relations(history, members, i)
+        if choice.count > best.count || (choice.count == best.count && choice.count > 0 && choice.best > best.best) {
+            best.anchor = members[i]
+            best.best = choice.best
+            best.related = move choice.related
+            best.count = choice.count
+        }
+    }
+    best
+}
+
+fn clone_history_candidate(history: CloneHistory, candidate: CloneCandidateGroup,
+    current_by_identity: Map<str, u64>, mut out: Vec<Finding>) {
+    let members: Vec<u64> = []
+    for identity in candidate.identities {
+        if !clone_history_usable(history, identity) { continue }
+        let index = current_by_identity.lookup(identity) ?? continue
+        members.push(index)
+    }
+    if members.len() < 2 { return }
+    let exacts: Set<str> = Set.new()
+    for index in members {
+        let occurrence = history.current.get_view(index) ?? continue
+        let _ = exacts.insert(occurrence.exact.clone())
+    }
+    if exacts.len() < 2 { return }
+    let best = clone_history_best_relation(history, members)
+    if best.count == 0 { return }
+    let at = history.current.get_view(best.anchor) ?? return
+    let message = "Previously identical copies now differ; ${best.best}% shared five-token logic remains. Related: ${std.text.join(best.related, ", ")}."
+    out.push(Finding { rule: "H016", path: at.path.clone(), line: at.line, column: at.column,
+        symbol: at.name.clone(), message: move message, severity: "info", actual: best.best, limit: 0 })
+}
+
+/// H016: previously identical routines that now differ but still share
+/// substantial five-token logic. Informational; bounded to selected groups.
+fn clone_history_divergence(history: CloneHistory, mut out: Vec<Finding>) {
+    let current_by_identity: Map<str, u64> = Map.new()
+    for i in 0..history.current.len() {
+        let occurrence = history.current.get_view(i) ?? continue
+        if clone_history_usable(history, occurrence.identity) {
+            current_by_identity.insert(occurrence.identity.clone(), i)
+        }
+    }
+    for candidate in history.candidates {
+        clone_history_candidate(history, candidate, current_by_identity, mut out)
+    }
+}

@@ -3,7 +3,7 @@ namespace urubu
 /// Historical regression IDs supported by diff --compare and review.
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
-    let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H011"]
+    let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H011", "H016"]
     ids
 }
 
@@ -46,15 +46,8 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
         mut previous_graph, mut changes)
     if !issue.is_empty() { return issue }
     compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
-    if rules.contains("H002") {
-        let groups = ComparisonClones {}
-        let old = comparison_inventory(previous_root, true, scope, policy, mut groups)
-        if !old.is_empty() { return "historical source evidence unavailable: $old" }
-        let current = comparison_inventory(root, false, scope, policy, mut groups)
-        if !current.is_empty() { return current }
-        let problem = comparison_duplicates(groups, mut changes)
-        if !problem.is_empty() { return problem }
-    }
+    let clones = compare_clone_history(root, previous_root, scope, policy, rules, mut changes)
+    if !clones.is_empty() { return clones }
     for change in changes { findings.push(change.clone()) }
     ""
 }

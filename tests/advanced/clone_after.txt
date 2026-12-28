@@ -1,0 +1,27 @@
+namespace fixture
+
+fn second(x: u64) -> u64 {
+    let a = x * 2
+    let b = a + 3
+    a = a - b
+    b = b * x
+    a = a - b
+    b = b + 7
+    a = a + b
+    a
+}
+
+fn copy(x: u64) -> u64 {
+    let renamed_a = x * 4
+    let renamed_b = renamed_a + 11
+    renamed_a = renamed_a + renamed_b
+    renamed_b = renamed_b * x
+    renamed_a = renamed_a - renamed_b
+    renamed_b = renamed_b + 13
+    renamed_a = renamed_a + renamed_b
+    renamed_a
+}
+
+pub fn main() {
+    if first(second(seed(3))) > 0 { return }
+}
