@@ -176,12 +176,25 @@ priv fn validate_command(opts: Cli) -> str {
     check_destination(opts)
 }
 
+// Historical rules that require an immutable revision and old evidence.
+// H004/H005 are churn metrics and H006/H007 growth metrics; selecting the H
+// family alone must not request a historical compiler build.
+fn historical_rule_ids() -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in ["H001", "H002", "H003", "H008"] { ids.push(id.clone()) }
+    ids
+}
+
+priv fn historical_rule(id: str) -> bool {
+    historical_rule_ids().contains(id)
+}
+
 // Selecting a family, including H or *, must not implicitly request an old scan.
 priv fn comparison_ids(opts: Cli) -> Vec<str> {
     let ids: Vec<str> = []
     for token in opts.select.split(",") {
         let id = std.text.ascii_upper_str(token.trim())
-        if id == "H001" || id == "H002" || id == "H003" { ids.push(move id) }
+        if historical_rule(id) { ids.push(move id) }
     }
     ids
 }
@@ -199,13 +212,13 @@ priv fn validate_comparison(opts: Cli) -> str {
 priv fn comparison_rules(opts: Cli, policy: Policy) -> Result<Vec<str>, str> {
     let requested = comparison_ids(opts)
     let rules: Vec<str> = []
-    for id in ["H001", "H002", "H003"] {
+    for id in historical_rule_ids() {
         if (opts.compare || requested.contains(id)) && matches_rule(policy, id) {
             rules.push(id.clone())
         }
     }
     if rules.is_empty() && (opts.compare || !requested.is_empty()) {
-        return .Err("historical comparison requires at least one enabled rule from H001, H002, H003")
+        return .Err("historical comparison requires at least one enabled rule from H001, H002, H003, H008")
     }
     .Ok(move rules)
 }

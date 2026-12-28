@@ -42,6 +42,11 @@ findings() {
                 assert.equal(f.path, "stable.blood");
                 assert.match(f.symbol, /(^|\.)formerly_live$/);
             }
+            if (f.rule === "H008") {
+                assert.equal(f.path, "stable.blood");
+                assert.match(f.symbol, /(^|\.)tested_live$/);
+                assert.deepEqual([f.actual, f.limit, f.severity], [0, 0, "warning"]);
+            }
         }
     ' "$@" <"$tmp/out"
 }
@@ -100,15 +105,16 @@ snapshot() {
 }
 
 history_rules() {
-    local app="$tmp/history comparison" rules=H001,H002,H003 bad linked before after
+    local app="$tmp/history comparison" rules=H001,H002,H003,H008 bad linked before after
     local -x TMPDIR="$tmp/scratch"
     mkdir "$TMPDIR"
     unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
     git init -q "$app"
     cp tests/package.txt "$app/package.blood"
     cp "$fixtures/stable.txt" "$app/stable.blood"
+    cp "$fixtures/tested_tests.txt" "$app/tested_tests.blood"
     cp tests/broken.txt "$app/main.blood"
-    git -C "$app" add package.blood main.blood stable.blood
+    git -C "$app" add package.blood main.blood stable.blood tested_tests.blood
     bad=$(snapshot "$app")
     cp "$fixtures/before.txt" "$app/main.blood"
     git -C "$app" add main.blood
@@ -123,7 +129,7 @@ history_rules() {
 
     # New copy sorts before the original; the newly dead function did not move.
     expect 1 diff "$before" "$app" --select "$rules" --fail-on info
-    findings H001 H002 H003
+    findings H001 H002 H003 H008
     expect 0 baseline create "$app" --changed-since "$before" --select "$rules" -o "$tmp/debt.json"
     expect 0 diff "$before" "$app" --select "$rules" --baseline "$tmp/debt.json" --fail-on info
     findings

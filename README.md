@@ -78,7 +78,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `stats` | Show collected threshold metrics, including nonviolations. Not a quality gate or a complete symbol inventory. |
 | `hotspots` | Churn and churn weighted by complexity for tracked files. |
 | `diff REV [PATH]` | Findings in tracked files changed since REV, plus growth metrics. Equivalent to `check --changed-since REV`. |
-| `diff REV [PATH] --compare` | Also compare complexity, exact duplication and dead code with the old tree. |
+| `diff REV [PATH] --compare` | Also compare complexity, exact duplication and reachability with the old tree. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Run a scan with the same gates and format options as check. |
 | `init [PATH]` | Create a minimal urubu.json without replacing an existing file. |
@@ -158,18 +158,19 @@ actually got worse, request historical checks explicitly:
 
 ```sh
 ./urubu diff HEAD~1 --compare
-./urubu diff HEAD~1 --select H001,H002,H003 --fail-on warning
+./urubu diff HEAD~1 --select H001,H002,H003,H008 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
 Use the second command for **only regressions**. The first also reports
 ordinary findings. Selecting H alone does not reconstruct history. H003
-can report an unchanged file if its last caller was removed elsewhere.
-Use the same policy for both sides. Stage new files to include them.
+and H008 can report an unchanged file if its last production caller was
+removed elsewhere. Use the same policy for both sides. Stage new files to
+include them.
 
 Urubu reads one Git tree into a private temporary directory without
-checking it out or running the target application. H001 and H003 request
-frozen compiler reports using an isolated historical store. H002 alone
+checking it out or running the target application. H001, H003 and H008
+request frozen compiler reports using an isolated historical store. H002 alone
 reads historical tokens without typechecking them. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
@@ -195,8 +196,8 @@ the index to a temporary directory, runs Blood check, lint and unit tests,
 then builds Urubu from that snapshot. Unstaged edits stay out of the checks.
 Blood may update its compiler store.
 
-The staged build runs `urubu diff HEAD . --select H001,H002,H003 --fail-on warning`.
-New complexity, exact duplication or dead-code regressions block the commit,
+The staged build runs `urubu diff HEAD . --select H001,H002,H003,H008 --fail-on warning`.
+New complexity, exact duplication or reachability regressions block the commit,
 as do failed checks or incomplete analysis. Existing warnings alone do not.
 The first commit has no comparison base, so it uses `urubu check .` instead.
 To restore Git's default hook lookup, run `git config --local --unset core.hooksPath`.

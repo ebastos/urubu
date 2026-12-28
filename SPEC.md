@@ -63,7 +63,7 @@ and real evidence. A missing fact is not zero.
 | A004–A007 | Coupling, forbidden dependency edges, depth and disconnected modules from a complete graph. |
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
-| H001–H007 | Compare like-for-like revisions for complexity, duplication, new dead code, churn, churn combined with complexity, size and public API growth. |
+| H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
 
 ## Policy and regression tests
 

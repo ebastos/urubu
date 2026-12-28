@@ -1,6 +1,7 @@
 namespace fixture
 
 fn formerly_live() -> i64 { 9 }
+fn tested_live() -> i64 { 11 }
 fn existing_debt() -> i64 { 10 }
 
 fn original(x: i64) -> i64 {

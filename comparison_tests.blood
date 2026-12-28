@@ -149,6 +149,81 @@ test "comparison: H003 lost caller in unchanged file, new definition, preexistin
     }
 }
 
+test "comparison: H008 needs prior production reachability in both complete inventories" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(".//package.blood", r#"Package { entry: "demo.main" }"#)?
+        let scope = ComparisonScope {}
+        assert comparison_paths("same.blood\0", "", mut scope) == ""
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let previous: Vec<Finding> = []
+        for name in ["demo.live", "demo.tested", "demo.dead", "demo.library"] {
+            previous.push(comparison_fact("previous-definition", "same.blood", name, 1))
+        }
+        previous.push(comparison_fact("D002", "same.blood", "demo.tested", 0))
+        previous.push(comparison_fact("D001", "same.blood", "demo.dead", 0))
+        let lib = comparison_fact("previous-definition", "same.blood", "demo.library", 0)
+        previous.push(move lib)
+        let current: Vec<Finding> = []
+        for name in ["demo.live", "demo.tested", "demo.dead", "demo.library", "demo.added"] {
+            current.push(comparison_fact("D002", "same.blood", name, 0))
+        }
+        let rules: Vec<str> = ["H008"]
+        let out: Vec<Finding> = []
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.len() == 1 && out[0].rule == "H008" && out[0].path == "same.blood"
+        assert out[0].symbol == "demo.live" && out[0].line == 30
+        assert out[0].severity == "warning" && out[0].actual == 0 && out[0].limit == 0
+        assert out[0].message.contains("only from tests")
+    }
+}
+
+test "comparison: H008 omits ambiguous and library functions" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(".//package.blood", r#"Package { entry: "demo.main" }"#)?
+        let scope = ComparisonScope {}
+        assert comparison_paths("same.blood\0lib/mod.blood\0", "", mut scope) == ""
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let previous: Vec<Finding> = []
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.prior_duplicate", 1))
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.prior_duplicate", 1))
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.current_duplicate", 1))
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.overlap", 1))
+        previous.push(comparison_fact("previous-definition", "lib/mod.blood", "demo.library", 0))
+        let current: Vec<Finding> = []
+        current.push(comparison_fact("D002", "same.blood", "demo.prior_duplicate", 0))
+        current.push(comparison_fact("D002", "same.blood", "demo.current_duplicate", 0))
+        current.push(comparison_fact("D002", "same.blood", "demo.current_duplicate", 0))
+        current.push(comparison_fact("D001", "same.blood", "demo.overlap", 0))
+        current.push(comparison_fact("D002", "same.blood", "demo.overlap", 0))
+        current.push(comparison_fact("D002", "lib/mod.blood", "demo.library", 0))
+        let rules: Vec<str> = ["H008"]
+        let out: Vec<Finding> = []
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.is_empty()
+        std.sys.Fs.make_dir_all("/lib")?
+        std.sys.write_text("/lib/package.blood", r#"Package { name: "lib" }"#)?
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.is_empty()
+    }
+}
+
+test "comparison: H008 evidence leaves H003 transition behavior unchanged" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(".//package.blood", r#"Package { entry: "demo.main" }"#)?
+        let scope = ComparisonScope {}
+        assert comparison_paths("same.blood\0", "", mut scope) == ""
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let previous: Vec<Finding> = []
+        previous.push(comparison_fact("previous-definition", "same.blood", "demo.tested", 1))
+        previous.push(comparison_fact("D002", "same.blood", "demo.tested", 0))
+        let current: Vec<Finding> = [comparison_fact("D001", "same.blood", "demo.tested", 0)]
+        let rules: Vec<str> = ["H003"]
+        let out: Vec<Finding> = []
+        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        assert out.len() == 1 && out[0].rule == "H003"
+    }
+}
+
 test "comparison: H002 unchanged, moved, shrinking and growing exact groups" {
     let body = "fn f() { return 1 + 2 }"
     let groups = ComparisonClones {}

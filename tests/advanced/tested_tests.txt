@@ -1,0 +1,5 @@
+namespace fixture
+
+test "keeps a function reachable only from tests" {
+    assert tested_live() == 11
+}

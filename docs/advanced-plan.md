@@ -61,7 +61,7 @@ Keep heuristics informational. Never suggest that a deletion is proven safe.
 
 ## Historical comparison
 
-Require explicit selection of H001, H002 or H003 and a revision for full
+Require explicit selection of H001, H002, H003 or H008 and a revision for full
 comparison. Preserve ordinary diff and H006/H007 without a historical build.
 Resolve one immutable Git tree for diff. Read regular source, manifests and
 required lock data from Git objects into an exclusively created temporary
@@ -84,6 +84,12 @@ is unavailable. Do not present a changed file as a regression by itself.
   definition inventories, distinguishing new definitions from lost callers.
   Retain newly dead definitions in unchanged files. Test caller removal,
   added dead code, pre-existing debt and library exclusions.
+* **H008, production reachability lost to tests.** Compare both complete
+  compiler reachability inventories for an explicit executable. Require the
+  definition in the prior outline and absent from both prior dead and
+  test-only sets, then present only in current test-only evidence. Omit
+  added, ambiguous and library definitions. Retain transitions in unchanged
+  files when the last production caller is removed elsewhere.
 
 ## Review gates
 

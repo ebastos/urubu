@@ -5,7 +5,7 @@ priv fn compare_snapshot(root: str, previous_root: str, policy: Policy, rules: V
     let identity = comparison_identity(root, previous_root, scope)
     if !identity.is_empty() { return identity }
     let changes: Vec<Finding> = []
-    if rules.contains("H001") || rules.contains("H003") {
+    if rules.contains("H001") || rules.contains("H003") || rules.contains("H008") {
         let previous: Vec<Finding> = []
         let issue = collect_previous(previous_root, mut previous)
         if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }

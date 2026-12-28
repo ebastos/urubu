@@ -1,6 +1,6 @@
 # Urubu 0.2.4 rule guide
 
-`urubu rules` lists the 41 implemented checks. Numeric limits below are
+`urubu rules` lists the 42 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -116,12 +116,18 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H005 | Touches times peak current function complexity exceeds 100. | Same history, when a compiler metric is available. |
 | H006 | Net growth exceeds 100 physical lines. | Current tracked file compared with one revision, with rename detection. |
 | H007 | Net growth exceeds five explicitly public declarations. | Lexical pub fn, struct, enum, const, type, trait and effect declarations. |
+| H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 
 Use `hotspots` for churn and `diff REV` for growth. A normal check does not
-require Git. Use `diff REV --compare` or explicitly select H001, H002 or H003
+require Git. Use `diff REV --compare` or explicitly select H001, H002, H003 or H008
 with a revision. H002 measures max(group size minus one, zero), not a count
 of R001 messages. H001 skips added and ambiguous symbols rather than assuming
-zero prior complexity. These checks do not infer semantic equivalence.
+zero prior complexity. H008 requires a prior outline definition in an explicit
+executable and absence from both the old dead and test-only inventories; a
+prior test-only or dead definition is not a production-reachability
+regression. H003 and H008 can report a definition in an unchanged file when
+its last production caller is removed elsewhere. These checks do not infer
+semantic equivalence.
 
 ### Comparison limits
 
