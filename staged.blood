@@ -228,32 +228,38 @@ fn staged_scope(root: str, tree: str, paths: [str], mut scope: ComparisonScope) 
     }
 }
 
+priv fn staged_prepare_scope(root: str, tree: str, policy: Policy, paths: [str])
+    -> Result<ComparisonScope, str> needs { std.sys.Process } {
+    if !snapshot_oid(tree) { return .Err("comparison requires a resolved Git tree") }
+    let scope = ComparisonScope {}
+    let problem = staged_scope(root, tree, paths, mut scope)
+    if !problem.is_empty() { return .Err(problem) }
+    comparison_exclusions(policy, mut scope)
+    .Ok(move scope)
+}
+
 /// Compare the staged snapshot against one base tree. Git reads stay rooted
 /// in the original repository; only source and compiler reads use the index.
 pub fn compare_staged(root: str, staged_root: str, tree: str, policy: Policy, rules: Vec<str>,
     index: StagedIndex, config_path: str, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() { return "" }
-    if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
-    let scope = ComparisonScope {}
-    let problem = staged_scope(root, tree, index.paths.view_of(), mut scope)
-    if !problem.is_empty() { return problem }
-    comparison_exclusions(policy, mut scope)
+    let scope = match staged_prepare_scope(root, tree, policy, index.paths.view_of()) {
+        .Err(reason) => return reason,
+        .Ok(prepared) => prepared,
+    }
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
         .Ok(previous) => {
-            let issue = compare_snapshot(staged_root, previous.root, config_path, policy, rules, scope,
-                mut current_graph, mut findings)
-            let cleanup = snapshot_close(move previous)
-            if cleanup.is_empty() { return issue }
-            if issue.is_empty() { return cleanup }
-            "$issue; $cleanup"
+            let issue = compare_snapshot_with(staged_root, previous.root, config_path, policy, rules,
+                scope, mut current_graph, mut findings, .None)
+            snapshot_finish(move previous, issue)
         },
     }
 }
 
-fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedIndex)
-    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn cli_staged_plan(opts: Cli, policy: Policy, staged_root: str)
+    -> Result<(str, Vec<str>, str), str> needs { std.sys.Process } {
     let tree = match history_tree(opts.root, opts.revision, true) {
         .Err(e) => return .Err(e),
         .Ok(oid) => oid,
@@ -262,21 +268,76 @@ fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedI
         .Err(e) => return .Err(e),
         .Ok(planned) => planned,
     }
+    let config_path = if opts.config != "" { opts.config.clone() } else { std.path.join(staged_root, "urubu.json") }
+    .Ok((move tree, move rules, move config_path))
+}
+
+priv fn cli_staged_finalize(staged_root: str, rules: Vec<str>, mut raw: Vec<Finding>)
+    -> Vec<Finding> needs { std.sys.Fs } {
+    raw.retain { f => rules.contains(f.rule) }
+    suppress_findings(staged_root, raw)
+}
+
+priv fn cli_staged_review_sequential(opts: Cli, policy: Policy, staged_root: str, tree: str,
+    rules: Vec<str>, index: StagedIndex, config_path: str) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
     let problem = collect_staged_graph(staged_root, policy, "H", mut raw, mut current_graph)
     current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
-    let config_path = if opts.config != "" { opts.config.clone() } else { std.path.join(staged_root, "urubu.json") }
     let compared = compare_staged(opts.root, staged_root, tree, policy, rules, index,
         config_path, mut current_graph, mut raw)
     if compared != "" { return .Err(compared) }
-    raw.retain { f => rules.contains(f.rule) }
-    .Ok(suppress_findings(staged_root, raw))
+    .Ok(move raw)
 }
 
-priv fn cli_staged_body(opts: Cli, staged_root: str, index: StagedIndex) -> Result<u8, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+priv fn cli_staged_review_seq(opts: Cli, policy: Policy, staged_root: str, index: StagedIndex)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let (tree, rules, config_path) = match cli_staged_plan(opts, policy, staged_root) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    let raw = match cli_staged_review_sequential(opts, policy, staged_root, tree, rules, index, config_path) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    .Ok(cli_staged_finalize(staged_root, rules, mut raw))
+}
+
+fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedIndex)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let (tree, rules, config_path) = match cli_staged_plan(opts, policy, staged_root) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    let raw = if rules.is_empty() || !snapshot_oid(tree) || !compiler_history_requested(rules) {
+        match cli_staged_review_sequential(opts, policy, staged_root, tree, rules, index, config_path) {
+            .Err(e) => return .Err(e),
+            .Ok(v) => v,
+        }
+    } else {
+        let staged_mode = match resolved_compiler_mode(
+            compiler_live_mode(policy, "H", CompilerMode { compare: true, isolated: true })
+        ) {
+            .Err(e) => return .Err(e),
+            .Ok(m) => m,
+        }
+        let scope_res = staged_prepare_scope(opts.root, tree, policy, index.paths.view_of())
+        let spec = ParallelCompareSpec {
+            repo_root: opts.root.clone(), current_root: staged_root.clone(),
+            tree: tree.clone(), config_path: config_path.clone(),
+        }
+        match compare_with_live_parallel(spec, policy, rules, scope_res, staged_mode) {
+            .Err(e) => return .Err(e),
+            .Ok(v) => v,
+        }
+    }
+    .Ok(cli_staged_finalize(staged_root, rules, mut raw))
+}
+
+priv fn cli_staged_inputs(opts: Cli, staged_root: str) -> Result<(Policy, str), str>
+    needs { std.sys.Fs } {
     try {
         let config = if opts.config != "" { opts.config.clone() } else { std.path.join(staged_root, "urubu.json") }
         let policy = match cli_policy(opts, config)? {
@@ -288,31 +349,29 @@ priv fn cli_staged_body(opts: Cli, staged_root: str, index: StagedIndex) -> Resu
             baseline = std.sys.Fs.read_text(opts.baseline)?
             if baseline.trim().is_empty() { return .Err("empty baseline: ${opts.baseline}") }
         }
-        let findings = match cli_staged_review(opts, policy, staged_root, index) {
-            .Err(e) => return .Err(e),
-            .Ok(v) => v,
-        }
-        .Ok(cli_report(opts, policy, findings, baseline, true)?)
+        .Ok((move policy, move baseline))
     } catch {
         std.sys.IoError { path, kind } => .Err("I/O failure: $path ($kind)"),
         std.Malformed { .. } => .Err("expected UTF-8 input"),
     }
 }
 
-/// Review the exact stage-zero index: policy, sources and compiler evidence.
-/// The working tree is never read for analysis and Git is never asked to
-/// check out files or run filters.
-pub fn cli_staged_scan(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
-    let index = match staged_inventory(opts.root) {
-        .Err(e) => return cli_error(e),
+priv fn cli_staged_emit_report(opts: Cli, policy: Policy, baseline: str,
+    move found: Result<Vec<Finding>, str>) -> Result<u8, str>
+    needs { std.sys.Fs, std.sys.Stdio } {
+    let findings = match found {
+        .Err(e) => return .Err(e),
         .Ok(v) => v,
     }
-    let snap = match staged_open(opts.root, index.files.view_of()) {
-        .Err(e) => return cli_error(e),
-        .Ok(s) => s,
+    try {
+        .Ok(cli_report(opts, policy, findings, baseline, true)?)
+    } catch {
+        std.sys.IoError { path, kind } => .Err("I/O failure: $path ($kind)"),
     }
-    let root = snap.root.clone()
-    let result = cli_staged_body(opts, root, index)
+}
+
+priv fn cli_staged_finish(move snap: Snapshot, result: Result<u8, str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } {
     let cleanup = snapshot_close(move snap)
     if cleanup.is_empty() {
         return match result {
@@ -325,4 +384,61 @@ pub fn cli_staged_scan(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std
         .Err(e) => "$e; $cleanup",
     }
     cli_error(message)
+}
+
+priv linear struct StagedSession {
+    snap: Snapshot,
+    index: StagedIndex,
+    policy: Policy,
+    baseline: str,
+}
+
+priv fn cli_staged_open_session(opts: Cli) -> Result<StagedSession, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let index = match staged_inventory(opts.root) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    let snap = match staged_open(opts.root, index.files.view_of()) {
+        .Err(e) => return .Err(e),
+        .Ok(s) => s,
+    }
+    match cli_staged_inputs(opts, snap.root) {
+        .Err(e) => .Err(snapshot_finish(move snap, e)),
+        .Ok((policy, baseline)) => .Ok(StagedSession {
+            snap: move snap, index: move index, policy: move policy, baseline: move baseline,
+        }),
+    }
+}
+
+priv fn cli_staged_open_printed(opts: Cli) -> Option<StagedSession>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    match cli_staged_open_session(opts) {
+        .Err(e) => { let _ = cli_error(e); .None },
+        .Ok(s) => .Some(move s),
+    }
+}
+
+priv fn cli_staged_done(opts: Cli, move s: StagedSession,
+    move found: Result<Vec<Finding>, str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let StagedSession { snap, index, policy, baseline } = s
+    let _ = index
+    let result = cli_staged_emit_report(opts, policy, baseline, move found)
+    cli_staged_finish(move snap, result)
+}
+
+fn cli_staged_scan_parallel(opts: Cli) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
+    let .Some(s) = cli_staged_open_printed(opts) else { return 2 }
+    let found = cli_staged_review(opts, s.policy, s.snap.root, s.index)
+    cli_staged_done(opts, move s, move found)
+}
+
+/// Review the exact stage-zero index: policy, sources and compiler evidence.
+/// The working tree is never read for analysis and Git is never asked to
+/// check out files or run filters.
+pub fn cli_staged_scan(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    let .Some(s) = cli_staged_open_printed(opts) else { return 2 }
+    let found = cli_staged_review_seq(opts, s.policy, s.snap.root, s.index)
+    cli_staged_done(opts, move s, move found)
 }

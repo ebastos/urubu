@@ -383,7 +383,7 @@ fn verify_command_problem(opts: Cli) -> str {
 }
 
 fn cli_selected(opts: Cli, policy: Policy, config_path: str, config_text: str, baseline: str)
-    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
     if opts.command == "review" && opts.save != "" {
         return review_save(opts, policy, config_path, config_text, baseline)
     }

@@ -167,12 +167,16 @@ pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: b
     compiler_collect(root, compiler_mode_for(policy, family, compare, false), mut findings, mut evidence)
 }
 
+fn compiler_live_mode(policy: Policy, family: str, mode: CompilerMode) -> CompilerMode {
+    let resolved = compiler_mode_for(policy, family, mode.compare, mode.isolated)
+    resolved.read_only_store = mode.read_only_store
+    resolved
+}
+
 fn collect_selected_mode(root: str, policy: Policy, family: str, mode: CompilerMode,
     mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let resolved = compiler_mode_for(policy, family, mode.compare, mode.isolated)
-    resolved.read_only_store = mode.read_only_store
-    compiler_collect(root, resolved, mut findings, mut evidence)
+    compiler_collect(root, compiler_live_mode(policy, family, mode), mut findings, mut evidence)
 }
 
 /// Current compiler evidence for an index snapshot. Its store is inside the
@@ -212,11 +216,14 @@ fn compiler_reports(root: str, mode: CompilerMode) -> Result<(str, str), str>
     .Ok((graph.stdout, lint.stdout))
 }
 
-priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let mode = match resolved_compiler_mode(options) {
-        .Ok(resolved) => resolved,
-        .Err(reason) => return reason,
-    }
+struct CollectedCompiler {
+    issue: str,
+    findings: Vec<Finding>,
+    graph: CompilerGraph,
+}
+
+fn compiler_collect_resolved(root: str, mode: CompilerMode, mut findings: Vec<Finding>,
+    mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process } {
     try {
         let reports = compiler_reports(root, mode)?
         let (graph, lint) = match reports {
@@ -227,6 +234,22 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
     } catch {
         std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",
     }
+}
+
+fn collect_resolved_bundle(root: str, mode: CompilerMode) -> CollectedCompiler
+    needs { std.sys.Fs, std.sys.Process } {
+    let findings: Vec<Finding> = []
+    let graph = CompilerGraph {}
+    let issue = compiler_collect_resolved(root, mode, mut findings, mut graph)
+    CollectedCompiler { issue: issue, findings: move findings, graph: move graph }
+}
+
+priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let mode = match resolved_compiler_mode(options) {
+        .Ok(resolved) => resolved,
+        .Err(reason) => return reason,
+    }
+    compiler_collect_resolved(root, mode, mut findings, mut evidence)
 }
 
 // Validate both reports before emitting any evidence, including in historical mode.

@@ -71,3 +71,11 @@ test "review self-audit plan includes H015 only when the old policy enabled it" 
     }
     assert review_plan(ignored, false).is_err()
 }
+
+test "review live compiler mode uses family H so D003 and D006 are skipped" {
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let review_mode = compiler_live_mode(policy, "H", CompilerMode { compare: true })
+    assert review_mode.compare && !review_mode.chains && !review_mode.dependencies
+    let full_mode = compiler_live_mode(policy, "", CompilerMode { compare: true })
+    assert full_mode.compare && full_mode.chains && full_mode.dependencies
+}

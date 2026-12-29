@@ -227,7 +227,8 @@ effect/failure sets and public declarations. H017 compares package `caps` and
 `test_caps` without treating an omitted `caps` field as an empty one. See
 [historical contract checks](docs/contracts.md) for matching, ambiguity and
 capability semantics. Use the same policy for both sides. Stage new files to
-include them.
+include them. When compiler-backed regressions are requested, the live compiler
+and isolated base-tree compiler may run concurrently on separate stores.
 
 Urubu reads one Git tree into a private temporary directory without
 checking it out or running the target application. H001, H003, H008, H009,
@@ -415,8 +416,9 @@ staged sources, `urubu.json`, suppression comments and compiler evidence. It
 never checks out files, runs filters, changes the index or reads unstaged edits
 or untracked files. Unmerged entries, symlinks/gitlinks and unsafe manifests are
 analysis errors. Grouped and `json-v2` coverage identify this as an index-only
-scope; unstaged and untracked files are never reported as included. See
-[docs/staged.md](docs/staged.md) for scope, limits and failure behavior.
+scope; unstaged and untracked files are never reported as included. The staged
+compiler and isolated base-tree compiler may run concurrently on separate
+stores. See [docs/staged.md](docs/staged.md) for scope, limits and failure behavior.
 
 ## Saved review verification
 

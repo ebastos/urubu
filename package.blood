@@ -3,6 +3,6 @@ Package {
     version: "0.3.0"
     src: "."
     entry: "urubu.main"
-    caps: [.Fs, .Process, .Stdio, .Env]
-    test_caps: [.Fs, .Process, .Stdio, .Env]
+    caps: [.Fs, .Process, .Stdio, .Env, .Scheduler]
+    test_caps: [.Fs, .Process, .Stdio, .Env, .Scheduler]
 }

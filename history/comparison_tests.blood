@@ -311,3 +311,56 @@ test "comparison: legacy compare_history fails closed before collecting partial 
         assert out.is_empty()
     }
 }
+
+test "comparison: collect_pair_parallel matches sequential deterministic execution" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let mode = CompilerMode {
+            executable: "/missing-blood-bin",
+            search_path: "",
+            compare: true,
+        }
+        let prev_mode = CompilerMode {
+            executable: "/missing-blood-bin",
+            search_path: "",
+            previous: true,
+        }
+        let (seq_a, seq_b) = provide { std.tasks.Tasks.Deterministic } {
+            collect_pair_parallel("/live", mode, "/prev", prev_mode)
+        }
+        let (par_a, par_b) = provide { std.tasks.PoolTasks } {
+            collect_pair_parallel("/live", mode, "/prev", prev_mode)
+        }
+        assert seq_a.issue == par_a.issue && !par_a.issue.is_empty()
+        assert seq_b.issue == par_b.issue && !par_b.issue.is_empty()
+        assert seq_a.findings.is_empty() && par_a.findings.is_empty()
+        assert seq_b.findings.is_empty() && par_b.findings.is_empty()
+    }
+}
+
+test "comparison: compare_with_live_parallel preserves live error precedence and closes snapshot" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-par-live-err")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.write_text("$root/package.blood", "Package { name: \"demo\", version: \"0.1.0\", src: \".\" }\n")?
+        std.sys.write_text("$root/main.blood", "namespace demo\npub fn f() -> u64 { 1 }\n")?
+        let _ = snapshot_git(root, ["init", "-q"], 4096) ?? { assert false; return }
+        let _ = snapshot_git(root, ["config", "user.email", "t@example.com"], 4096) ?? { assert false; return }
+        let _ = snapshot_git(root, ["config", "user.name", "t"], 4096) ?? { assert false; return }
+        let _ = snapshot_git(root, ["add", "."], 4096) ?? { assert false; return }
+        let _ = snapshot_git(root, ["commit", "-q", "-m", "init"], 4096) ?? { assert false; return }
+        let tree = (snapshot_git(root, ["rev-parse", "HEAD^{tree}"], 4096) ?? { assert false; return }).trim()
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let spec = ParallelCompareSpec {
+            repo_root: root.clone(), current_root: root.clone(),
+            tree: tree, config_path: "$root/urubu.json",
+        }
+        let live_mode = CompilerMode { executable: "/nonexistent-urubu-blood-bin", compare: true }
+        let scope_err: Result<ComparisonScope, str> = .Err("scope-should-not-win")
+        let res = compare_with_live_parallel(spec, policy, ["H001"], scope_err, live_mode)
+        let .Err(msg) = res else { assert false; return }
+        assert msg.contains("cannot run blood")
+        assert !msg.contains("scope-should-not-win")
+        assert !msg.contains("cannot remove historical snapshot")
+    }
+}

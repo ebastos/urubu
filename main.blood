@@ -127,8 +127,63 @@ priv fn cli_collect_compiler(opts: Cli, policy: Policy, comparisons: Vec<str>,
     collect_selected_mode(opts.root, policy, family, mode, mut raw, mut current_graph)
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_resolved_live_mode(opts: Cli, policy: Policy, family: str, compare: bool)
+    -> Result<CompilerMode, str> needs { std.sys.Fs, std.sys.Env } {
+    let base = CompilerMode { compare: compare, read_only_store: opts.read_only_store }
+    resolved_compiler_mode(compiler_live_mode(policy, family, base))
+}
+
+priv fn cli_append_findings(mut dst: Vec<Finding>, src: Vec<Finding>) {
+    for f in src { dst.push(f.clone()) }
+}
+
+priv fn cli_finish_compare_snap(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+    config_path: str, prev_root: str, mut live: CollectedCompiler, move prev: CollectedCompiler,
+    mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if live.issue != "" { return live.issue.clone() }
+    let sources = if live.graph.file_texts.is_empty() {
+        analyze_sources(opts.root, policy, mut live.findings)
+    } else {
+        analyze_sources_cached(opts.root, policy, mut live.graph.file_texts, mut live.findings)
+    }
+    live.graph.file_texts = Map.new()
+    if sources != "" { return sources }
+    let prefix = cli_history_prefix(opts, policy, tree, true, mut live.findings)
+    if prefix != "" { return prefix }
+    let prepared = match compare_prepare_scope(opts.root, tree, policy, false) {
+        .Err(e) => return e,
+        .Ok(scope) => scope,
+    }
+    let issue = compare_snapshot_with(opts.root, prev_root, config_path, policy, comparisons,
+        prepared, mut live.graph, mut live.findings, .Some(move prev))
+    if issue != "" { return issue }
+    cli_append_findings(mut raw, live.findings)
+    ""
+}
+
+priv fn cli_analyze_compare_parallel(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+    config_path: str, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let live_mode = match cli_resolved_live_mode(opts, policy, cli_family(opts.command), true) {
+        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+        .Ok(m) => m,
+    }
+    let prev_mode = match resolved_compiler_mode(CompilerMode { previous: true }) {
+        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+        .Ok(m) => m,
+    }
+    let snap = match snapshot_open(opts.root, tree) {
+        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+        .Ok(s) => s,
+    }
+    let (live, prev) = collect_pair_parallel(opts.root, live_mode, snap.root, prev_mode)
+    let issue = cli_finish_compare_snap(opts, policy, tree, comparisons, config_path, snap.root,
+        mut live, move prev, mut raw)
+    snapshot_finish(move snap, issue)
+}
+
+priv fn cli_analyze_sequential(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
+    config_path: str, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let compiler = cli_collect_compiler(opts, policy, comparisons, mut raw, mut current_graph)
     if compiler != "" { return compiler }
@@ -140,6 +195,17 @@ priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
     current_graph.file_texts = Map.new()
     if sources != "" { return sources }
     cli_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+}
+
+priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    if !comparisons.is_empty() && tree != "" && snapshot_oid(tree) &&
+        compiler_history_requested(comparisons) {
+        return cli_analyze_compare_parallel(opts, policy, tree, comparisons, config_path,
+            mut raw, mut current_graph)
+    }
+    cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
 }
 
 priv fn cli_compare_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
@@ -155,20 +221,25 @@ priv fn cli_compare_history(opts: Cli, policy: Policy, tree: str, comparisons: V
     compare_history(opts.root, tree, policy, comparisons, mut raw)
 }
 
-priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let comparing = !comparisons.is_empty()
+priv fn cli_history_prefix(opts: Cli, policy: Policy, tree: str, comparing: bool,
+    mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     if cli_churn(opts, policy) {
         let churn = history(opts.root, "", comparing, mut raw)
         if churn != "" { return churn }
     }
-    if tree == "" { return "" }
-    if cli_growth(opts, policy) {
-        let growth = history(opts.root, tree, comparing, mut raw)
-        if growth != "" { return growth }
+    if tree != "" && cli_growth(opts, policy) {
+        return history(opts.root, tree, comparing, mut raw)
     }
-    if !comparing { return "" }
+    ""
+}
+
+priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let comparing = !comparisons.is_empty()
+    let prefix = cli_history_prefix(opts, policy, tree, comparing, mut raw)
+    if prefix != "" { return prefix }
+    if tree == "" || !comparing { return "" }
     cli_compare_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
 }
 
@@ -209,7 +280,7 @@ priv fn cli_policy(opts: Cli, config_path: str) -> Result<Policy, str> needs { s
 }
 
 priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
     let historical = comparison_requested(opts)
     // Resolve the user reference exactly once. All Git queries share its immutable tree.
     let tree = if opts.revision == "" { "" } else {
@@ -262,10 +333,33 @@ fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules:
     .Ok(suppress_findings(opts.root, raw))
 }
 
+priv fn review_at_tree_parallel(opts: Cli, policy: Policy, config_path: str, tree: str,
+    rules: Vec<str>) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    if rules.is_empty() || !snapshot_oid(tree) || !compiler_history_requested(rules) {
+        return review_at_tree(opts, policy, config_path, tree, rules)
+    }
+    let live_mode = match cli_resolved_live_mode(opts, policy, "H", true) {
+        .Err(e) => return .Err(e),
+        .Ok(m) => m,
+    }
+    let scope_res = compare_prepare_scope(opts.root, tree, policy, true)
+    let spec = ParallelCompareSpec {
+        repo_root: opts.root.clone(), current_root: opts.root.clone(),
+        tree: tree.clone(), config_path: config_path.clone(),
+    }
+    let raw = match compare_with_live_parallel(spec, policy, rules, scope_res, live_mode) {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    raw.retain { f => rules.contains(f.rule) }
+    .Ok(suppress_findings(opts.root, raw))
+}
+
 // Review is a dedicated historical-regression scan: ordinary findings and
 // growth metrics never enter the report, and the base defaults to HEAD.
 priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Finding>, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
     let tree = match history_tree(opts.root, opts.revision, true) {
         .Err(e) => return .Err(e),
         .Ok(oid) => oid,
@@ -274,7 +368,7 @@ priv fn cli_review(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fi
         .Err(e) => return .Err(e),
         .Ok(planned) => planned,
     }
-    review_at_tree(opts, policy, config_path, tree, rules)
+    review_at_tree_parallel(opts, policy, config_path, tree, rules)
 }
 
 // Write a new baseline to stdout ("-"), the chosen file or the default
@@ -319,9 +413,13 @@ priv fn cli_baseline(opts: Cli) -> Result<str, str> needs { std.sys.Fs }
     .Ok(baseline)
 }
 
-priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
+priv fn cli_scan(opts: Cli, config_path: str) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed } {
-    if opts.command == "review" && opts.staged { return cli_staged_scan(opts) }
+    if opts.command == "review" && opts.staged {
+        if std.tasks.Tasks.width() <= 1 { return cli_staged_scan(opts) }
+        return cli_staged_scan_parallel(opts)
+    }
     let config = match cli_config_text(opts, config_path)? {
         .Err(e) => return cli_error(e),
         .Ok(text) => text,
@@ -341,7 +439,8 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8 needs { std.sys.Fs, std.sys.
     }
 }
 
-priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
+priv fn cli_run(opts: Cli) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed } {
     if opts.command == "verify" { return verify_command(opts)? }
     let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
@@ -375,7 +474,7 @@ priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.St
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
     let opts = match parse_cli(std.os.args()) { .Ok(v) => v, .Err(e) => return cli_error(e) }
-    try { cli_run(opts)? } catch {
+    try { provide { std.tasks.PoolTasks } { cli_run(opts)? } } catch {
         std.sys.IoError { path, kind } => cli_error("I/O failure: $path ($kind)"),
         std.Malformed { .. } => cli_error("expected UTF-8 input"),
     }

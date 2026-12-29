@@ -18,6 +18,13 @@ fn snapshot_close(move snap: Snapshot) -> str needs { std.sys.Fs } {
     ""
 }
 
+fn snapshot_finish(move snap: Snapshot, issue: str) -> str needs { std.sys.Fs } {
+    let cleanup = snapshot_close(move snap)
+    if cleanup.is_empty() { return issue.clone() }
+    if issue.is_empty() { return cleanup }
+    "$issue; $cleanup"
+}
+
 fn snapshot_open(root: str, tree: str) -> Result<Snapshot, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let dir = std.r#test.TempDir.with_prefix("urubu") ?? return .Err("cannot create historical snapshot")
     snapshot_populate(root, tree, move dir)

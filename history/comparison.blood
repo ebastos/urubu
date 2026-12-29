@@ -12,7 +12,7 @@ priv fn definition_history_requested(rules: Vec<str>) -> bool {
     rules.contains("H001") || rules.contains("H003") || rules.contains("H008")
 }
 
-priv fn compiler_history_requested(rules: Vec<str>) -> bool {
+fn compiler_history_requested(rules: Vec<str>) -> bool {
     definition_history_requested(rules) || rules.contains("H009") ||
         rules.contains("H011") || contract_definition_rules_selected(rules)
 }
@@ -26,15 +26,23 @@ fn comparison_graph_required(rules: Vec<str>) -> bool {
 // One historical compiler query feeds definition regressions, H009, H011 and
 // contract comparisons. Keeping collection and dispatch here bounds
 // compare_snapshot's decisions.
-priv fn compare_compiler_history(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
+priv fn compare_compiler_with(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
     scope: ComparisonScope, current: Vec<Finding>, mut previous_graph: CompilerGraph,
-    mut changes: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    mut changes: Vec<Finding>, move precollected: Option<CollectedCompiler>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if !compiler_history_requested(rules) { return "" }
     let previous: Vec<Finding> = []
-    let issue = if comparison_graph_required(rules) {
-        collect_previous_graph(previous_root, mut previous, mut previous_graph)
-    } else {
-        collect_previous(previous_root, mut previous)
+    let issue = match precollected {
+        .Some(collected) => {
+            previous = move collected.findings
+            previous_graph = move collected.graph
+            collected.issue
+        },
+        .None => if comparison_graph_required(rules) {
+            collect_previous_graph(previous_root, mut previous, mut previous_graph)
+        } else {
+            collect_previous(previous_root, mut previous)
+        },
     }
     if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
     if definition_history_requested(rules) {
@@ -58,15 +66,16 @@ priv fn compare_contract_policy_history(root: str, previous_root: str, config_pa
     ""
 }
 
-priv fn compare_snapshot(root: str, previous_root: str, config_path: str, policy: Policy, rules: Vec<str>,
-    scope: ComparisonScope, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+fn compare_snapshot_with(root: str, previous_root: str, config_path: str, policy: Policy,
+    rules: Vec<str>, scope: ComparisonScope, mut current_graph: CompilerGraph,
+    mut findings: Vec<Finding>, move precollected: Option<CollectedCompiler>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let identity = comparison_identity(root, previous_root, scope)
     if !identity.is_empty() { return identity }
     let changes: Vec<Finding> = []
     let previous_graph = CompilerGraph {}
-    let issue = compare_compiler_history(root, previous_root, policy, rules, scope, findings,
-        mut previous_graph, mut changes)
+    let issue = compare_compiler_with(root, previous_root, policy, rules, scope, findings,
+        mut previous_graph, mut changes, move precollected)
     if !issue.is_empty() { return issue }
     let boundary = compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
     if !boundary.is_empty() { return boundary }
@@ -79,29 +88,92 @@ priv fn compare_snapshot(root: str, previous_root: str, config_path: str, policy
     ""
 }
 
+fn compare_prepare_scope(root: str, tree: str, policy: Policy, include_untracked: bool)
+    -> Result<ComparisonScope, str> needs { std.sys.Fs, std.sys.Process } {
+    if !snapshot_oid(tree) { return .Err("comparison requires a resolved Git tree") }
+    let scope = ComparisonScope {}
+    let problem = comparison_scope(root, tree, mut scope)
+    if !problem.is_empty() { return .Err(problem) }
+    if include_untracked {
+        let extra = comparison_untracked(root, mut scope)
+        if !extra.is_empty() { return .Err(extra) }
+    }
+    comparison_exclusions(policy, mut scope)
+    .Ok(move scope)
+}
+
+fn collect_pair_parallel(left_root: str, left_mode: CompilerMode,
+    right_root: str, right_mode: CompilerMode) -> (CollectedCompiler, CollectedCompiler)
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    scope {
+        let a = fork { collect_resolved_bundle(left_root.clone(), left_mode.clone()) }
+        let b = fork { collect_resolved_bundle(right_root.clone(), right_mode.clone()) }
+        (std.tasks.Task.join_ok(move a), std.tasks.Task.join_ok(move b))
+    }
+}
+
+priv fn finish_without_previous(current_root: str, live_mode: CompilerMode,
+    scope_res: Result<ComparisonScope, str>, fallback: str) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    let live = collect_resolved_bundle(current_root, live_mode)
+    if live.issue != "" { return .Err(live.issue) }
+    if scope_res is .Err(e) { return .Err(e.clone()) }
+    .Err(fallback.clone())
+}
+
+struct ParallelCompareSpec {
+    repo_root: str,
+    current_root: str,
+    tree: str,
+    config_path: str,
+}
+
+fn compare_with_live_parallel(spec: ParallelCompareSpec, policy: Policy, rules: Vec<str>,
+    scope_res: Result<ComparisonScope, str>, live_mode: CompilerMode) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    let prev_mode = match resolved_compiler_mode(CompilerMode { previous: true }) {
+        .Err(e) => return finish_without_previous(spec.current_root, live_mode, scope_res, e),
+        .Ok(m) => m,
+    }
+    let snap = match snapshot_open(spec.repo_root, spec.tree) {
+        .Err(e) => return finish_without_previous(spec.current_root, live_mode, scope_res, e),
+        .Ok(s) => s,
+    }
+    let (live, prev) = collect_pair_parallel(spec.current_root, live_mode, snap.root, prev_mode)
+    live.graph.file_texts = Map.new()
+    live.graph.fn_lines = Map.new()
+    prev.graph.file_texts = Map.new()
+    prev.graph.fn_lines = Map.new()
+    let issue = if live.issue != "" {
+        live.issue
+    } else {
+        match scope_res {
+            .Err(e) => e,
+            .Ok(scope) => compare_snapshot_with(spec.current_root, snap.root, spec.config_path,
+                policy, rules, scope, mut live.graph, mut live.findings, .Some(move prev)),
+        }
+    }
+    let combined = snapshot_finish(move snap, issue)
+    if combined != "" { return .Err(combined) }
+    .Ok(move live.findings)
+}
+
 /// Use one disposable historical tree, never a worktree checkout. Every
 /// collector returns a diagnostic instead of exiting across the cleanup path.
 fn compare_history_mode(root: str, tree: str, config_path: str, policy: Policy, rules: Vec<str>,
     include_untracked: bool, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() { return "" }
-    if !snapshot_oid(tree) { return "comparison requires a resolved Git tree" }
-    let scope = ComparisonScope {}
-    let problem = comparison_scope(root, tree, mut scope)
-    if !problem.is_empty() { return problem }
-    if include_untracked {
-        let extra = comparison_untracked(root, mut scope)
-        if !extra.is_empty() { return extra }
+    let scope = match compare_prepare_scope(root, tree, policy, include_untracked) {
+        .Err(reason) => return reason,
+        .Ok(prepared) => prepared,
     }
-    comparison_exclusions(policy, mut scope)
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
         .Ok(snap) => {
-            let issue = compare_snapshot(root, snap.root, config_path, policy, rules, scope, mut current_graph, mut findings)
-            let cleanup = snapshot_close(move snap)
-            if cleanup.is_empty() { return issue }
-            if issue.is_empty() { return cleanup }
-            "$issue; $cleanup"
+            let issue = compare_snapshot_with(root, snap.root, config_path, policy, rules, scope,
+                mut current_graph, mut findings, .None)
+            snapshot_finish(move snap, issue)
         },
     }
 }
