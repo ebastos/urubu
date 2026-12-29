@@ -8,7 +8,10 @@ description: Use Urubu to review Blood changes for regressions, investigate call
 Run from the target Blood package or workspace root. Use `urubu doctor`
 to check Blood and Git. Substitute the path to a trusted build if necessary.
 Urubu reads source without running the application or its tests. Blood can
-update its project store. Staged review uses a disposable compiler store.
+update its project store; pass `--read-only-store` on scan and query
+commands to avoid store writes and fail closed (exit 2) when the store is
+missing or stale. Staged review always uses a disposable compiler store
+and does not take `--read-only-store`.
 
 ## Start with the change
 
@@ -46,17 +49,30 @@ Capture the process status before parsing stdout. Keep stderr separate.
   Treat other unexpected failures and malformed output as incomplete.
 
 Require schema version 2 and `count == groups.length` for grouped JSON.
-Read `gate_reached`, `total_groups`, `omitted_groups`, scope and coverage.
-A limit only changes what is displayed. Rerun without the limit before
-claiming an exhaustive review. For flat scan JSON use `--format json` and
-require schema version 1 with `count == findings.length`. A zero coordinate
-means unknown. A zero limit means no configurable threshold.
+Read `gate_reached`, `total_groups`, `omitted_groups`, scope and coverage
+(including `read_only_store`). A limit only changes what is displayed.
+Rerun without the limit before claiming an exhaustive review. For flat scan
+JSON use `--format json` and require schema version 1 with
+`count == findings.length`. A zero coordinate means unknown. A zero limit
+means no configurable threshold.
 
 Use `urubu explain ID` and check the cited code before recommending an edit.
 Trace production entry points, external consumers and test-only use before
-removing code. Check impact scope for truncation. Compare both locations
-of a similarity match and consider whether they have the same reason to
-change. Token similarity alone cannot establish semantic equivalence.
+removing code. `urubu impact SYMBOL` works on functions and non-function
+declarations (`struct`, `enum`, `trait`, `impl`, `service`, `layer`,
+`bundle`) with nested expansion; check impact scope for truncation, and
+note that `impact --changed-since REV` reports removed definitions under
+`removed` without walking them (pair with `urubu review` for `H003`/`H014`).
+Compare both locations of a similarity match and consider whether they have
+the same reason to change. Token similarity alone cannot establish semantic
+equivalence.
+
+For effect-boundary findings (`A008`, `H011`) configured under
+`architecture.effect_boundaries` (`forbid_needs`, `forbid_fails`), remember
+that `std.sys.Host` subsumes its 13 services for `forbid_needs` (narrowing
+`Host` to a specific service is not an `H011` regression, while widening to
+`Host` is). `C008` (`needs` + `fails` breadth > 5) is opt-in and retained
+in `stats`.
 
 ## Verify a requested fix
 
@@ -64,12 +80,21 @@ For review-only tasks, present findings by cause with rule, path, known
 line, symbol, change evidence and the smallest useful next step. Call out
 any coverage gaps. Leave the files alone.
 
-When asked to fix findings, save the working-tree review **before editing**
-with `urubu review --save FILE --format json-v2`, retaining the chosen
-base and policy options. Use a new private path outside the project.
-Snapshots can contain paths, policy and baseline text. After editing run
-`urubu verify FILE --format json` from the same directory. Report resolved,
-improved, unchanged, introduced and worsened findings along with the gate.
+When asked to fix review findings, save the working-tree review **before
+editing** with `urubu review --save FILE --format json-v2`, retaining the
+chosen base and policy options (`--save` is working-tree only, not valid
+with `--staged`). Use a new private path outside the project: `v2`
+snapshots cache base-tree compiler evidence (symbols, signatures, findings)
+alongside paths, policy and baseline text, which makes repeated `verify`
+runs fast while keeping sensitive context out of the repository. After
+editing run `urubu verify FILE --format json` from the same directory and
+report resolved, improved, unchanged, introduced and worsened findings
+along with the gate.
+
+When fixing pre-existing `urubu check` or `hotspots` findings on a clean
+tree, run `urubu review --format json-v2` after editing to confirm the
+refactor introduced no regressions (`H001`, `H009`, `H012`–`H014`,
+`H003`/`H008`).
 
 Verification pins the base tree. Changed policy, suppressions, baseline or
 source coverage can invalidate the comparison. Explain the change and
