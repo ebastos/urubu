@@ -50,7 +50,7 @@ test "boundary history: only a new forbidden edge is reported" {
         cycles: [],
     }
     let out: Vec<Finding> = []
-    compare_boundary_history(previous, current, policy, mut out)
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
     assert out.len() == 1
     assert out[0].rule == "H011" && out[0].path == "app" && out[0].symbol == "app -> net"
     assert out[0].message.contains("forbidden dependency") && out[0].severity == "error"
@@ -66,7 +66,7 @@ test "boundary history: exclusions cover both dependency endpoints and duplicate
         cycles: [],
     }
     let out: Vec<Finding> = []
-    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert compare_boundary_history(CompilerGraph {}, current, policy, mut out).is_empty()
     assert out.len() == 1 && out[0].symbol == "app -> db"
 }
 
@@ -78,7 +78,7 @@ test "boundary history: canonical new cycle is reported once, not an old reorder
         cycles: [["app", "db"], ["net", "db", "app"], ["app", "net", "db"], ["solo"]],
     }
     let out: Vec<Finding> = []
-    compare_boundary_history(previous, current, policy, mut out)
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
     assert out.len() == 1
     assert out[0].rule == "H011" && out[0].path == "app"
     assert out[0].symbol == "app, db, net"
@@ -94,7 +94,7 @@ test "boundary history: exclusions apply to every cycle member" {
         cycles: [["legacy/x", "app"], ["app", "db"], ["app", "db"]],
     }
     let out: Vec<Finding> = []
-    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert compare_boundary_history(CompilerGraph {}, current, policy, mut out).is_empty()
     assert out.len() == 1 && out[0].symbol == "app, db"
 }
 
@@ -107,7 +107,7 @@ test "boundary history: absolute and parent-traversing modules are not evidence"
         cycles: [["/tmp/a", "b"], ["a", "../b"], ["b", "a"], ["a", "b"]],
     }
     let out: Vec<Finding> = []
-    compare_boundary_history(CompilerGraph {}, current, policy, mut out)
+    assert compare_boundary_history(CompilerGraph {}, current, policy, mut out).is_empty()
     assert out.len() == 2
     assert out[0].rule == "H011" && out[0].symbol == "app -> db"
     assert out[1].rule == "H011" && out[1].symbol == "a, b"
@@ -143,4 +143,150 @@ test "boundary history: unchanged module paths stay in comparison scope" {
     let changed: Set<str> = Set.new()
     assert cli_in_scope(h011_test_finding("H011", "unchanged", "app -> db"), changed)
     assert cli_in_scope(h011_test_finding("H011", "unchanged", "app, db"), changed)
+}
+
+test "boundary history: newly introduced forbidden needs and fails are reported" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":"domain/**","forbid_needs":["std.sys.Fs","std.sys.Net"],"forbid_fails":["std.sys.IoError"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph {
+        definitions: [
+            effect_def("domain.old_io", "domain/io.blood", "domain", "fn() needs { std.sys.Fs }"),
+        ],
+    }
+    let current = CompilerGraph {
+        definitions: [
+            effect_def("domain.old_io", "domain/io.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("domain.new_net", "domain/net.blood", "domain", "fn() needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError }"),
+            effect_def("domain.new_net", "domain/net.blood", "domain", "fn() needs { std.sys.Net }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
+    assert out.len() == 2
+    assert out[0].rule == "H011" && out[0].path == "domain/net.blood"
+    assert out[0].symbol == "domain.new_net needs std.sys.Net"
+    assert out[0].message == "Newly introduced forbidden effect std.sys.Net in module domain"
+    assert out[0].severity == "error" && out[0].actual == 1 && out[0].limit == 0
+    assert out[1].rule == "H011" && out[1].path == "domain/net.blood"
+    assert out[1].symbol == "domain.new_net fails std.sys.IoError"
+    assert out[1].message == "Newly introduced forbidden failure std.sys.IoError in module domain"
+    assert out[1].severity == "error" && out[1].actual == 1 && out[1].limit == 0
+}
+
+test "boundary history: std.sys.Host subsumes forbidden needs" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph {
+        definitions: [
+            effect_def("domain.kept", "domain/k.blood", "domain", "fn() needs { std.sys.Host }"),
+        ],
+    }
+    let current = CompilerGraph {
+        definitions: [
+            effect_def("domain.kept", "domain/k.blood", "domain", "fn() needs { std.sys.Host }"),
+            effect_def("domain.widened", "domain/w.blood", "domain", "fn() needs { std.sys.Host }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
+    assert out.len() == 1
+    assert out[0].symbol == "domain.widened needs std.sys.Host"
+    assert out[0].message == "Newly introduced std.sys.Host (includes forbidden effect std.sys.Fs) in module domain"
+}
+
+test "boundary history: single-module empty deps and cycles still checks effect boundaries" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":".","forbid_needs":["std.sys.Process"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {
+        deps: [],
+        cycles: [],
+        definitions: [
+            effect_def("app.run", "main.blood", ".", "fn() needs { std.sys.Process }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history_if_selected(["H011"], CompilerGraph {}, current, [], policy, mut out).is_empty()
+    assert out.len() == 1 && out[0].symbol == "app.run needs std.sys.Process"
+}
+
+test "boundary history: effect boundaries skip excluded modules/files and fail closed on bad sig" {
+    let config = r#"{"project":{"exclude":["legacy/**"]},"architecture":{"effect_boundaries":[{"in":"**","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let current = CompilerGraph {
+        definitions: [
+            effect_def("legacy.a", "legacy/a.blood", "app", "fn() needs { std.sys.Fs }"),
+            effect_def("app.b", "app/b.blood", "legacy/mod", "fn() needs { std.sys.Fs }"),
+            effect_def("app.c", "app/c.blood", "app", "fn() needs { std.sys.Fs }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history(CompilerGraph {}, current, policy, mut out).is_empty()
+    assert out.len() == 1 && out[0].symbol == "app.c needs std.sys.Fs"
+
+    let bad_prev = CompilerGraph { definitions: [effect_def("app.bad", "app/bad.blood", "app", "")] }
+    assert !compare_boundary_history(bad_prev, CompilerGraph {}, policy, mut out).is_empty()
+    let bad_curr = CompilerGraph { definitions: [effect_def("app.bad", "app/bad.blood", "app", "not a sig")] }
+    assert !compare_boundary_history(CompilerGraph {}, bad_curr, policy, mut out).is_empty()
+}
+
+test "boundary history: narrowing Host to subsumed service is clean, widening Fs to Host is reported" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph {
+        definitions: [
+            effect_def("domain.narrowed", "domain/n.blood", "domain", "fn() needs { std.sys.Host }"),
+            effect_def("domain.widened", "domain/w.blood", "domain", "fn() needs { std.sys.Fs }"),
+        ],
+    }
+    let current = CompilerGraph {
+        definitions: [
+            effect_def("domain.narrowed", "domain/n.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("domain.widened", "domain/w.blood", "domain", "fn() needs { std.sys.Host }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
+    assert out.len() == 1
+    assert out[0].symbol == "domain.widened needs std.sys.Host"
+    assert out[0].message == "Newly introduced std.sys.Host (includes forbidden effect std.sys.Fs) in module domain"
+}
+
+test "boundary history: same-module file move stays silent, rename reports, unsafe paths skipped" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":"**","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let previous = CompilerGraph {
+        definitions: [
+            effect_def("domain.moved", "domain/old.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("domain.before_rename", "domain/r.blood", "domain", "fn() needs { std.sys.Fs }"),
+        ],
+    }
+    let current = CompilerGraph {
+        definitions: [
+            effect_def("domain.moved", "domain/new.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("domain.after_rename", "domain/r.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("x.abs_file", "/abs/x.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("x.drive_file", "C:/x.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("x.parent_file", "../escape.blood", "domain", "fn() needs { std.sys.Fs }"),
+            effect_def("x.parent_mod", "domain/p.blood", "../escape", "fn() needs { std.sys.Fs }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history(previous, current, policy, mut out).is_empty()
+    assert out.len() == 1
+    assert out[0].symbol == "domain.after_rename needs std.sys.Fs"
+}
+
+test "boundary history: existing single-module forbidden effect is not re-reported" {
+    let config = r#"{"architecture":{"effect_boundaries":[{"in":".","forbid_needs":["std.sys.Process"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let side = CompilerGraph {
+        deps: [],
+        cycles: [],
+        definitions: [
+            effect_def("app.run", "main.blood", ".", "fn() needs { std.sys.Process }"),
+        ],
+    }
+    let out: Vec<Finding> = []
+    assert compare_boundary_history_if_selected(["H011"], side, side, [], policy, mut out).is_empty()
+    assert out.is_empty()
 }

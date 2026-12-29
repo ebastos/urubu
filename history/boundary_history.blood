@@ -113,13 +113,96 @@ fn h011_graph_from_findings(findings: [Finding]) -> CompilerGraph {
     graph
 }
 
+priv fn h011_effect_sig(d: Definition) -> Result<ContractSignature, str> {
+    if d.sig.is_empty() { return .Err("invalid compiler signature for ${d.name}: empty signature") }
+    match contract_signature(d.sig) {
+        .Ok(sig) => .Ok(move sig),
+        .Err(reason) => .Err("invalid compiler signature for ${d.name}: $reason"),
+    }
+}
+
+priv fn h011_insert_effect_keys(d: Definition, kind: str, entries: Set<str>, mut keys: Set<str>) {
+    for entry in entries.items_view() {
+        let _ = keys.insert(h011_key([d.module.clone(), d.name.clone(), kind.clone(), entry.clone()]))
+        if kind == "needs" && entry == "std.sys.Host" {
+            for svc in host_services() {
+                let _ = keys.insert(h011_key([d.module.clone(), d.name.clone(), kind.clone(), svc.clone()]))
+            }
+        }
+    }
+}
+
+priv fn h011_previous_effects(graph: CompilerGraph, mut keys: Set<str>) -> str {
+    for d in graph.definitions {
+        if d.kind != "fn" { continue }
+        let parsed = match h011_effect_sig(d) {
+            .Ok(sig) => sig,
+            .Err(reason) => return reason,
+        }
+        if !h011_relative(d.module) || !h011_relative(d.file) { continue }
+        h011_insert_effect_keys(d, "needs", parsed.needs, mut keys)
+        h011_insert_effect_keys(d, "fails", parsed.fails, mut keys)
+    }
+    ""
+}
+
+priv fn h011_sorted_entries(entries: Set<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in entries.items_view() { out.push(entry.clone()) }
+    out.sort()
+    out
+}
+
+priv fn h011_effect_message(module: str, kind: str, entry: str, matched: EffectMatch) -> str {
+    if matched.subsumed {
+        return "Newly introduced std.sys.Host (includes forbidden effect ${matched.name}) in module $module"
+    }
+    if kind == "needs" { return "Newly introduced forbidden effect $entry in module $module" }
+    "Newly introduced forbidden failure $entry in module $module"
+}
+
+priv fn h011_check_effect_entries(d: Definition, kind: str, entries: Set<str>,
+    previous: Set<str>, policy: Policy, mut seen: Set<str>, mut out: Vec<Finding>) {
+    for entry in h011_sorted_entries(entries) {
+        let .Some(matched) = forbidden_effect(policy, d.module, kind, entry) else { continue }
+        let key = h011_key([d.module.clone(), d.name.clone(), kind.clone(), entry.clone()])
+        if previous.contains(key) || !seen.insert(key) { continue }
+        out.push(Finding {
+            rule: "H011", path: d.file.clone(), line: 0, column: 0,
+            symbol: "${d.name} $kind $entry",
+            message: h011_effect_message(d.module, kind, entry, matched),
+            severity: "error", actual: 1, limit: 0,
+        })
+    }
+}
+
+priv fn h011_new_effects(current: CompilerGraph, previous: Set<str>, policy: Policy,
+    mut out: Vec<Finding>) -> str {
+    let seen = Set.new<str>()
+    for d in current.definitions {
+        if d.kind != "fn" { continue }
+        let parsed = match h011_effect_sig(d) {
+            .Ok(sig) => sig,
+            .Err(reason) => return reason,
+        }
+        if !h011_allowed(policy, d.module) || !h011_allowed(policy, d.file) { continue }
+        h011_check_effect_entries(d, "needs", parsed.needs, previous, policy, mut seen, mut out)
+        h011_check_effect_entries(d, "fails", parsed.fails, previous, policy, mut seen, mut out)
+    }
+    ""
+}
+
 /// H011 compares validated old and new graphs under the current policy. An
-/// existing edge or canonical cycle is not new, even when its reference count
-/// changed. Exclusions apply to every endpoint or cycle member.
+/// existing edge, canonical cycle or effect requirement is not new, even when
+/// its reference count changed. Exclusions apply to every endpoint, member or
+/// definition file/module.
 fn compare_boundary_history(previous: CompilerGraph, current: CompilerGraph, policy: Policy,
-    mut out: Vec<Finding>) {
+    mut out: Vec<Finding>) -> str {
     let old_edges = h011_previous_edges(previous)
     let old_cycles = h011_previous_cycles(previous)
+    let old_effects = Set.new<str>()
+    let prev_err = h011_previous_effects(previous, mut old_effects)
+    if !prev_err.is_empty() { return prev_err }
     let seen_edges = Set.new<str>()
     let seen_cycles = Set.new<str>()
     for edge in current.deps {
@@ -128,16 +211,17 @@ fn compare_boundary_history(previous: CompilerGraph, current: CompilerGraph, pol
     for group in current.cycles {
         h011_new_cycle(group, old_cycles, policy, mut seen_cycles, mut out)
     }
+    h011_new_effects(current, old_effects, policy, mut out)
 }
+
 /// Dispatch used by compare_snapshot so H011 does not add to its decisions.
 /// Callers that pass a captured current graph avoid formatted-field parsing;
 /// the fallback keeps the general comparison entry point usable.
 fn compare_boundary_history_if_selected(rules: Vec<str>, previous: CompilerGraph,
-    current: CompilerGraph, current_findings: [Finding], policy: Policy, mut out: Vec<Finding>) {
-    if !rules.contains("H011") { return }
-    if !current.deps.is_empty() || !current.cycles.is_empty() {
-        compare_boundary_history(previous, current, policy, mut out)
-        return
+    current: CompilerGraph, current_findings: [Finding], policy: Policy, mut out: Vec<Finding>) -> str {
+    if !rules.contains("H011") { return "" }
+    if !current.deps.is_empty() || !current.cycles.is_empty() || !current.definitions.is_empty() {
+        return compare_boundary_history(previous, current, policy, mut out)
     }
     let graph = h011_graph_from_findings(current_findings)
     compare_boundary_history(previous, graph, policy, mut out)

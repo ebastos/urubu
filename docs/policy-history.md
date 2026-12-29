@@ -85,6 +85,7 @@ effectively:
 | New `project.exclude` pattern that excludes a source path in the current comparison scope | One finding at that path with symbol `project.exclude`. |
 | New exclusion pattern matching no current source path | One finding at the configuration path with the pattern as symbol. |
 | Removal of a boundary `from`/`forbid` pair | One finding per removed pair with symbol `from -> forbid`. |
+| Removal of an `architecture.effect_boundaries` entry or pattern | One finding per removed trimmed entry with symbol `in kind pattern` (`kind` is `needs` or `fails`). See [effect boundaries](effects.md). |
 
 The comparison uses the current built-in defaults for an omitted rule. In
 particular, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are
@@ -99,8 +100,10 @@ exclusion that affects a path absent from the old tree is reported when that
 path is in the current comparison scope (tracked for `diff`, plus nonignored
 untracked sources for `review`, and index paths for `review --staged`). A
 pattern that matches only paths already excluded by another pattern is
-redundant and is not reported. Boundary pairs are compared exactly;
-rewriting an equivalent boundary as a new glob can appear as a removed pair.
+redundant and is not reported. Boundary pairs and `effect_boundaries` entries
+(`in` glob and pattern) are compared lexically and exactly; rewriting an
+equivalent boundary or effect boundary with a new glob can appear as a removed
+entry.
 
 ## Scope, baselines and limits
 

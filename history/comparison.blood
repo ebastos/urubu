@@ -68,7 +68,8 @@ priv fn compare_snapshot(root: str, previous_root: str, config_path: str, policy
     let issue = compare_compiler_history(root, previous_root, policy, rules, scope, findings,
         mut previous_graph, mut changes)
     if !issue.is_empty() { return issue }
-    compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
+    let boundary = compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
+    if !boundary.is_empty() { return boundary }
     let clones = compare_clone_history(root, previous_root, scope, policy, rules, mut changes)
     if !clones.is_empty() { return clones }
     let extra = compare_contract_policy_history(root, previous_root, config_path, scope, policy, rules,

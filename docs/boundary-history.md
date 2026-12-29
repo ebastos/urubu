@@ -15,13 +15,21 @@ the target application.
   graph. Members are deduplicated and sorted so compiler ordering cannot
   create a false regression. Single-module cycles are left to ordinary
   compiler/analysis behavior.
+- A forbidden `needs` or `fails` requirement matching the current
+  `architecture.effect_boundaries` policy (including `std.sys.Host`
+  subsumption for `forbid_needs`) that was not present on the same
+  `(module, name, kind, entry)` in the base revision's validated outline
+  definitions. See [effect boundaries](effects.md).
 
 An existing forbidden edge is not reported again when only its reference
 count changes. A cycle with the same members in a different order is also not
+new. An existing forbidden effect or failure on the same function is also not
 new. New findings are project-relative: absolute paths, drive-prefixed paths,
 parent traversal, empty names, zero-count edges and self edges are ignored.
-`project.exclude` is applied to both dependency endpoints and every cycle
-member.
+`project.exclude` is applied to both dependency endpoints, every cycle
+member, and both the module and file of effect-boundary definitions.
+Single-module packages with empty `deps` and `cycles` still run effect
+boundary comparison when compiler definitions are present.
 
 ## Evidence and limitations
 
@@ -34,7 +42,11 @@ producing a clean result.
 
 Module names are the compiler's project-relative names. H011 does not infer
 renames or semantic module equivalence; it compares the names the compiler
-reported for the two trees. It compares whole graphs, not diff hunks, so a
+reported for the two trees. Effect-boundary identity is `(module, qualified name,
+kind, effect)`, so moving a function to another file in the same module stays
+silent while renaming it or moving it to another module looks new. Narrowing
+`std.sys.Host` to a subsumed service is not reported because base
+`std.sys.Host` already covers its 13 services. It compares whole graphs, not diff hunks, so a
 new edge can be reported even when the origin file itself did not change.
 The current tree must be a valid Blood project and is scanned read-only;
 Blood may update its compiler store.

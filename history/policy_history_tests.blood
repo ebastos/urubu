@@ -295,3 +295,59 @@ test "policy history: self-audit does not exempt ordinary rules from current pol
     let .Ok(out) = filter_findings(policy, [audit, ordinary], "") else { assert false; return }
     assert out.len() == 1 && out[0].rule == "H015"
 }
+
+test "policy history: removed effect boundaries report each entry with distinct symbols" {
+    let old_text = r#"{"architecture":{"effect_boundaries":[{"in":" domain ","forbid_needs":[" std.sys.Fs ","std.sys.Net"],"forbid_fails":["std.sys.IoError"]}]}}"#
+    let new_text = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_effect_boundary_changes(old, new, "urubu.json", mut out)
+    assert out.len() == 2
+    assert out[0].rule == "H015" && out[0].path == "urubu.json" && out[0].line == 0
+    assert out[0].symbol == "domain fails std.sys.IoError"
+    assert out[0].message == "Policy relaxed: removed effect boundary domain forbid_fails std.sys.IoError."
+    assert out[0].actual == 1
+    assert out[1].symbol == "domain needs std.sys.Net"
+    assert out[1].message == "Policy relaxed: removed effect boundary domain forbid_needs std.sys.Net."
+    assert out[1].actual == 1
+}
+
+test "policy history: removing whole effect boundary entry is reported and tightening is clean" {
+    let old_text = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs","std.sys.Fs"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(empty) = policy_history_config("{}") else { assert false; return }
+    let removed: Vec<Finding> = []
+    policy_history_effect_boundary_changes(old, empty, "cfg/urubu.json", mut removed)
+    assert removed.len() == 1
+    assert removed[0].path == "cfg/urubu.json"
+    assert removed[0].symbol == "domain needs std.sys.Fs"
+    assert removed[0].message == "Policy relaxed: removed effect boundary domain forbid_needs std.sys.Fs."
+
+    let tightened: Vec<Finding> = []
+    policy_history_effect_boundary_changes(empty, old, "urubu.json", mut tightened)
+    assert tightened.is_empty()
+}
+
+test "policy history: effect boundary comparison handles both boundaries and effect_boundaries" {
+    let old_text = r#"{"architecture":{"boundaries":[{"from":"a","forbid":["b"]}],"effect_boundaries":[{"in":"core","forbid_needs":["std.sys.Process"],"forbid_fails":["IoError"]}]}}"#
+    let new_text = r#"{"architecture":{"boundaries":[{"from":"a","forbid":["b"]}],"effect_boundaries":[{"in":"core","forbid_needs":["std.sys.Process"],"forbid_fails":["IoError","NetError"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_boundary_changes(old, new, "urubu.json", mut out)
+    policy_history_effect_boundary_changes(old, new, "urubu.json", mut out)
+    assert out.is_empty()
+}
+
+test "policy history: changing effect boundary in glob reports old lexical key as removed" {
+    let old_text = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
+    let new_text = r#"{"architecture":{"effect_boundaries":[{"in":"**","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(old) = policy_history_config(old_text) else { assert false; return }
+    let .Ok(new) = policy_history_config(new_text) else { assert false; return }
+    let out: Vec<Finding> = []
+    policy_history_effect_boundary_changes(old, new, "urubu.json", mut out)
+    assert out.len() == 1
+    assert out[0].symbol == "domain needs std.sys.Fs"
+    assert out[0].message == "Policy relaxed: removed effect boundary domain forbid_needs std.sys.Fs."
+}

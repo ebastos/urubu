@@ -16,7 +16,7 @@ priv struct EffectBoundary {
     forbid_fails: Vec<str>,
 }
 
-priv struct EffectMatch {
+struct EffectMatch {
     name: str,
     subsumed: bool,
 }
@@ -226,7 +226,7 @@ priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
     ""
 }
 
-priv fn host_services() -> Vec<str> {
+fn host_services() -> Vec<str> {
     [
         "std.sys.Fs", "std.sys.Clock", "std.sys.Process", "std.sys.Net",
         "std.sys.Unix", "std.sys.Dns", "std.sys.Poll", "std.sys.Signals",
@@ -297,7 +297,7 @@ priv fn match_effect_list(kind: str, patterns: Vec<str>, effect: str) -> Option<
     .None
 }
 
-priv fn forbidden_effect(policy: Policy, module: str, kind: str, effect: str) -> Option<EffectMatch> {
+fn forbidden_effect(policy: Policy, module: str, kind: str, effect: str) -> Option<EffectMatch> {
     if kind != "needs" && kind != "fails" { return .None }
     let parts = module.split("/")
     for boundary in policy.effect_boundaries {

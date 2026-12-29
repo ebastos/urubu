@@ -149,9 +149,9 @@ severity only: info, warning, error or off. Patterns match path segments;
 `*` stays within a segment, `**` crosses directories and `?` matches one
 byte. Compiler module names are directory paths. Exclusions filter findings
 and source indexing, not the project's compiler dependency graph. Effect
-boundary patterns match dot-separated segments with `*`, `**` and `?`;
+boundary patterns (`A008`) match dot-separated segments with `*`, `**` and `?`;
 `forbid_needs` also catches `std.sys.Host` when a pattern matches any of its
-13 included `std.sys.*` services.
+13 included `std.sys.*` services. See [effect boundaries](docs/effects.md).
 
 ### Opt-in rules
 
@@ -245,11 +245,14 @@ and ambiguous symbols, and has no independent `max` setting. H001 handles
 matched functions while H009 handles only new functions. Missing historical
 compiler evidence is an error, not a clean result.
 
-H011 compares the validated compiler module graph with the historical graph
-under the current policy. It reports newly introduced forbidden dependencies
-and newly introduced dependency cycles, canonicalizes cycle membership and
-reports project-relative module names. Existing edges/cycles and excluded
-endpoints are not findings. See [boundary history](docs/boundary-history.md).
+H011 compares the validated compiler module graph and outline definitions with
+the historical snapshot under the current policy. It reports newly introduced
+forbidden dependencies, newly introduced dependency cycles, and newly introduced
+forbidden `needs`/`fails` requirements under `architecture.effect_boundaries`.
+It canonicalizes cycle membership and reports project-relative module names.
+Existing edges/cycles/effects and excluded endpoints, modules or files are not
+findings. See [boundary history](docs/boundary-history.md) and
+[effect boundaries](docs/effects.md).
 
 H010 reports identifier-normalized clone growth, subtracting growth already
 covered by exact H002 so the same copies are not reported twice. H016 is
@@ -352,7 +355,8 @@ Windows (x86_64). It publishes them with `SHA256SUMS.txt` as a GitHub release.
 `diff REV --select H015` runs only that audit. H015 reports newly added
 reasoned `urubu:ignore` directives and policy changes that disable checks,
 lower effective severity, raise effective limits, add exclusions or remove
-architecture boundaries. Inline directives are read from lexer comments, not
+architecture boundaries or effect boundaries (`architecture.effect_boundaries`).
+Inline directives are read from lexer comments, not
 strings; moving the same suppression within one function is not a new
 exception. The historical source inventory ignores the new exclusions, so a
 new exclusion cannot hide the finding about itself. H015 is a warning, needs a

@@ -141,10 +141,10 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H013 | A `needs` or `fails` set is a strict superset of its prior set. | Public and private functions, matched by path and qualified name with Git rename mapping. Replacement or narrowing is not widening. |
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
 | H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated. |
-| H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions and boundaries with one revision. |
+| H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions, boundaries and effect boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
-| H011 | Newly introduced forbidden dependency or dependency cycle under the same policy. | Compare validated old/current compiler module graphs. Existing edges or canonical cycles are not new; exclusions apply to every endpoint/member. |
+| H011 | Newly introduced forbidden dependency, dependency cycle or forbidden effect requirement under the same policy. | Compare validated old/current compiler module graphs and outline definitions. Existing edges, canonical cycles or forbidden effects (including narrowing `std.sys.Host` to a subsumed service) are not new; exclusions apply to every endpoint/member and definition module/file. |
 | H010 | A normalized clone group gains redundant copies beyond exact H002 growth. | Compare the H002 source inventory; identifiers are numbered by first use, exact growth is subtracted, and ambiguous identities are skipped. |
 | H016 | Previously identical routines now differ but retain at least 70% five-token Dice similarity. | Informational. Bounded matching with concrete related locations; ambiguous identities are skipped. |
 
@@ -163,8 +163,10 @@ absent from the historical definition inventory are candidates. A qualified
 name is path-scoped, so a rename to a new symbol can look new even though a
 same-name file move cannot. H009 uses the C001 maximum and has no independent
 max setting; its severity can be configured. H011 uses compiler module names,
-canonicalizes cycle membership and never reports absolute or parent-traversing
-paths. H010 and H016 use the same source inventory as H002; H016 is an
+checks `architecture.effect_boundaries` against validated outline definitions
+(treating `std.sys.Host` in the base as already covering its 13 subsumed
+services), canonicalizes cycle membership and never reports absolute or
+parent-traversing paths. H010 and H016 use the same source inventory as H002; H016 is an
 informational heuristic. H012/H013/H014 reuse the validated compiler
 inventories captured once for the scan and once for the historical tree;
 H017 reads both manifests without requiring compiler evidence. These checks
@@ -175,7 +177,8 @@ H015 audits deliberate exceptions rather than source quality. It reports new
 reasoned `urubu:ignore` directives, rules changed to `off`, lower effective
 severity, raised effective limits, newly excluded source paths (including
 paths hidden by that exclusion), exclusion patterns with no current source,
-and removed architecture boundary edges. Inline directives are read from
+removed architecture boundary edges, and removed `architecture.effect_boundaries`
+entries or patterns. Inline directives are read from
 lexer comments only, so text in strings is ignored. A suppression keeps its
 identity across line movement within the same function and across Git renames;
 moving it to another function or adding another suppression counts as new.

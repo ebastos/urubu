@@ -16,10 +16,17 @@ priv struct PolicyHistoryBoundary {
     target: str,
 }
 
+priv struct PolicyHistoryEffectBoundary {
+    origin: str,
+    kind: str,
+    pattern: str,
+}
+
 priv struct PolicyHistoryDocument {
     rules: Map<str, PolicyHistoryRule> = Map.new(),
     excludes: Vec<str> = [],
     boundaries: Vec<PolicyHistoryBoundary> = [],
+    effect_boundaries: Vec<PolicyHistoryEffectBoundary> = [],
 }
 
 priv struct PolicyHistoryConfig {
@@ -126,19 +133,52 @@ priv fn policy_history_project_value(value: std.json.Value, mut excludes: Vec<st
     }
 }
 
-priv fn policy_history_architecture_value(value: std.json.Value, mut boundaries: Vec<PolicyHistoryBoundary>) {
+priv fn policy_history_read_boundary_item(item: std.json.Value, mut boundaries: Vec<PolicyHistoryBoundary>) {
+    let .Object { .. } = item else { return }
+    let .Str { value: origin } = item.get("from") ?? .Null else { return }
+    let .List { items: targets } = item.get("forbid") ?? .Null else { return }
+    for k in 0..targets.len() {
+        if targets[k] is .Str { value: target } {
+            boundaries.push(PolicyHistoryBoundary { origin: origin.clone(), target: target.clone() })
+        }
+    }
+}
+
+priv fn policy_history_read_effect_patterns(item: std.json.Value, origin: str, field: str,
+    kind: str, mut out: Vec<PolicyHistoryEffectBoundary>) {
+    let .List { items } = item.get(field) ?? .Null else { return }
+    for k in 0..items.len() {
+        if items[k] is .Str { value: pat } {
+            let trimmed = pat.trim()
+            if !trimmed.is_empty() {
+                out.push(PolicyHistoryEffectBoundary {
+                    origin: origin.clone(), kind: kind.clone(), pattern: trimmed.clone(),
+                })
+            }
+        }
+    }
+}
+
+priv fn policy_history_read_effect_item(item: std.json.Value, mut out: Vec<PolicyHistoryEffectBoundary>) {
+    let .Object { .. } = item else { return }
+    let .Str { value: raw_origin } = item.get("in") ?? .Null else { return }
+    let origin = raw_origin.trim()
+    if origin.is_empty() { return }
+    policy_history_read_effect_patterns(item, origin, "forbid_needs", "needs", mut out)
+    policy_history_read_effect_patterns(item, origin, "forbid_fails", "fails", mut out)
+}
+
+priv fn policy_history_architecture_value(value: std.json.Value, mut doc: PolicyHistoryDocument) {
     let .Object { keys, values } = value else { return }
     for i in 0..keys.len() {
-        if keys[i] != "boundaries" { continue }
         let .List { items } = values[i] else { continue }
-        for j in 0..items.len() {
-            let .Object { .. } = items[j] else { continue }
-            let .Str { value: origin } = items[j].get("from") ?? .Null else { continue }
-            let .List { items: targets } = items[j].get("forbid") ?? .Null else { continue }
-            for k in 0..targets.len() {
-                if targets[k] is .Str { value: target } {
-                    boundaries.push(PolicyHistoryBoundary { origin: origin.clone(), target: target.clone() })
-                }
+        if keys[i] == "boundaries" {
+            for j in 0..items.len() {
+                policy_history_read_boundary_item(items[j], mut doc.boundaries)
+            }
+        } else if keys[i] == "effect_boundaries" {
+            for j in 0..items.len() {
+                policy_history_read_effect_item(items[j], mut doc.effect_boundaries)
             }
         }
     }
@@ -158,7 +198,7 @@ priv fn policy_history_document(text: str) -> Result<PolicyHistoryDocument, str>
         match keys[i] {
             "rules" => policy_history_rules_value(values[i], mut doc.rules),
             "project" => policy_history_project_value(values[i], mut doc.excludes),
-            "architecture" => policy_history_architecture_value(values[i], mut doc.boundaries),
+            "architecture" => policy_history_architecture_value(values[i], mut doc),
             _ => (),
         }
     }
@@ -273,6 +313,37 @@ priv fn policy_history_boundary_changes(old: PolicyHistoryConfig, new: PolicyHis
         let boundary = before.lookup(key) ?? continue
         let symbol = "${boundary.origin} -> ${boundary.target}"
         let message = "Removed architecture boundary from '${boundary.origin}' to '${boundary.target}'."
+        out.push(policy_history_finding(path, 0, symbol, message, 1))
+    }
+}
+
+priv fn policy_history_effect_boundary_key(eb: PolicyHistoryEffectBoundary) -> str {
+    "${eb.origin.len()}:${eb.origin}${eb.kind.len()}:${eb.kind}${eb.pattern.len()}:${eb.pattern}"
+}
+
+priv fn policy_history_effect_boundary_map(items: Vec<PolicyHistoryEffectBoundary>)
+    -> Map<str, PolicyHistoryEffectBoundary> {
+    let out = Map.new<str, PolicyHistoryEffectBoundary>()
+    for eb in items {
+        out.insert(policy_history_effect_boundary_key(eb), PolicyHistoryEffectBoundary {
+            origin: eb.origin.clone(), kind: eb.kind.clone(), pattern: eb.pattern.clone(),
+        })
+    }
+    out
+}
+
+priv fn policy_history_effect_boundary_changes(old: PolicyHistoryConfig, new: PolicyHistoryConfig,
+    path: str, mut out: Vec<Finding>) {
+    let before = policy_history_effect_boundary_map(old.document.effect_boundaries)
+    let after = policy_history_effect_boundary_map(new.document.effect_boundaries)
+    let keys = before.keys_view().to_vec()
+    keys.sort()
+    let seen = Set.new<str>()
+    for key in keys {
+        if after.contains(key) || !seen.insert(key.clone()) { continue }
+        let eb = before.lookup(key) ?? continue
+        let symbol = "${eb.origin} ${eb.kind} ${eb.pattern}"
+        let message = "Policy relaxed: removed effect boundary ${eb.origin} forbid_${eb.kind} ${eb.pattern}."
         out.push(policy_history_finding(path, 0, symbol, message, 1))
     }
 }
@@ -488,6 +559,7 @@ fn policy_history_compare(root: str, previous_root: str, config_path: str, scope
     let display = policy_history_config_path(root, config_path)
     policy_history_rule_changes(old_config, new_config, display, mut out)
     policy_history_boundary_changes(old_config, new_config, display, mut out)
+    policy_history_effect_boundary_changes(old_config, new_config, display, mut out)
     let old_paths = match policy_history_old_paths(previous_root, scope) {
         .Ok(paths) => paths,
         .Err(reason) => return reason,
