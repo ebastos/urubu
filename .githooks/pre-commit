@@ -29,7 +29,7 @@ blood build -o "$tmp/urubu"
 
 export GIT_DIR="$repo" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$tmp/index"
 if git rev-parse --verify --quiet HEAD >/dev/null; then
-    "$tmp/urubu" diff HEAD . --select H001,H002,H003,H008 --fail-on warning
+    "$tmp/urubu" review --staged --fail-on warning
 else
     "$tmp/urubu" check .
 fi

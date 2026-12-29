@@ -294,10 +294,14 @@ the index to a temporary directory, runs Blood check, lint and unit tests,
 then builds Urubu from that snapshot. Unstaged edits stay out of the checks.
 Blood may update its compiler store.
 
-The staged build runs `urubu diff HEAD . --select H001,H002,H003,H008 --fail-on warning`.
-New complexity, exact duplication or reachability regressions block the commit,
-as do failed checks or incomplete analysis. Existing warnings alone do not.
-The first commit has no comparison base, so it uses `urubu check .` instead.
+The staged build runs `urubu review --staged --fail-on warning`.
+It checks the stage-zero Git index across all enabled historical regression
+rules (complexity, duplication, reachability, boundary history, contract and
+capability growth, and policy/suppression history). New warning- or error-level
+regressions block the commit, as do failed checks or incomplete analysis.
+Existing warnings alone do not, and informational findings (such as H016) do
+not fail the warning gate. The first commit has no comparison base, so it uses
+`urubu check .` instead.
 To restore Git's default hook lookup, run `git config --local --unset core.hooksPath`.
 
 Run the integration suites sequentially with Bash, Python 3, Git, Node and
