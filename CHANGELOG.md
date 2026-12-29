@@ -4,6 +4,11 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.4.2 — 2026-12-29
+
+### Bug fixes
+- Handle CRLF line endings in the `impact` declaration-fingerprint test (`query/impact_tests.blood`) so the Windows release build and test suite pass cleanly.
+
 ## v0.4.1 — 2026-12-29
 
 ### Maintainability
