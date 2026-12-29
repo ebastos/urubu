@@ -21,7 +21,8 @@ changing the base, policy, baseline or scope.
 
 ## Snapshot contents
 
-The saved JSON has `schema_version` 1 and `kind` `urubu.review`. It is a
+The saved JSON has `schema_version` 2 and `kind` `urubu.review`. `urubu verify`
+continues to accept `schema_version` 1 snapshots (without `base_cache`). It is a
 presentation-independent record, not a rendered report. It contains:
 
 * the requested base revision and the immutable Git tree resolved once;
@@ -30,7 +31,29 @@ presentation-independent record, not a rendered report. It contains:
 * the baseline path and exact baseline text, when one was used;
 * sorted source coverage and suppression fingerprints;
 * findings identified by rule, path and symbol, with severity, actual and
-  limit. Line, column and message are deliberately excluded from identity.
+  limit. Line, column and message are deliberately excluded from identity;
+* an optional `base_cache` holding validated base-tree compiler evidence
+  (`blood_version`, `tree`, `definitions`, `deps`, `cycles`, and `findings`),
+  keyed by `(blood --version, base.tree)`.
+
+When `base_cache` is present and matches both the current `blood --version`
+output and the snapshot's pinned `base.tree`, `verify` skips the historical
+Blood compiler build while still opening the immutable base tree and running
+every comparison, contract, clone and policy check. On a `schema_version` 1
+snapshot, when `base_cache` is omitted, or when `blood --version` differs,
+`verify` falls back transparently to the full historical compiler pass.
+
+`base_cache` is validated fail-closed: a `schema_version` 1 snapshot carrying
+`base_cache`, a mismatched or non-OID `base_cache.tree`, an empty or oversized
+`blood_version`, dependency or cycle counts at or above the edge limit, invalid
+edge or cycle module paths, malformed definitions, unknown rules, invalid
+severities or finding paths/symbols, empty definition inventories, or missing
+`previous-definition` / function `C001` consistency rows exit 2 with no
+machine-readable stdout. Saved review snapshots are unsigned local JSON records
+(like their saved `findings`, `gate`, and `policy`): keep them private and do
+not accept untrusted snapshots from third parties. If embedding `base_cache`
+would push the snapshot over the 16 MiB limit, `review --save` omits
+`base_cache` and writes the snapshot cleanly.
 
 Suppression fingerprints use the complete token sequence on the directive's
 target line plus the name of the containing function, length-prefixed so the

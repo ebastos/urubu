@@ -1,0 +1,230 @@
+namespace urubu
+
+const VERIFY_SNAPSHOT_VERSION: u64 = 2
+const VERIFY_LEGACY_SNAPSHOT_VERSION: u64 = 1
+const VERIFY_MAX_BLOOD_VERSION: u64 = 512
+
+@derive(std.Json)
+priv struct VerifyBaseCache {
+    blood_version: str,
+    tree: str,
+    definitions: Vec<Definition>,
+    deps: Vec<ModuleEdge>,
+    cycles: Vec<Vec<str>>,
+    findings: Vec<Finding>,
+}
+
+fn verify_blood_version() -> Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command("blood")
+    std.sys.arg(mut cmd, "--version")
+    let out: Option<std.sys.Output> = try std.sys.Process.run_status(cmd)
+    let .Some(result) = out else { return .Err("cannot run blood --version; check PATH") }
+    if !(result.status is .Code { code: 0 }) {
+        return .Err("blood --version exited unsuccessfully")
+    }
+    let version = result.stdout.trim()
+    if version.is_empty() || !verify_bounded(version, VERIFY_MAX_BLOOD_VERSION) {
+        return .Err("invalid blood --version output")
+    }
+    .Ok(version)
+}
+
+fn verify_valid_cache_finding(f: Finding) -> bool {
+    if !known_rule(f.rule) && f.rule != "previous-definition" { return false }
+    verify_severity(f.severity) && verify_finding_path(f.path) &&
+        verify_bounded(f.symbol, VERIFY_MAX_SYMBOL)
+}
+
+fn verify_valid_cache_def_bounds(d: Definition) -> bool {
+    snapshot_path(d.file) && verify_finding_path(d.module) &&
+        verify_bounded(d.name, VERIFY_MAX_SYMBOL) && verify_bounded(d.sig, VERIFY_MAX_SYMBOL)
+}
+
+fn verify_valid_cache_definition(d: Definition) -> bool {
+    if d.name.is_empty() || d.kind.is_empty() { return false }
+    verify_valid_cache_def_bounds(d)
+}
+
+fn verify_validate_cache_deps(deps: Vec<ModuleEdge>) -> str {
+    if deps.len() >= EDGE_LIMIT {
+        return "saved review base_cache dependency limit reached"
+    }
+    for edge in deps {
+        if !verify_finding_path(edge.from) || !verify_finding_path(edge.to) {
+            return "invalid saved review base_cache dependency edge"
+        }
+    }
+    ""
+}
+
+fn verify_valid_cache_cycle(group: Vec<str>) -> bool {
+    if group.len() < 2 { return false }
+    for member in group {
+        if !verify_finding_path(member) { return false }
+    }
+    true
+}
+
+fn verify_validate_cache_cycles(cycles: Vec<Vec<str>>) -> str {
+    if cycles.len() >= EDGE_LIMIT {
+        return "saved review base_cache cycle limit reached"
+    }
+    for group in cycles {
+        if !verify_valid_cache_cycle(group) {
+            return "invalid saved review base_cache cycle"
+        }
+    }
+    ""
+}
+
+fn verify_validate_cache_findings(findings: Vec<Finding>) -> str {
+    for f in findings {
+        if !verify_valid_cache_finding(f) {
+            return "invalid saved review base_cache finding"
+        }
+    }
+    ""
+}
+
+fn verify_validate_cache_definitions(definitions: Vec<Definition>) -> str {
+    for d in definitions {
+        if !verify_valid_cache_definition(d) {
+            return "invalid saved review base_cache definition"
+        }
+    }
+    ""
+}
+
+fn verify_validate_cache_consistency(cache: VerifyBaseCache) -> str {
+    if cache.definitions.is_empty() {
+        return "saved review base_cache has no definitions"
+    }
+    let prev_defs: u64 = 0
+    let c001_ids = Set.new<str>()
+    for f in cache.findings {
+        if f.rule == "previous-definition" { prev_defs += 1 }
+        if f.rule == "C001" { let _ = c001_ids.insert(verify_id("C001", f.path, f.symbol)) }
+    }
+    if prev_defs != cache.definitions.len() {
+        return "saved review base_cache definition inventory does not match findings"
+    }
+    for d in cache.definitions {
+        if d.kind == "fn" && !c001_ids.contains(verify_id("C001", d.file, d.name)) {
+            return "saved review base_cache is missing C001 measurement for function"
+        }
+    }
+    ""
+}
+
+fn verify_validate_base_cache_content(cache: VerifyBaseCache) -> str {
+    let deps_problem = verify_validate_cache_deps(cache.deps)
+    if deps_problem != "" { return deps_problem }
+    let cycles_problem = verify_validate_cache_cycles(cache.cycles)
+    if cycles_problem != "" { return cycles_problem }
+    let finding_problem = verify_validate_cache_findings(cache.findings)
+    if finding_problem != "" { return finding_problem }
+    let def_problem = verify_validate_cache_definitions(cache.definitions)
+    if def_problem != "" { return def_problem }
+    verify_validate_cache_consistency(cache)
+}
+
+fn verify_validate_base_cache(doc: VerifySnapshot) -> str {
+    let .Some(cache) = doc.base_cache else { return "" }
+    if doc.schema_version == VERIFY_LEGACY_SNAPSHOT_VERSION {
+        return "schema_version 1 review snapshot cannot carry base_cache"
+    }
+    if cache.blood_version.trim().is_empty() || !verify_bounded(cache.blood_version, VERIFY_MAX_BLOOD_VERSION) {
+        return "invalid saved review base_cache blood_version"
+    }
+    if cache.tree != doc.base.tree || !snapshot_oid(cache.tree) {
+        return "saved review base_cache tree does not match base.tree"
+    }
+    verify_validate_base_cache_content(cache)
+}
+
+fn verify_cache_cycles(cycles: Vec<Vec<str>>) -> Vec<Vec<str>> {
+    let kept: Vec<Vec<str>> = []
+    for group in cycles {
+        if group.len() >= 2 { kept.push(group.clone()) }
+    }
+    kept
+}
+
+fn verify_base_cache_from(tree: str, captured: CollectedCompiler) -> Option<VerifyBaseCache>
+    needs { std.sys.Process } {
+    if !captured.issue.is_empty() { return .None }
+    let .Ok(version) = verify_blood_version() else { return .None }
+    .Some(VerifyBaseCache {
+        blood_version: version,
+        tree: tree.clone(),
+        definitions: captured.graph.definitions.clone(),
+        deps: captured.graph.deps.clone(),
+        cycles: verify_cache_cycles(captured.graph.cycles),
+        findings: captured.findings.clone(),
+    })
+}
+
+fn verify_encode_bounded(snapshot: VerifySnapshot, max_bytes: u64) -> Result<str, str> {
+    let encoded = "${std.json.encode(snapshot)}\n"
+    if encoded.len() > max_bytes { return .Err("review snapshot exceeds the size limit") }
+    .Ok(encoded)
+}
+
+fn verify_prepare_snapshot_cache(mut snapshot: VerifySnapshot, rules: Vec<str>,
+    captured: CollectedCompiler) needs { std.sys.Process } {
+    if compiler_history_requested(rules) {
+        snapshot.base_cache = verify_base_cache_from(snapshot.base.tree, captured)
+    }
+    if snapshot.base_cache is .Some(_) && !verify_validate_base_cache(snapshot).is_empty() {
+        snapshot.base_cache = .None
+    }
+}
+
+fn verify_encode_snapshot_bounded(mut snapshot: VerifySnapshot, rules: Vec<str>,
+    captured: CollectedCompiler, max_bytes: u64) -> Result<str, str> needs { std.sys.Process } {
+    verify_prepare_snapshot_cache(mut snapshot, rules, captured)
+    if snapshot.base_cache is .Some(_) {
+        if verify_encode_bounded(snapshot, max_bytes) is .Ok(encoded) { return .Ok(encoded) }
+        snapshot.base_cache = .None
+    }
+    if max_bytes == VERIFY_MAX_SNAPSHOT { return verify_encode(snapshot) }
+    verify_encode_bounded(snapshot, max_bytes)
+}
+
+fn verify_encode_snapshot(mut snapshot: VerifySnapshot, rules: Vec<str>,
+    captured: CollectedCompiler) -> Result<str, str> needs { std.sys.Process } {
+    verify_encode_snapshot_bounded(mut snapshot, rules, captured, VERIFY_MAX_SNAPSHOT)
+}
+
+fn verify_cache_precollected(snapshot: VerifySnapshot, rules: Vec<str>)
+    -> Result<Option<CollectedCompiler>, str> needs { std.sys.Process } {
+    let .Some(cache) = snapshot.base_cache else { return .Ok(.None) }
+    if !compiler_history_requested(rules) { return .Ok(.None) }
+    let current_ver = match verify_blood_version() {
+        .Err(e) => return .Err(e),
+        .Ok(v) => v,
+    }
+    if current_ver != cache.blood_version { return .Ok(.None) }
+    .Ok(.Some(CollectedCompiler {
+        issue: "",
+        findings: cache.findings.clone(),
+        graph: CompilerGraph {
+            definitions: cache.definitions.clone(),
+            deps: cache.deps.clone(),
+            cycles: cache.cycles.clone(),
+        },
+    }))
+}
+
+fn verify_review_with_cache(run: Cli, policy: Policy, config_path: str,
+    snapshot: VerifySnapshot, rules: Vec<str>)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let precollected = match verify_cache_precollected(snapshot, rules) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    match precollected {
+        .Some(_) => review_at_tree_with_base(run, policy, config_path, snapshot.base.tree, rules, move precollected),
+        .None => review_at_tree(run, policy, config_path, snapshot.base.tree, rules),
+    }
+}

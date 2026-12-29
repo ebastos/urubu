@@ -305,9 +305,25 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
     .Ok(suppress_findings(opts.root, raw))
 }
 
+priv fn review_compare_with(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
+    mut current_graph: CompilerGraph, mut raw: Vec<Finding>,
+    move precollected: Option<CollectedCompiler>, capture: bool, mut captured: CollectedCompiler) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if capture || precollected is .Some(_) {
+        let options = CompareHistoryOptions { include_untracked: true, capture: capture }
+        return compare_history_mode_with(opts.root, tree, config_path, policy, rules, options,
+            mut current_graph, mut raw, move precollected, mut captured)
+    }
+    if config_path == std.path.join(opts.root, "urubu.json") {
+        return compare_review_graph(opts.root, tree, policy, rules, mut current_graph, mut raw)
+    }
+    compare_review_graph_config(opts.root, tree, policy, rules, config_path, mut current_graph, mut raw)
+}
+
 // Review one immutable base tree with the enabled historical regression set.
 // The tree is resolved by the caller so verify can pin it exactly once.
-fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>)
+priv fn review_at_tree_with(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
+    move precollected: Option<CollectedCompiler>, capture: bool, mut captured: CollectedCompiler)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if rules.is_empty() {
         return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
@@ -322,15 +338,30 @@ fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules:
     }
     current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
-    let compared = if config_path == std.path.join(opts.root, "urubu.json") {
-        compare_review_graph(opts.root, tree, policy, rules, mut current_graph, mut raw)
-    } else {
-        compare_review_graph_config(opts.root, tree, policy, rules, config_path,
-            mut current_graph, mut raw)
-    }
+    let compared = review_compare_with(opts, policy, config_path, tree, rules,
+        mut current_graph, mut raw, move precollected, capture, mut captured)
     if compared != "" { return .Err(compared) }
     raw.retain { f => rules.contains(f.rule) }
     .Ok(suppress_findings(opts.root, raw))
+}
+
+fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
+    review_at_tree_with(opts, policy, config_path, tree, rules, .None, false, mut unused)
+}
+
+fn review_at_tree_with_base(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
+    move precollected: Option<CollectedCompiler>) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
+    review_at_tree_with(opts, policy, config_path, tree, rules, move precollected, false, mut unused)
+}
+
+fn review_at_tree_capture(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
+    mut captured: CollectedCompiler) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    review_at_tree_with(opts, policy, config_path, tree, rules, .None, true, mut captured)
 }
 
 priv fn review_at_tree_parallel(opts: Cli, policy: Policy, config_path: str, tree: str,

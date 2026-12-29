@@ -359,12 +359,18 @@ json H001
 node -e '
     const assert = require("node:assert/strict");
     const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    assert.equal(doc.schema_version, 1);
+    assert.equal(doc.schema_version, 2);
     assert.equal(doc.kind, "urubu.review");
     assert.equal(doc.findings.length, 1);
     assert.equal(doc.findings[0].rule, "H001");
+    assert.ok(doc.base_cache);
+    assert.equal(doc.base_cache.tree, doc.base.tree);
+    assert.ok(doc.base_cache.blood_version.startsWith("blood "));
+    assert.ok(Array.isArray(doc.base_cache.definitions) && doc.base_cache.definitions.length > 0);
+    assert.ok(Array.isArray(doc.base_cache.findings) && doc.base_cache.findings.length > 0);
 ' "$tmp/review.json"
 expect 1 verify "$tmp/review.json" --format json
+cp "$tmp/out" "$tmp/verify-fast.json"
 node -e '
     const assert = require("node:assert/strict");
     const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
@@ -372,7 +378,47 @@ node -e '
     assert.equal(doc.kind, "urubu.verify");
     assert.equal(doc.gate_reached, true);
     assert.deepEqual(doc.counts, { resolved: 0, improved: 0, unchanged: 1, introduced: 0, worsened: 0 });
-' <"$tmp/out"
+' <"$tmp/verify-fast.json"
+# Mismatched blood_version falls back cleanly with byte-for-byte identical output.
+node -e '
+    const fs = require("node:fs");
+    const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    doc.base_cache.blood_version = "blood 0.0.25 (old)";
+    fs.writeFileSync(process.argv[2], JSON.stringify(doc) + "\n");
+' "$tmp/review.json" "$tmp/review-old-ver.json"
+expect 1 verify "$tmp/review-old-ver.json" --format json
+cmp "$tmp/verify-fast.json" "$tmp/out"
+# Legacy schema_version 1 snapshot without base_cache stays compatible and identical.
+node -e '
+    const fs = require("node:fs");
+    const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    doc.schema_version = 1;
+    delete doc.base_cache;
+    fs.writeFileSync(process.argv[2], JSON.stringify(doc) + "\n");
+' "$tmp/review.json" "$tmp/review-v1.json"
+expect 1 verify "$tmp/review-v1.json" --format json
+cmp "$tmp/verify-fast.json" "$tmp/out"
+# Tampered base_cache.tree fails closed with exit 2 and empty stdout.
+node -e '
+    const fs = require("node:fs");
+    const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    doc.base_cache.tree = "0123456789012345678901234567890123456789";
+    fs.writeFileSync(process.argv[2], JSON.stringify(doc) + "\n");
+' "$tmp/review.json" "$tmp/review-tampered.json"
+expect 2 verify "$tmp/review-tampered.json" --format json
+test ! -s "$tmp/out"
+grep -q 'base_cache' "$tmp/err"
+# Wiped base_cache definitions/findings fail closed instead of hiding H001.
+node -e '
+    const fs = require("node:fs");
+    const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    doc.base_cache.definitions = [];
+    doc.base_cache.findings = [];
+    fs.writeFileSync(process.argv[2], JSON.stringify(doc) + "\n");
+' "$tmp/review.json" "$tmp/review-wiped.json"
+expect 2 verify "$tmp/review-wiped.json" --format json
+test ! -s "$tmp/out"
+grep -q 'no definitions' "$tmp/err"
 cp tests/advanced/before.txt "$verify/main.blood"
 expect 0 verify "$tmp/review.json" --format json
 node -e '

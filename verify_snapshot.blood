@@ -61,6 +61,7 @@ priv struct VerifySnapshot {
     coverage: Vec<str>,
     suppressions: Vec<VerifySuppression>,
     findings: Vec<VerifyFinding>,
+    @std.Json(omit_empty) base_cache: Option<VerifyBaseCache> = .None,
 }
 
 // The identity deliberately excludes line, column and message. Length
@@ -238,9 +239,11 @@ fn verify_rules_match(policy: Policy, rules: Vec<str>) -> bool {
 
 fn verify_decode_document(text: str) -> Result<VerifySnapshot, str> {
     let doc = std.json.decode<VerifySnapshot>(text) catch {
-        std.json.Bad { .. } => return .Err("invalid saved review JSON; expected Urubu review snapshot v1"),
+        std.json.Bad { .. } => return .Err("invalid saved review JSON; expected Urubu review snapshot v1 or v2"),
     }
-    if doc.schema_version != 1 || doc.kind != "urubu.review" {
+    let supported = doc.schema_version == VERIFY_LEGACY_SNAPSHOT_VERSION ||
+        doc.schema_version == VERIFY_SNAPSHOT_VERSION
+    if !supported || doc.kind != "urubu.review" {
         return .Err("unsupported saved review format")
     }
     .Ok(doc)
@@ -294,6 +297,8 @@ fn verify_decode(text: str) -> Result<VerifySnapshot, str> {
     if finding_problem != "" { return .Err(finding_problem) }
     let policy_problem = verify_saved_policy_problem(doc)
     if policy_problem != "" { return .Err(policy_problem) }
+    let cache_problem = verify_validate_base_cache(doc)
+    if cache_problem != "" { return .Err(cache_problem) }
     .Ok(doc)
 }
 
@@ -404,9 +409,7 @@ fn verify_snapshot_findings(findings: Vec<Finding>) -> Result<Vec<VerifyFinding>
 }
 
 fn verify_encode(snapshot: VerifySnapshot) -> Result<str, str> {
-    let encoded = "${std.json.encode(snapshot)}\n"
-    if encoded.len() > VERIFY_MAX_SNAPSHOT { return .Err("review snapshot exceeds the size limit") }
-    .Ok(encoded)
+    verify_encode_bounded(snapshot, VERIFY_MAX_SNAPSHOT)
 }
 
 // Resolve the base exactly once, use that immutable tree for the comparison,
@@ -421,7 +424,8 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
         .Err(e) => return .Err(e),
         .Ok(planned) => planned,
     }
-    let raw = match review_at_tree(opts, policy, config_path, tree, rules) {
+    let previous_compiler = CollectedCompiler { issue: "not collected", findings: [], graph: CompilerGraph {} }
+    let raw = match review_at_tree_capture(opts, policy, config_path, tree, rules, mut previous_compiler) {
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }
@@ -442,12 +446,12 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
         .Ok(rows) => rows,
     }
     let snapshot = VerifySnapshot {
-        schema_version: 1,
+        schema_version: VERIFY_SNAPSHOT_VERSION,
         kind: "urubu.review",
         root: opts.root.clone(),
         base: VerifyBase { revision: opts.revision.clone(), tree: tree },
         gate: opts.gate.clone(),
-        rules: rules,
+        rules: rules.clone(),
         policy: VerifyPolicySnapshot {
             select: opts.select.clone(),
             ignore: opts.ignore.clone(),
@@ -465,7 +469,7 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
         suppressions: suppressions,
         findings: findings,
     }
-    let encoded = match verify_encode(snapshot) {
+    let encoded = match verify_encode_snapshot(mut snapshot, rules, previous_compiler) {
         .Err(e) => return .Err(e),
         .Ok(text) => text,
     }

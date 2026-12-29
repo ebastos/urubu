@@ -103,7 +103,8 @@ test "saved review validation rejects malformed envelopes and fields" {
     let valid = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
     let .Ok(encoded) = verify_encode(valid) else { assert false; return }
     assert verify_decode(encoded.replace("\"kind\":\"urubu.review\"", "\"kind\":\"other\"")).is_err()
-    assert verify_decode(encoded.replace("\"schema_version\":1", "\"schema_version\":2")).is_err()
+    assert verify_decode(encoded.replace("\"schema_version\":1", "\"schema_version\":3")).is_err()
+    assert verify_decode(encoded.replace("\"schema_version\":1", "\"schema_version\":0")).is_err()
     assert verify_decode(encoded.replace("0123456789012345678901234567890123456789", "xyz")).is_err()
     assert verify_decode(encoded.replace("\"gate\":\"warning\"", "\"gate\":\"loud\"")).is_err()
     assert verify_decode(encoded.replace("\"rules\":[\"H001\"]", "\"rules\":[\"H002\"]")).is_err()
@@ -351,4 +352,224 @@ test "saved review self-audit rules may add H015 over a disabled current policy"
     let forged = audit.clone()
     forged.push("C001")
     assert !verify_rules_match(policy, forged)
+}
+
+fn verify_test_definition(name: str, file: str, kind: str) -> Definition {
+    Definition {
+        name: name.clone(), file: file.clone(), module: ".", sig: "fn $name()",
+        kind: kind.clone(), cc: 2, exprs: 4, callers: 0, callees: 0, wrapper: false,
+    }
+}
+
+fn verify_test_cache_findings(file: str, symbol: str) -> Vec<Finding> {
+    [
+        verify_test_finding("C001", file, symbol, 2, 10),
+        Finding {
+            rule: "previous-definition", path: file.clone(), line: 0, column: 0,
+            symbol: symbol.clone(), message: "fn", severity: "info", actual: 1, limit: 0,
+        },
+    ]
+}
+
+fn verify_test_cache(version: str, tree: str) -> VerifyBaseCache {
+    VerifyBaseCache {
+        blood_version: version.clone(),
+        tree: tree.clone(),
+        definitions: [verify_test_definition("demo.f", "main.blood", "fn")],
+        deps: [ModuleEdge { from: "a", to: "b", count: 1 }],
+        cycles: [["a", "b"]],
+        findings: verify_test_cache_findings("main.blood", "demo.f"),
+    }
+}
+
+test "verify accepts legacy schema_version 1 snapshot without base_cache" {
+    let legacy = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    let .Ok(encoded) = verify_encode(legacy) else { assert false; return }
+    assert encoded.contains("\"schema_version\":1")
+    assert !encoded.contains("\"base_cache\"")
+    let .Ok(decoded) = verify_decode(encoded) else { assert false; return }
+    assert decoded.schema_version == 1
+    assert decoded.base_cache is .None
+}
+
+test "verify_encode_snapshot writes schema_version 2 with base_cache matching blood --version" {
+    provide { std.sys.Host } {
+        let .Ok(current_ver) = verify_blood_version() else { assert false; return }
+        let snapshot = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        snapshot.schema_version = VERIFY_SNAPSHOT_VERSION
+        let tree = snapshot.base.tree.clone()
+        let captured = CollectedCompiler {
+            issue: "",
+            findings: verify_test_cache_findings("main.blood", "demo.f"),
+            graph: CompilerGraph {
+                definitions: [verify_test_definition("demo.f", "main.blood", "fn")],
+                deps: [ModuleEdge { from: "a", to: "b", count: 1 }],
+                cycles: [["a", "b"]],
+            },
+        }
+        let .Ok(encoded) = verify_encode_snapshot(mut snapshot, ["H001"], captured) else { assert false; return }
+        assert encoded.contains("\"schema_version\":2")
+        assert encoded.contains("\"base_cache\"")
+        let .Ok(decoded) = verify_decode(encoded) else { assert false; return }
+        assert decoded.schema_version == 2
+        let .Some(cache) = decoded.base_cache else { assert false; return }
+        assert cache.blood_version == current_ver
+        assert cache.tree == tree
+        assert cache.definitions.len() == 1 && cache.deps.len() == 1 && cache.findings.len() == 2
+
+        let tight_snap = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        tight_snap.schema_version = VERIFY_SNAPSHOT_VERSION
+        let .Ok(no_cache_len) = verify_encode(tight_snap) else { assert false; return }
+        let .Ok(omitted) = verify_encode_snapshot_bounded(mut tight_snap, ["H001"], captured, no_cache_len.len())
+            else { assert false; return }
+        let .Ok(omitted_doc) = verify_decode(omitted) else { assert false; return }
+        assert omitted_doc.schema_version == 2 && omitted_doc.base_cache is .None
+
+        let missing = CollectedCompiler { issue: "not collected", findings: [], graph: CompilerGraph {} }
+        let no_cache_snap = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        no_cache_snap.schema_version = VERIFY_SNAPSHOT_VERSION
+        let .Ok(no_cache_encoded) = verify_encode_snapshot(mut no_cache_snap, ["H001"], missing) else { assert false; return }
+        let .Ok(no_cache_decoded) = verify_decode(no_cache_encoded) else { assert false; return }
+        assert no_cache_decoded.base_cache is .None
+    }
+}
+
+fn verify_test_v2_with_cache(cache: VerifyBaseCache) -> VerifySnapshot {
+    let snap = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    snap.schema_version = VERIFY_SNAPSHOT_VERSION
+    snap.base_cache = .Some(cache.clone())
+    snap
+}
+
+test "verify_validate_base_cache rejects invalid header, tree, version and structural entries" {
+    let base_tree = "0123456789012345678901234567890123456789"
+    let other_tree = "abcdef0123456789012345678901234567890123"
+    let v1_with_cache = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+    v1_with_cache.base_cache = .Some(verify_test_cache("blood 0.0.26", base_tree))
+    assert verify_validate_base_cache(v1_with_cache).contains("schema_version 1")
+
+    assert verify_validate_base_cache(verify_test_v2_with_cache(verify_test_cache("blood 0.0.26", other_tree))).contains("base.tree")
+    let bad_oid = verify_test_v2_with_cache(verify_test_cache("blood 0.0.26", "not-an-oid"))
+    bad_oid.base.tree = "not-an-oid"
+    assert verify_validate_base_cache(bad_oid) != ""
+    assert verify_validate_base_cache(verify_test_v2_with_cache(verify_test_cache("   ", base_tree))).contains("blood_version")
+
+    let bad_def = verify_test_cache("blood 0.0.26", base_tree)
+    bad_def.definitions = [verify_test_definition("", "main.blood", "fn")]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_def)).contains("definition")
+
+    let bad_def_file = verify_test_cache("blood 0.0.26", base_tree)
+    bad_def_file.definitions = [verify_test_definition("demo.f", "../escape.blood", "fn")]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_def_file)).contains("definition")
+
+    let bad_dep = verify_test_cache("blood 0.0.26", base_tree)
+    bad_dep.deps = [ModuleEdge { from: "../escape", to: "b", count: 1 }]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_dep)).contains("dependency")
+
+    let short_cycle = verify_test_cache("blood 0.0.26", base_tree)
+    short_cycle.cycles = [["a"]]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(short_cycle)).contains("cycle")
+
+    let abs_cycle = verify_test_cache("blood 0.0.26", base_tree)
+    abs_cycle.cycles = [["/abs", "b"]]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(abs_cycle)).contains("cycle")
+
+    assert verify_validate_base_cache(verify_test_v2_with_cache(verify_test_cache("blood 0.0.26", base_tree))) == ""
+}
+
+test "verify_validate_base_cache rejects invalid findings and inconsistent inventories" {
+    let base_tree = "0123456789012345678901234567890123456789"
+    let bad_rule = verify_test_cache("blood 0.0.26", base_tree)
+    bad_rule.findings[0].rule = "FAKE"
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_rule)).contains("finding")
+
+    let bad_sev = verify_test_cache("blood 0.0.26", base_tree)
+    bad_sev.findings[0].severity = "fatal"
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_sev)).contains("finding")
+
+    let bad_path = verify_test_cache("blood 0.0.26", base_tree)
+    bad_path.findings[0].path = "../escape.blood"
+    assert verify_validate_base_cache(verify_test_v2_with_cache(bad_path)).contains("finding")
+
+    let wiped = verify_test_cache("blood 0.0.26", base_tree)
+    wiped.definitions = []
+    wiped.findings = []
+    assert verify_validate_base_cache(verify_test_v2_with_cache(wiped)).contains("no definitions")
+
+    let missing_prev = verify_test_cache("blood 0.0.26", base_tree)
+    missing_prev.findings = [verify_test_finding("C001", "main.blood", "demo.f", 2, 10)]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(missing_prev)).contains("inventory")
+
+    let missing_c001 = verify_test_cache("blood 0.0.26", base_tree)
+    missing_c001.findings = [Finding {
+        rule: "previous-definition", path: "main.blood", line: 0, column: 0,
+        symbol: "demo.f", message: "fn", severity: "info", actual: 1, limit: 0,
+    }]
+    assert verify_validate_base_cache(verify_test_v2_with_cache(missing_c001)).contains("C001")
+}
+
+test "verify_cache_precollected reuses matching cache and falls back on mismatch" {
+    provide { std.sys.Host } {
+        let .Ok(current_ver) = verify_blood_version() else { assert false; return }
+        let base_tree = "0123456789012345678901234567890123456789"
+        let snapshot = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        snapshot.schema_version = VERIFY_SNAPSHOT_VERSION
+        snapshot.base_cache = .Some(verify_test_cache(current_ver, base_tree))
+
+        let .Ok(hit) = verify_cache_precollected(snapshot, ["H001"]) else { assert false; return }
+        assert hit is .Some(_)
+        let .Ok(non_compiler) = verify_cache_precollected(snapshot, ["H002"]) else { assert false; return }
+        assert non_compiler is .None
+
+        let old_ver = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        old_ver.schema_version = VERIFY_SNAPSHOT_VERSION
+        old_ver.base_cache = .Some(verify_test_cache("blood 0.0.25 (old)", base_tree))
+        let .Ok(fallback) = verify_cache_precollected(old_ver, ["H001"]) else { assert false; return }
+        assert fallback is .None
+
+        let empty = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        let .Ok(none_cache) = verify_cache_precollected(empty, ["H001"]) else { assert false; return }
+        assert none_cache is .None
+    }
+}
+
+test "save path filters short cycles and omits invalid or empty base_cache cleanly" {
+    provide { std.sys.Host } {
+        let base_tree = "0123456789012345678901234567890123456789"
+        let mixed_cycles = CollectedCompiler {
+            issue: "",
+            findings: verify_test_cache_findings("main.blood", "demo.f"),
+            graph: CompilerGraph {
+                definitions: [verify_test_definition("demo.f", "main.blood", "fn")],
+                deps: [ModuleEdge { from: "a", to: "b", count: 1 }],
+                cycles: [["solo"], ["a", "b"]],
+            },
+        }
+        let .Some(built) = verify_base_cache_from(base_tree, mixed_cycles) else { assert false; return }
+        assert built.cycles.len() == 1 && built.cycles[0] == ["a", "b"]
+
+        let empty_defs = CollectedCompiler { issue: "", findings: [], graph: CompilerGraph {} }
+        let empty_snap = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        empty_snap.schema_version = VERIFY_SNAPSHOT_VERSION
+        let .Ok(empty_encoded) = verify_encode_snapshot_bounded(mut empty_snap, ["H001"], empty_defs, VERIFY_MAX_SNAPSHOT)
+            else { assert false; return }
+        let .Ok(empty_doc) = verify_decode(empty_encoded) else { assert false; return }
+        assert empty_doc.schema_version == 2 && empty_doc.base_cache is .None
+
+        let bad_captured = CollectedCompiler {
+            issue: "",
+            findings: verify_test_cache_findings("../escape.blood", "demo.f"),
+            graph: CompilerGraph {
+                definitions: [verify_test_definition("demo.f", "../escape.blood", "fn")],
+                deps: [],
+                cycles: [],
+            },
+        }
+        let bad_snap = verify_test_snapshot("H001", "main.blood", "demo.f", 4, 3)
+        bad_snap.schema_version = VERIFY_SNAPSHOT_VERSION
+        let .Ok(bad_encoded) = verify_encode_snapshot_bounded(mut bad_snap, ["H001"], bad_captured, VERIFY_MAX_SNAPSHOT)
+            else { assert false; return }
+        let .Ok(bad_doc) = verify_decode(bad_encoded) else { assert false; return }
+        assert bad_doc.schema_version == 2 && bad_doc.base_cache is .None
+    }
 }

@@ -33,7 +33,10 @@ files. Add `--compare` for historical checks.
 `review` reports regressions against HEAD or `--base REV`, including nonignored
 untracked sources. Changes to callers can affect unchanged definitions.
 `--staged` evaluates the index in isolation. A working-tree review can
-`--save FILE` for later `verify FILE`. Verification compares stable identities
+`--save FILE` for later `verify FILE`. Saved snapshots use `schema_version` 2
+with optional validated `base_cache` evidence keyed by `blood --version` and
+`base.tree`, while `verify` retains backward compatibility with
+`schema_version` 1 snapshots. Verification compares stable identities
 against the pinned base and rejects drift in policy, baseline, suppressions
 or source coverage. `impact SYMBOL [--kind calls|types|traits|impls|all]` and
 `impact --changed-since REV` trace callers and references (change mode targets

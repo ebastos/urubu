@@ -320,7 +320,7 @@ fn verify_current_findings(root: str, snapshot: VerifySnapshot, policy: Policy, 
         .Ok(planned) => planned,
     }
     if rules != snapshot.rules { return .Err("saved review rules do not match its policy") }
-    let visible = match review_at_tree(run, policy, config_path, snapshot.base.tree, rules) {
+    let visible = match verify_review_with_cache(run, policy, config_path, snapshot, rules) {
         .Err(e) => return .Err(e),
         .Ok(findings) => findings,
     }

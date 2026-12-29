@@ -4,7 +4,23 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
-- Target Blood 0.0.26. Check, lint, all 350 tests and the integration suite pass unchanged.
+### Toolchain and architecture
+- Target Blood **0.0.26** in CI and upgrade `.githooks/pre-commit` to run `urubu review --staged --fail-on warning`.
+- Modularize Urubu into layered directories (`core`, `policy`, `source`, `compiler`, `history`, `report`, `query`) with `urubu.json` enforcing `A005` module boundaries and `A008` effect boundaries, and split saved-review snapshot logic into `verify_snapshot.blood` and `verify_cache.blood`.
+
+### Effect boundaries and history checks
+- Add `A008` configurable effect-boundary rules (`forbid_needs` / `forbid_fails`, including `std.sys.Host` expansion) and opt-in `C008` effect surface breadth metrics.
+- Track effect-boundary regressions in `H011` and `H015`.
+
+### Impact and store safety
+- Expand `urubu impact` to support non-function targets, nested expansion, `--kind calls|types|traits|impls|all`, and `--changed-since REV` blast-radius reporting for changed definitions and new files.
+- Add `--read-only-store` on scan and query commands to forward Blood's `--read-only-store` flag and fail closed on missing or stale stores.
+
+### Performance
+- Deduplicate source file reads across compiler outline indexing and lexical analysis.
+- Run disjoint live/staged and isolated base-tree compiler passes concurrently via `std.tasks.PoolTasks` on separate stores.
+- Embed validated base-tree compiler evidence (`VerifyBaseCache`) in `urubu review --save FILE` snapshots (`schema_version` 2, keyed by `blood --version` and `base.tree`, with full backward compatibility for `schema_version` 1, fail-closed structural and inventory consistency validation, transparent fallback on toolchain mismatch, and automatic omission past the 16 MiB limit).
+  - Measured on Apple M4 (`macOS 26.7.3` / Darwin `25.6.0`, `blood 0.0.26`, `git 2.50.1`), `urubu` (`review --save HEAD~1` → `verify --format json`, 3-run median, byte-for-byte identical output): **1955.7 ms → 663.6 ms (−1292.1 ms, −66.1%, 2.95×)** vs `schema_version` 1 fallback; **1954.0 ms → 663.6 ms (2.94×)** vs mismatched `blood_version` fallback. Snapshot size: 1,278,763 bytes (1,061 defs, 22 deps, 5,666 findings).
 
 ## v0.3.0 — 2026-12-28
 

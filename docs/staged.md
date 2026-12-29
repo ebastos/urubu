@@ -84,7 +84,9 @@ Temporary source and compiler-store directories are removed on success and
 failure. A cleanup failure is reported and exits 2; it is never treated as a
 clean result. Both the current staged compiler run and the historical base
 compiler run pass `--db ../urubu-store`, resolved inside the private snapshot
-parent; neither can read or update the live checkout's store. Urubu never runs
+parent; neither can read or update the live checkout's store. When parallel
+tasks are available, the staged snapshot and isolated base-tree compiler runs
+execute concurrently on those separate stores. Urubu never runs
 the target application or its tests.
 
 ## Exit codes

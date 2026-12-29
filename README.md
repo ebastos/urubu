@@ -14,6 +14,8 @@ toolchain can update its own project store during a scan. Pass
 From a Blood project root, run `urubu review` for regressions against
 HEAD. It includes nonignored new sources and returns 1 at warning severity
 or above. Use `--staged` for the Git index or `--base REV` for a branch.
+Working-tree `review` may run the live compiler and isolated base-tree
+compiler concurrently on separate stores.
 
 ```sh
 urubu review --format json-v2 --limit 10
@@ -26,6 +28,10 @@ Replace `app.parse_header` with a symbol from the project. Read
 To check a fix, run `urubu review --save FILE` **before editing** with a new
 private file path, then `urubu verify FILE --format json` after the edit.
 Verification uses the saved base tree, even if HEAD has moved.
+`review --save` embeds validated base-tree compiler evidence (`schema_version`
+2, keyed by `blood --version` and `base.tree`) so `verify` skips the cold
+historical compiler build when the toolchain and tree match, falling back
+transparently on toolchain changes or `schema_version` 1 snapshots.
 
 ## Install
 
