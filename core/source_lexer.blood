@@ -318,3 +318,81 @@ pub fn collect_ignores(text: str, mut ignores: Map<u64, str>) {
         ignores.insert(target, move merged)
     }
 }
+
+struct SourceHeader {
+    name: str
+    start: u64
+    open: u64
+    params: u64
+}
+
+/// Count only parameter-level separators: tuple, generic and array
+/// type punctuation belongs to the parameter, not to the signature.
+priv fn source_params(ts: Vec<SourceToken>, begin: u64) -> Option<(u64, u64)> {
+    let depth: u64 = 0
+    let count: u64 = 0
+    let fresh = true
+    for i in begin..ts.len() {
+        let v = ts[i].value
+        if depth == 0 && v == ")" { return .Some((i, count)) }
+        if depth == 0 && v == "," { fresh = true; continue }
+        if fresh { count += 1; fresh = false }
+        if v == "(" || v == "[" || v == "<" || v == "{" { depth += 1 }
+        if v == ")" || v == "]" || v == ">" || v == "}" {
+            if depth == 0 { return .None }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+/// Read a dotted function name; returns the name and the index after it.
+priv fn header_name(ts: Vec<SourceToken>, start: u64) -> Option<(str, u64)> {
+    let i = start + 1
+    let name = ""
+    while i < ts.len() && ts[i].value != "(" {
+        if ts[i].value == "<" { break }
+        if !ts[i].word && ts[i].value != "." && ts[i].value != "#" { return .None }
+        name.push(ts[i].value)
+        i += 1
+    }
+    if name.is_empty() { return .None }
+    .Some((move name, i))
+}
+
+priv fn effect_clause(word: str) -> bool {
+    word == "needs" || word == "fails" || word == "ensures" || word == "requires"
+}
+
+/// Find the body brace after the parameter list, skipping effect clauses.
+priv fn header_open(ts: Vec<SourceToken>, close: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for p in close + 1..ts.len() {
+        let v = ts[p].value
+        if v == "fn" { return .None }
+        if v == "{" {
+            if depth == 0 && !effect_clause(ts[p - 1].value) {
+                return .Some(p)
+            }
+            depth += 1
+        }
+        if v == "}" {
+            if depth == 0 { return .None }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+fn source_header(ts: Vec<SourceToken>, start: u64) -> Option<SourceHeader> {
+    let (name, at) = header_name(ts, start) ?? return .None
+    let i = at
+    while i < ts.len() && ts[i].value != "(" {
+        if ts[i].value == "fn" || ts[i].value == "{" { return .None }
+        i += 1
+    }
+    if i == ts.len() { return .None }
+    let (close, count) = source_params(ts, i + 1) ?? return .None
+    let open = header_open(ts, close) ?? return .None
+    .Some(SourceHeader { name: move name, start: start, open: open, params: count })
+}

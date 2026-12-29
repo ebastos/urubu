@@ -1,0 +1,13 @@
+{
+  "architecture": {
+    "boundaries": [
+      { "from": "core", "forbid": ["policy", "source", "compiler", "history", "report", "query", "."] },
+      { "from": "policy", "forbid": ["source", "compiler", "history", "report", "query", "."] },
+      { "from": "source", "forbid": ["compiler", "history", "report", "query", "."] },
+      { "from": "compiler", "forbid": ["source", "history", "report", "query", "."] },
+      { "from": "report", "forbid": ["source", "compiler", "history", "query", "."] },
+      { "from": "history", "forbid": ["report", "query", "."] },
+      { "from": "query", "forbid": ["report", "."] }
+    ]
+  }
+}
