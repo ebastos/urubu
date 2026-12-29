@@ -69,7 +69,7 @@ fn history_git(root: str, args: [str], comparing: bool) -> Result<str, str> need
     .Ok(out.stdout.clone())
 }
 
-priv fn history_file(path: str) -> bool {
+fn history_file(path: str) -> bool {
     if !path.ends_with(".blood") || path.starts_with("/") { return false }
     for part in path.split("/") {
         if part.starts_with(".") || part == "package.blood" || part == "workspace.blood" || part == "vendor" ||

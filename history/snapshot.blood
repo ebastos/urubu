@@ -66,7 +66,7 @@ priv fn snapshot_git_cmd(root: str, args: [str]) -> std.sys.Command {
 
 // Raw object access only. Bound both streams before decoding, never accept a
 // truncated prefix, and never ask Git to run filters or retrieve missing blobs.
-priv fn snapshot_git(root: str, args: [str], limit: u64) -> Option<str> needs { std.sys.Process } {
+fn snapshot_git(root: str, args: [str], limit: u64) -> Option<str> needs { std.sys.Process } {
     let cmd = snapshot_git_cmd(root, args)
     let out = std.sys.run_bytes(cmd, limit) ?? return .None
     if out.truncated || out.timed_out || !(out.status is .Code { code: 0 }) { return .None }
@@ -197,7 +197,7 @@ priv fn snapshot_input(path: str) -> Result<bool, str> {
 }
 
 // Validate ls-tree mode, type and object ID fields.
-priv fn snapshot_header(fields: Vec<str>, width: u64) -> str {
+fn snapshot_header(fields: Vec<str>, width: u64) -> str {
     if fields.len() != 4 || (fields[0] != "100644" && fields[0] != "100755") || fields[1] != "blob" {
         return "unsupported historical Git entry (symlink, submodule or nonregular file)"
     }

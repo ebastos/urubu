@@ -436,7 +436,7 @@ test "impact direct admission stops before expanding once the limit is reached" 
             ImpactDirectCaller { name: "demo.c", file: "c.blood", kind: "fn", depth: 1, line: 1, binding: "demo.c" },
         ],
     }
-    impact_collect_report(ImpactGraph { outline: [], skipped: 0 }, ImpactIndex {}, mut state, report, mut next)
+    impact_collect_report(ImpactGraph { outline: [], skipped: 0 }, ImpactIndex {}, mut state, report, "calls", mut next)
     assert state.truncated && state.callers.len() == 1
     assert next.len() == 1 && next[0].operand == "demo.a"
 }
@@ -534,4 +534,246 @@ test "impact scope JSON includes edges field" {
     assert impact_scope_line(scope).contains("edges all")
     let report = ImpactReport { scope: ImpactScope { root: ".", edges: "types" } }
     assert std.json.encode(report).contains("\"edges\":\"types\"")
+}
+
+test "impact CLI parses --changed-since and rejects invalid combinations" {
+    let .Ok(a) = parse_cli(["impact", "--changed-since", "HEAD"]) else { assert false; return }
+    assert a.command == "impact" && a.revision == "HEAD" && a.target == "" && a.root == "."
+    let .Ok(b) = parse_cli(["impact", "--changed-since", "HEAD", "./sub", "--format", "json", "--limit", "50"]) else { assert false; return }
+    assert b.command == "impact" && b.revision == "HEAD" && b.target == "" && b.root == "./sub"
+    assert b.root_explicit && b.format == "json" && b.limit == 50
+    let .Ok(bare) = parse_cli(["impact", "--changed-since", "HEAD", "sub"]) else { assert false; return }
+    assert bare.command == "impact" && bare.revision == "HEAD" && bare.root == "sub" && bare.root_explicit
+    let .Ok(c) = parse_cli(["impact", "--changed-since=HEAD~1", "--kind", "types"]) else { assert false; return }
+    assert c.revision == "HEAD~1" && c.kind == "types"
+    assert parse_cli(["impact", "sym", "sub", "--changed-since", "HEAD"]).is_err()
+    assert parse_cli(["impact", "--changed-since", "HEAD", "a", "b"]).is_err()
+    assert parse_cli(["impact", "--changed-since", "HEAD~1..HEAD"]).is_err()
+    let both = impact_cli_problem(Cli { command: "impact", target: "foo", revision: "HEAD" })
+    assert both == "impact takes either SYMBOL or --changed-since REV, not both"
+}
+
+priv fn test_changed_decls(before: str, after: str) -> Set<str> {
+    diff_decl_maps(file_decl_scan(source_scan(before)).fps, file_decl_scan(source_scan(after)).fps).changed
+}
+
+test "impact decl fingerprints isolate changed functions from untouched siblings" {
+    let before = r#"namespace demo
+
+pub fn alpha(x: i64) -> i64 {
+    x + 1
+}
+
+pub fn beta(x: i64) -> i64 {
+    x * 2
+}
+"#
+    let after = r#"namespace demo
+
+pub fn alpha(x: i64) -> i64 {
+    x + 2
+}
+
+pub fn beta(x: i64) -> i64 {
+    x * 2
+}
+"#
+    let changed = test_changed_decls(before, after)
+    assert changed.len() == 1 && changed.contains("alpha") && !changed.contains("beta")
+
+    let comment_only = r#"namespace demo
+
+// leading note
+pub fn alpha(x: i64) -> i64 {
+    // inline comment
+    x + 1
+}
+
+pub fn beta(x: i64) -> i64 {
+    x * 2
+}
+"#
+    let none = test_changed_decls(before, comment_only)
+    assert none.is_empty()
+}
+
+test "impact decl fingerprints detect struct, const, enum, trait, impl and visibility edits" {
+    let before = r#"namespace demo
+
+pub struct Config {
+    value: i64,
+}
+
+pub enum Mode {
+    Fast,
+}
+
+pub trait Runner {
+    fn run(r: Self) -> i64
+}
+
+pub const LIMIT: i64 = 10
+
+impl Runner for Config {
+    fn run(r: Config) -> i64 { r.value }
+}
+
+pub fn keep() -> i64 { 1 }
+"#
+    let after_struct = before.replace("value: i64,", "value: u64,")
+    let c_struct = test_changed_decls(before, after_struct)
+    assert c_struct.len() == 1 && c_struct.contains("Config") && !c_struct.contains("keep")
+
+    let after_const = before.replace("LIMIT: i64 = 10", "LIMIT: i64 = 20")
+    let c_const = test_changed_decls(before, after_const)
+    assert c_const.len() == 1 && c_const.contains("LIMIT") && !c_const.contains("keep")
+
+    let after_enum = before.replace("Fast,", "Fast,\n    Slow,")
+    let c_enum = test_changed_decls(before, after_enum)
+    assert c_enum.len() == 1 && c_enum.contains("Mode") && !c_enum.contains("keep")
+
+    let after_trait = before.replace("fn run(r: Self) -> i64", "fn run(r: Self) -> u64")
+    let c_trait = test_changed_decls(before, after_trait)
+    assert c_trait.len() == 1 && c_trait.contains("Runner") && !c_trait.contains("keep")
+
+    let after_impl = before.replace("r.value", "r.value + 1")
+    let c_impl = test_changed_decls(before, after_impl)
+    assert c_impl.len() == 1 && c_impl.contains("Runner_for_Config") && !c_impl.contains("keep")
+
+    let after_vis = before.replace("pub fn keep()", "priv fn keep()")
+    let c_vis = test_changed_decls(before, after_vis)
+    assert c_vis.len() == 1 && c_vis.contains("keep")
+}
+
+test "impact decl fingerprints track service, dotted layer, bundle, namespace and removals" {
+    let before = r#"namespace demo
+
+pub service Greet {
+    fn hello() -> i64
+}
+
+pub layer Greet.Plain: Greet {
+    fn hello() -> i64 { 1 }
+}
+
+pub bundle Core {
+    a: i64,
+}
+
+pub fn removed_fn() -> i64 { 0 }
+"#
+    let after_service = before.replace("fn hello() -> i64\n", "fn hello() -> u64\n")
+    let c_service = test_changed_decls(before, after_service)
+    assert c_service.len() == 1 && c_service.contains("Greet") && !c_service.contains("Greet.Plain")
+
+    let after_layer = before.replace("{ 1 }", "{ 2 }")
+    let c_layer = test_changed_decls(before, after_layer)
+    assert c_layer.len() == 1 && c_layer.contains("Greet.Plain") && !c_layer.contains("Greet")
+
+    let after_bundle = before.replace("a: i64,", "a: u64,")
+    let c_bundle = test_changed_decls(before, after_bundle)
+    assert c_bundle.len() == 1 && c_bundle.contains("Core")
+
+    let renamed_ns = before.replace("namespace demo", "namespace other")
+    let c_ns = test_changed_decls(before, renamed_ns)
+    assert c_ns.contains("Greet") && c_ns.contains("Greet.Plain") && c_ns.contains("Core") && c_ns.contains("removed_fn")
+
+    let deleted = before.replace("pub fn removed_fn() -> i64 { 0 }", "")
+    let d_del = diff_decl_maps(file_decl_scan(source_scan(before)).fps, file_decl_scan(source_scan(deleted)).fps)
+    assert d_del.changed.is_empty() && d_del.removed.len() == 1 && d_del.removed[0] == "removed_fn"
+}
+
+test "impact exact matching avoids container-prefix over-selection and uses longest namespace" {
+    let struct_changed = Set.new<str>()
+    let _ = struct_changed.insert("Bot")
+    let bot_struct = Definition {
+        name: "demo.Bot", file: "main.blood", module: ".", sig: "pub struct demo.Bot",
+        kind: "struct", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+    let bot_bump = impact_test_definition("demo.Bot.bump", "main.blood", "pub bump(self) -> i64")
+    assert impact_def_changed(bot_struct, ["demo"], struct_changed)
+    assert !impact_def_changed(bot_bump, ["demo"], struct_changed)
+
+    let bump_changed = Set.new<str>()
+    let _ = bump_changed.insert("Bot.bump")
+    assert impact_def_changed(bot_bump, ["demo"], bump_changed)
+    assert !impact_def_changed(bot_struct, ["demo"], bump_changed)
+    assert !impact_def_changed(impact_test_definition("demo.Bot.other", "main.blood", "pub other(self) -> i64"), ["demo"], bump_changed)
+
+    let nested_ns_changed = Set.new<str>()
+    let _ = nested_ns_changed.insert("bar")
+    assert impact_strip_ns("a.b.bar", ["a", "a.b"]) == "bar"
+    assert impact_def_changed(impact_test_definition("a.b.bar", "main.blood", "pub fn bar()"), ["a", "a.b"], nested_ns_changed)
+
+    let unns_changed = Set.new<str>()
+    let _ = unns_changed.insert("prelude_fn")
+    assert impact_def_changed(impact_test_definition("prelude_fn", "main.blood", "pub fn prelude_fn()"), ["a"], unns_changed)
+    let _ = unns_changed.insert("bump")
+    assert !impact_def_changed(impact_test_definition("Config.bump", "main.blood", "pub bump(self) -> i64"), [], unns_changed)
+}
+
+test "impact impl markers match Blood compiler names for qualified and generic impls" {
+    let src = r#"namespace demo
+
+impl Show for other.Snap {
+    fn show(s: other.Snap) -> str { "snap" }
+}
+
+impl Show for Vec<u64> {
+    fn show(v: Vec<u64>) -> str { "vec" }
+}
+
+impl std.Eq for Config {
+    fn eq(a: Config, b: Config) -> bool { true }
+}
+
+impl Convert<u64> for Foo {
+    fn convert(x: u64) -> Foo { Foo {} }
+}
+"#
+    let fps = file_decl_scan(source_scan(src)).fps
+    assert fps.contains("Show_for_other_Snap")
+    assert fps.contains("Show_for_Vec_u64")
+    assert fps.contains("Eq_for_Config")
+    assert fps.contains("Convert_u64_for_Foo")
+}
+
+test "impact decl fingerprints preserve multiplicity and match method suffixes" {
+    let before = r#"namespace demo
+
+priv fn dup() -> i64 { 1 }
+priv fn dup() -> i64 { 2 }
+"#
+    let after = r#"namespace demo
+
+priv fn dup() -> i64 { 1 }
+priv fn dup() -> i64 { 3 }
+"#
+    let old_fps = file_decl_scan(source_scan(before)).fps
+    let new_fps = file_decl_scan(source_scan(after)).fps
+    assert (old_fps.lookup("dup") ?? []).len() == 2
+    assert (new_fps.lookup("dup") ?? []).len() == 2
+    let changed = test_changed_decls(before, after)
+    assert changed.contains("dup")
+
+    let dropped = r#"namespace demo
+
+priv fn dup() -> i64 { 1 }
+"#
+    let d_drop = diff_decl_maps(old_fps, file_decl_scan(source_scan(dropped)).fps)
+    assert d_drop.changed.contains("dup") && d_drop.removed.contains("dup")
+
+    let method_set = Set.new<str>()
+    let _ = method_set.insert("Bot.greet")
+    let method_def = impact_test_definition("demo.Bot.greet", "main.blood", "fn greet(self) -> i64")
+    let plain_def = impact_test_definition("demo.greet", "main.blood", "fn greet() -> i64")
+    assert impact_def_changed(method_def, ["demo"], method_set)
+    assert !impact_def_changed(plain_def, ["demo"], method_set)
+    assert !impact_def_changed(method_def, [], method_set)
+    assert impact_def_changed(impact_test_definition("Bot.greet", "main.blood", "fn greet(self) -> i64"), [], method_set)
+
+    let impl_set = Set.new<str>()
+    let _ = impl_set.insert("Runner_for_Config")
+    let impl_row = impact_test_definition("demo.Runner_for_Config", "main.blood", "impl Runner for Config")
+    assert impact_def_changed(impl_row, ["demo"], impl_set)
 }

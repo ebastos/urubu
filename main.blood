@@ -10,6 +10,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu review [PATH] [--base REV] [--staged | --save FILE]
        urubu verify FILE [PATH] [--format human|json]
        urubu impact SYMBOL [PATH] [--kind calls|types|traits|impls|all] [--format human|json] [--limit N]
+       urubu impact --changed-since REV [PATH] [--kind ...] [--format human|json] [--limit N]
        urubu similar SYMBOL [PATH] [--format human|json]
        urubu similar --changed-since REV [PATH] [--format human|json]
        urubu init [PATH] | doctor | rules | explain RULE

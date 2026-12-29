@@ -186,7 +186,7 @@ fn similar_attach_compiler(mut inv: SimilarInventory, index: SimilarCompilerInde
 // A namespace is exactly `word ("." word)*`. Stop at the first token outside
 // that grammar so a following declaration's `pub`, `priv`, `fn` and name do
 // not become part of the namespace.
-priv fn similar_namespace(tokens: [SourceToken]) -> str {
+fn similar_namespace(tokens: [SourceToken]) -> str {
     let i = 1u64
     while i < tokens.len() {
         if tokens[i - 1].value == "namespace" {
@@ -276,7 +276,7 @@ fn similar_source_inventory(root: str, policy: Policy, changed: Set<str>) -> Res
     similar_inventory_texts(paths, texts, floor, short_max, changed)
 }
 
-priv fn similar_git_paths(root: str, args: [str], label: str) -> Result<Vec<str>, str> needs { std.sys.Process } {
+fn similar_git_paths(root: str, args: [str], label: str) -> Result<Vec<str>, str> needs { std.sys.Process } {
     let listed = history_git(root, args, true)?
     if listed != "" && !listed.ends_with("\0") { return .Err("incomplete Git $label path list") }
     let paths: Vec<str> = []

@@ -1,0 +1,663 @@
+namespace urubu
+
+const IMPACT_MAX_BLOB_SIZE: u64 = 4_194_304
+const IMPACT_MAX_TREE_LIST: u64 = 8_388_608
+const IMPACT_KIND_FILE: u8 = 1
+const IMPACT_KIND_DIR: u8 = 2
+const IMPACT_KIND_OTHER: u8 = 3
+
+/// JSON v1 change-scoped impact document. `target_count` is the length of
+/// `targets` and `count` is the length of `callers`.
+@derive(std.Json)
+struct ImpactChangedReport {
+    schema_version: u64 = 1,
+    command: str = "impact",
+    revision: str = "",
+    target_count: u64 = 0,
+    targets: Vec<ImpactTarget> = [],
+    count: u64 = 0,
+    callers: Vec<ImpactCaller> = [],
+    scope: ImpactScope = ImpactScope {},
+    @std.Json(omit_empty) removed: Vec<str> = [],
+}
+
+priv struct ImpactTreeBlob {
+    oid: str,
+    size: u64,
+}
+
+priv struct ImpactChangedFiles {
+    existing: Vec<str> = [],
+    removed: Vec<str> = [],
+}
+
+priv struct ImpactChangedSelection {
+    defs: Vec<Definition> = [],
+    removed: Vec<str> = [],
+}
+
+struct DeclScanInfo {
+    fps: Map<str, Vec<str>> = Map.new(),
+    namespaces: Vec<str> = [],
+}
+
+struct DeclDiff {
+    changed: Set<str> = Set.new(),
+    removed: Vec<str> = [],
+}
+
+priv struct DeclContext {
+    fps: Map<str, Vec<str>> = Map.new(),
+    active_ns: str = "",
+    namespaces: Vec<str> = [],
+    seen_ns: Set<str> = Set.new(),
+}
+
+priv fn impact_norm_path(path: str) -> str {
+    std.path.normalize(path).replace("\\", "/")
+}
+
+priv fn impact_read_dir_kinds(root: str, rel_dir: str,
+    mut cache: Map<str, Map<str, u8>>) -> Result<Map<str, u8>, str> needs { std.sys.Fs } {
+    if cache.lookup(rel_dir) is .Some(found) { return .Ok(found) }
+    let full = if rel_dir.is_empty() { root.clone() } else { std.path.join(root, rel_dir) }
+    let exists = (try std.sys.Fs.exists(full)).ok() ?? return .Err("cannot inspect directory: $full")
+    let kinds = Map.new<str, u8>()
+    if exists {
+        let entries = (try std.sys.Fs.list(full)).ok() ?? return .Err("cannot list directory: $full")
+        for item in entries {
+            let tag = if item.kind is std.sys.FileKind.File {
+                IMPACT_KIND_FILE
+            } else if item.kind is std.sys.FileKind.Dir {
+                IMPACT_KIND_DIR
+            } else {
+                IMPACT_KIND_OTHER
+            }
+            kinds.insert(item.name.clone(), tag)
+        }
+    }
+    cache.insert(rel_dir.clone(), kinds.clone())
+    .Ok(move kinds)
+}
+
+priv fn impact_classify_ancestors(root: str, parts: [str], norm: str, is_tracked: bool,
+    mut cache: Map<str, Map<str, u8>>, mut out: ImpactChangedFiles) -> Result<Option<str>, str>
+    needs { std.sys.Fs } {
+    let cur = ""
+    for idx in 0..parts.len() - 1 {
+        let kinds = impact_read_dir_kinds(root, cur, mut cache)?
+        match kinds.lookup(parts[idx]) {
+            .Some(IMPACT_KIND_DIR) => cur = if cur.is_empty() { parts[idx].clone() } else { "$cur/${parts[idx]}" },
+            .Some(_) => return .Err("unsupported working-tree entry (symlink or nonregular file): $norm"),
+            .None => {
+                if is_tracked { out.removed.push(norm.clone()) }
+                return .Ok(.None)
+            },
+        }
+    }
+    .Ok(.Some(move cur))
+}
+
+priv fn impact_classify_entry(root: str, norm: str, is_tracked: bool,
+    mut cache: Map<str, Map<str, u8>>, mut out: ImpactChangedFiles) -> str needs { std.sys.Fs } {
+    if !snapshot_path(norm) { return "unsafe changed source path: $norm" }
+    let parts = norm.split("/")
+    let dir = match impact_classify_ancestors(root, parts, norm, is_tracked, mut cache, mut out) {
+        .Err(e) => return e,
+        .Ok(.None) => return "",
+        .Ok(.Some(v)) => v,
+    }
+    let name = parts[parts.len() - 1].clone()
+    let kinds = match impact_read_dir_kinds(root, dir, mut cache) {
+        .Err(e) => return e,
+        .Ok(v) => v,
+    }
+    match kinds.lookup(name) {
+        .Some(IMPACT_KIND_FILE) => out.existing.push(norm.clone()),
+        .Some(_) => return "unsupported working-tree entry (symlink or nonregular file): $norm",
+        .None => if is_tracked { out.removed.push(norm.clone()) },
+    }
+    ""
+}
+
+priv fn impact_filter_changed_files(root: str, tracked: [str], untracked: [str])
+    -> Result<ImpactChangedFiles, str> needs { std.sys.Fs } {
+    let seen = Set.new<str>()
+    let cache = Map.new<str, Map<str, u8>>()
+    let out = ImpactChangedFiles {}
+    let tracked_set = Set.new<str>()
+    for path in tracked {
+        let norm = impact_norm_path(path)
+        if !history_file(norm) { continue }
+        let _ = tracked_set.insert(norm.clone())
+        if !seen.insert(norm.clone()) { continue }
+        let err = impact_classify_entry(root, norm, true, mut cache, mut out)
+        if !err.is_empty() { return .Err(err) }
+    }
+    for path in untracked {
+        let norm = impact_norm_path(path)
+        if !history_file(norm) || !seen.insert(norm.clone()) { continue }
+        let err = impact_classify_entry(root, norm, tracked_set.contains(norm), mut cache, mut out)
+        if !err.is_empty() { return .Err(err) }
+    }
+    out.existing.sort()
+    out.removed.sort()
+    .Ok(move out)
+}
+
+priv fn impact_changed_files(root: str, tree: str) -> Result<ImpactChangedFiles, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    let tracked = similar_git_paths(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--relative", "--name-only", "-z", "--end-of-options", tree.clone(), "--", "."], "diff")?
+    let untracked = similar_git_paths(root,
+        ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], "untracked")?
+    impact_filter_changed_files(root, tracked, untracked)
+}
+
+priv fn impact_parse_tree_entry(entry: str, width: u64, wanted: Set<str>,
+    mut blobs: Map<str, ImpactTreeBlob>) -> str {
+    let tab = entry.find("\t") ?? return "invalid historical Git entry"
+    let path = impact_norm_path(entry[tab + 1..entry.len()].clone())
+    if !wanted.contains(path) { return "" }
+    let fields = entry[0..tab].clone().split(" ")
+    let header_err = snapshot_header(fields, width)
+    if !header_err.is_empty() { return header_err }
+    let size = std.num.parse_u64(fields[3]) ?? return "invalid historical blob size"
+    if size > IMPACT_MAX_BLOB_SIZE { return "historical source exceeds 4 MiB limit: $path" }
+    blobs.insert(move path, ImpactTreeBlob { oid: fields[2].clone(), size: size })
+    ""
+}
+
+priv fn impact_tree_blobs(root: str, tree: str, wanted: Set<str>)
+    -> Result<Map<str, ImpactTreeBlob>, str> needs { std.sys.Process } {
+    let blobs = Map.new<str, ImpactTreeBlob>()
+    if wanted.is_empty() { return .Ok(move blobs) }
+    let format = "--format=%(objectmode) %(objecttype) %(objectname) %(objectsize)%x09%(path)"
+    let listing = snapshot_git(root, ["ls-tree", "-rz", format, tree.clone(), "--", "."], IMPACT_MAX_TREE_LIST)
+        ?? return .Err("cannot read historical Git tree (missing, oversized or invalid data)")
+    if !listing.is_empty() && !listing.ends_with("\0") {
+        return .Err("incomplete historical Git tree")
+    }
+    let start = 0u64
+    while start < listing.len() {
+        let end = listing.find_from("\0", start) ?? return .Err("incomplete historical Git tree")
+        let entry = listing[start..end].clone()
+        start = end + 1
+        let problem = impact_parse_tree_entry(entry, tree.len(), wanted, mut blobs)
+        if !problem.is_empty() { return .Err(problem) }
+    }
+    .Ok(move blobs)
+}
+
+priv fn impact_read_prior_blob(root: str, path: str, blob: ImpactTreeBlob) -> Result<str, str>
+    needs { std.sys.Process } {
+    let text = snapshot_git(root, ["cat-file", "blob", blob.oid.clone()], blob.size + 1)
+        ?? return .Err("cannot read historical blob: $path")
+    if text.len() != blob.size || text.contains("\0") {
+        return .Err("invalid historical blob: $path")
+    }
+    .Ok(move text)
+}
+
+priv fn impact_read_current_file(root: str, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let full = std.path.join(root, path)
+    let text = try {
+        std.sys.Fs.read_text(full)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot read changed source $path: $kind"),
+        std.Malformed { .. } => return .Err("expected UTF-8 source: $path"),
+    }
+    if text.len() > IMPACT_MAX_BLOB_SIZE {
+        return .Err("changed source exceeds 4 MiB limit: $path")
+    }
+    if text.contains("\0") {
+        return .Err("invalid changed source (contains NUL byte): $path")
+    }
+    .Ok(move text)
+}
+
+priv fn decl_is_modifier(v: str) -> bool {
+    match v {
+        "pub" | "priv" | "linear" | "affine" | "extern" | "async" | "unsafe" | "abstract" => true,
+        _ => false,
+    }
+}
+
+priv fn decl_skip_parens_back(ts: [SourceToken], close: u64, floor: u64) -> Option<u64> {
+    let depth = 0u64
+    let p = close
+    loop {
+        let v = ts[p].value
+        if v == ")" { depth += 1 }
+        if v == "(" {
+            depth -= 1
+            if depth == 0 { return .Some(p) }
+        }
+        if p == floor { return .None }
+        p -= 1
+    }
+}
+
+priv fn decl_skip_attr_back(ts: [SourceToken], start: u64, floor: u64) -> u64 {
+    if start <= floor { return start }
+    let p = start - 1
+    if ts[p].value == ")" {
+        let open = decl_skip_parens_back(ts, p, floor) ?? return start
+        if open >= floor + 2 && ts[open - 1].word && ts[open - 2].value == "@" {
+            return open - 2
+        }
+        return start
+    }
+    if ts[p].word && p >= floor + 1 && ts[p - 1].value == "@" { return p - 1 }
+    start
+}
+
+priv fn decl_prefix_start(ts: [SourceToken], kw: u64, floor: u64) -> u64 {
+    let start = kw
+    while start > floor {
+        if decl_is_modifier(ts[start - 1].value) { start -= 1; continue }
+        let attr = decl_skip_attr_back(ts, start, floor)
+        if attr < start { start = attr; continue }
+        break
+    }
+    start
+}
+
+priv fn decl_match_brace(ts: [SourceToken], open: u64) -> u64 {
+    let depth = 0u64
+    for j in open..ts.len() {
+        let v = ts[j].value
+        if v == "{" { depth += 1 }
+        if v == "}" {
+            depth -= 1
+            if depth == 0 { return j + 1 }
+        }
+    }
+    ts.len()
+}
+
+priv fn decl_depth_step(v: str, depth: u64) -> u64 {
+    if v == "(" || v == "[" || v == "{" { return depth + 1 }
+    if (v == ")" || v == "]" || v == "}") && depth > 0 { return depth - 1 }
+    depth
+}
+
+priv fn decl_line_end(ts: [SourceToken], start: u64) -> u64 {
+    let depth = 0u64
+    for j in start..ts.len() {
+        if depth == 0 && j > start && ts[j].line > ts[j - 1].line { return j }
+        let v = ts[j].value
+        if depth == 0 && v == ";" { return j + 1 }
+        depth = decl_depth_step(v, depth)
+    }
+    ts.len()
+}
+
+priv fn decl_header_depth(v: str, depth: u64) -> u64 {
+    if v == "(" || v == "[" || v == "<" { return depth + 1 }
+    if (v == ")" || v == "]" || v == ">") && depth > 0 { return depth - 1 }
+    depth
+}
+
+priv fn decl_type_end(ts: [SourceToken], start: u64) -> u64 {
+    let depth = 0u64
+    for j in start..ts.len() {
+        let v = ts[j].value
+        if depth == 0 && v == "{" { return decl_match_brace(ts, j) }
+        if depth == 0 && v == ";" { return j + 1 }
+        if depth == 0 && j > start && ts[j].line > ts[j - 1].line { return j }
+        depth = decl_header_depth(v, depth)
+    }
+    ts.len()
+}
+
+priv fn decl_impl_marker(ts: [SourceToken], start: u64, stop: u64) -> str {
+    let parts: Vec<str> = []
+    for j in start..stop {
+        let v = ts[j].value
+        if v == "where" { break }
+        if !ts[j].word { continue }
+        if v == "std" && j == start && j + 1 < stop && ts[j + 1].value == "." { continue }
+        parts.push(v.clone())
+    }
+    std.text.join(parts, "_")
+}
+
+priv fn decl_find_for(ts: [SourceToken], start: u64, stop: u64) -> Option<u64> {
+    let depth = 0u64
+    for j in start..stop {
+        let v = ts[j].value
+        if depth == 0 && v == "for" { return .Some(j) }
+        depth = decl_header_depth(v, depth)
+    }
+    .None
+}
+
+priv fn decl_impl_key(ts: [SourceToken], kw: u64, open: u64) -> str {
+    let for_idx = decl_find_for(ts, kw + 1, open) ?? return "impl"
+    let trait_key = decl_impl_marker(ts, kw + 1, for_idx)
+    let type_key = decl_impl_marker(ts, for_idx + 1, open)
+    if trait_key.is_empty() || type_key.is_empty() { return "impl" }
+    "${trait_key}_for_${type_key}"
+}
+
+priv fn decl_find_open_brace(ts: [SourceToken], start: u64, stop: u64) -> Option<u64> {
+    let depth = 0u64
+    for j in start..stop {
+        let v = ts[j].value
+        if depth == 0 && v == "{" { return .Some(j) }
+        if depth == 0 && v == ";" { return .None }
+        depth = decl_header_depth(v, depth)
+    }
+    .None
+}
+
+priv fn fp_with_ns(ns: str, fp: str) -> str {
+    "ns:${ns.len()}:$ns|$fp"
+}
+
+priv fn decl_record(mut fps: Map<str, Vec<str>>, name: str, fp: str) {
+    let list = fps.lookup(name) ?? []
+    list.push(fp.clone())
+    fps.insert(name.clone(), move list)
+}
+
+priv fn decl_record_ns(mut ctx: DeclContext, name: str, ts: Vec<SourceToken>, start: u64, end: u64) {
+    decl_record(mut ctx.fps, name, fp_with_ns(ctx.active_ns, exact_body_key(ts, start, end)))
+}
+
+priv fn decl_read_dotted(ts: [SourceToken], start: u64) -> Option<(str, u64)> {
+    if start >= ts.len() || !ts[start].word { return .None }
+    let name = ts[start].value.clone()
+    let at = start + 1
+    while at + 1 < ts.len() && ts[at].value == "." && ts[at + 1].word {
+        name.push(".")
+        name.push(ts[at + 1].value)
+        at += 2
+    }
+    .Some((move name, at))
+}
+
+priv fn decl_scan_namespace(ts: [SourceToken], i: u64, mut ctx: DeclContext) -> Option<u64> {
+    let (name, at) = decl_read_dotted(ts, i + 1) ?? return .None
+    ctx.active_ns = name.clone()
+    if ctx.seen_ns.insert(name.clone()) { ctx.namespaces.push(move name) }
+    .Some(at)
+}
+
+priv fn decl_scan_fn(ts: Vec<SourceToken>, i: u64, floor: u64, mut ctx: DeclContext) -> Option<u64> {
+    let header = source_header(ts, i) ?? return .None
+    let stats = source_body(ts, header.open)
+    let start = decl_prefix_start(ts, i, floor)
+    let end = if stats.end < ts.len() { stats.end + 1 } else { ts.len() }
+    decl_record_ns(mut ctx, header.name, ts, start, end)
+    .Some(end)
+}
+
+priv fn decl_scan_named(ts: Vec<SourceToken>, i: u64, floor: u64, block_type: bool,
+    mut ctx: DeclContext) -> Option<u64> {
+    let (name, after_name) = decl_read_dotted(ts, i + 1) ?? return .None
+    let end = if block_type { decl_type_end(ts, after_name) } else { decl_line_end(ts, after_name) }
+    let start = decl_prefix_start(ts, i, floor)
+    decl_record_ns(mut ctx, name, ts, start, end)
+    .Some(end)
+}
+
+priv fn decl_scan_impl(ts: Vec<SourceToken>, i: u64, floor: u64, mut ctx: DeclContext) -> u64 {
+    let open = decl_find_open_brace(ts, i + 1, ts.len())
+    let (key, end) = match open {
+        .Some(at) => (decl_impl_key(ts, i, at), decl_match_brace(ts, at)),
+        .None => ("impl", decl_line_end(ts, i + 1)),
+    }
+    let start = decl_prefix_start(ts, i, floor)
+    decl_record_ns(mut ctx, key, ts, start, end)
+    end
+}
+
+priv fn decl_skip_test(ts: [SourceToken], i: u64) -> Option<u64> {
+    if i + 2 < ts.len() && ts[i + 2].value == "{" {
+        return .Some(decl_match_brace(ts, i + 2))
+    }
+    .None
+}
+
+priv fn fp_step(ts: Vec<SourceToken>, i: u64, floor: u64, mut ctx: DeclContext) -> Option<u64> {
+    match ts[i].value {
+        "namespace" => decl_scan_namespace(ts, i, mut ctx),
+        "fn" => decl_scan_fn(ts, i, floor, mut ctx),
+        "struct" | "enum" | "trait" | "effect" | "service" | "layer" | "bundle" =>
+            decl_scan_named(ts, i, floor, true, mut ctx),
+        "const" | "type" | "refined" => decl_scan_named(ts, i, floor, false, mut ctx),
+        "impl" => .Some(decl_scan_impl(ts, i, floor, mut ctx)),
+        "test" => decl_skip_test(ts, i),
+        _ => .None,
+    }
+}
+
+/// Scan all top-level declarations and active namespaces.
+/// Comments and whitespace are ignored; active namespace prefixes every fingerprint.
+fn file_decl_scan(scan: SourceScan) -> DeclScanInfo {
+    let ctx = DeclContext {}
+    let ts = scan.tokens
+    let i = 0u64
+    let floor = 0u64
+    while i < ts.len() {
+        if fp_step(ts, i, floor, mut ctx) is .Some(end) {
+            i = end
+            floor = end
+            continue
+        }
+        i += 1
+    }
+    DeclScanInfo { fps: move ctx.fps, namespaces: move ctx.namespaces }
+}
+
+priv fn decl_fp_lists_equal(a: [str], b: [str]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+fn diff_decl_maps(old_fps: Map<str, Vec<str>>, new_fps: Map<str, Vec<str>>) -> DeclDiff {
+    let diff = DeclDiff {}
+    for name in new_fps.keys_view() {
+        let now = new_fps.lookup(name) ?? continue
+        let prior = old_fps.lookup(name) ?? []
+        if !decl_fp_lists_equal(prior, now) { let _ = diff.changed.insert(name.clone()) }
+        if now.len() < prior.len() { diff.removed.push(name.clone()) }
+    }
+    for name in old_fps.keys_view() {
+        if !new_fps.contains(name) { diff.removed.push(name.clone()) }
+    }
+    diff.removed.sort()
+    diff
+}
+
+priv fn impact_strip_ns(name: str, spaces: [str]) -> str {
+    let best = ""
+    for ns in spaces {
+        if !ns.is_empty() && name.starts_with("$ns.") && ns.len() > best.len() {
+            best = ns.clone()
+        }
+    }
+    if best.is_empty() { return "" }
+    name[best.len() + 1..name.len()].clone()
+}
+
+priv fn impact_def_changed(def: Definition, spaces: [str], changed: Set<str>) -> bool {
+    if def.kind == "impl" && changed.contains("impl") { return true }
+    let remainder = impact_strip_ns(def.name, spaces)
+    if !remainder.is_empty() { return changed.contains(remainder) }
+    changed.contains(def.name)
+}
+
+priv fn impact_add_def_to_file(mut by_file: Map<str, Vec<Definition>>, mut seen: Set<str>, def: Definition) {
+    let file = impact_norm_path(def.file)
+    if !seen.insert(dead_key(file, def.name)) { return }
+    let list = by_file.lookup(file) ?? []
+    list.push(def.clone())
+    by_file.insert(move file, move list)
+}
+
+priv fn impact_defs_by_file(inputs: ImpactInputs) -> Map<str, Vec<Definition>> {
+    let by_file = Map.new<str, Vec<Definition>>()
+    let seen = Set.new<str>()
+    for d in inputs.graph.outline {
+        impact_add_def_to_file(mut by_file, mut seen, d)
+    }
+    for t in inputs.tests {
+        impact_add_def_to_file(mut by_file, mut seen, impact_named_to_def(t))
+    }
+    by_file
+}
+
+priv fn impact_new_file_defs(root: str, path: str, defs: [Definition])
+    -> Result<Vec<Definition>, str> needs { std.sys.Fs } {
+    let new_text = impact_read_current_file(root, path)?
+    let info = file_decl_scan(source_scan(new_text))
+    if !info.fps.is_empty() && defs.is_empty() {
+        return .Err("changed source '$path' has no matching compiler outline definitions")
+    }
+    .Ok(std.slice.to_vec(defs))
+}
+
+priv fn impact_changed_defs_for_file(root: str, path: str, blob: Option<ImpactTreeBlob>,
+    defs: [Definition], mut removed: Vec<str>) -> Result<Vec<Definition>, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    let .Some(prior_blob) = blob else { return impact_new_file_defs(root, path, defs) }
+    let old_text = impact_read_prior_blob(root, path, prior_blob)?
+    let new_text = impact_read_current_file(root, path)?
+    let old_info = file_decl_scan(source_scan(old_text))
+    let new_info = file_decl_scan(source_scan(new_text))
+    let diff = diff_decl_maps(old_info.fps, new_info.fps)
+    for name in diff.removed { removed.push("$path:$name") }
+    let out: Vec<Definition> = []
+    for d in defs {
+        if impact_def_changed(d, new_info.namespaces, diff.changed) { out.push(d.clone()) }
+    }
+    if !diff.changed.is_empty() && out.is_empty() {
+        return .Err("changed source '$path' has no matching compiler outline definitions")
+    }
+    .Ok(move out)
+}
+
+priv fn impact_collect_changed_defs(root: str, tree: str, files: ImpactChangedFiles, inputs: ImpactInputs)
+    -> Result<ImpactChangedSelection, str> needs { std.sys.Fs, std.sys.Process } {
+    let wanted = Set.new<str>()
+    for path in files.existing { let _ = wanted.insert(path.clone()) }
+    let blobs = impact_tree_blobs(root, tree, wanted)?
+    let by_file = impact_defs_by_file(inputs)
+    let selection = ImpactChangedSelection { removed: files.removed.clone() }
+    for path in files.existing {
+        let defs = by_file.lookup(path) ?? []
+        let matched = impact_changed_defs_for_file(root, path, blobs.lookup(path), defs, mut selection.removed)?
+        for d in matched { selection.defs.push(d.clone()) }
+    }
+    selection.removed.sort()
+    .Ok(move selection)
+}
+
+priv fn impact_scope_edges(requested: str, queries: [ImpactQuery]) -> str {
+    if !requested.is_empty() { return requested.clone() }
+    if queries.is_empty() { return "calls" }
+    let first = queries[0].edges.clone()
+    for q in queries {
+        if q.edges != first { return "mixed" }
+    }
+    first
+}
+
+priv fn impact_seed_targets(idx: ImpactIndex, defs: [Definition], requested_kind: str,
+    mut targets: Vec<ImpactTarget>, mut initial: Vec<ImpactQuery>) -> Result<(), str> {
+    for d in defs {
+        if d.name.starts_with("-") { return .Err("unsafe impact symbol: ${d.name}") }
+        let target = impact_make_target(idx, d.name, .Some(d.clone()))
+        let edges = impact_target_edges(requested_kind, .Some(d.clone()))
+        let query = impact_query_for(.Some(d.clone()), target.file, target.name, "")
+        query.edges = edges
+        targets.push(move target)
+        initial.push(move query)
+    }
+    .Ok(())
+}
+
+priv fn impact_mark_targets(targets: [ImpactTarget], mut state: ImpactState) {
+    for t in targets {
+        let key = dead_key(t.file, t.name)
+        let _ = state.visited.insert(key.clone())
+        let _ = state.caller_keys.insert(move key)
+        if !t.module.is_empty() { let _ = state.modules.insert(t.module.clone()) }
+        if t.entry_point { let _ = state.entry_points.insert(t.name.clone()) }
+    }
+}
+
+priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
+    mut selection: ImpactChangedSelection) -> Result<ImpactChangedReport, str>
+    needs { std.sys.Process } {
+    selection.defs.sort_by { a, b =>
+        a.name.cmp(b.name).then(a.file.cmp(b.file)).then(a.kind.cmp(b.kind))
+    }
+    let idx = impact_index(inputs.graph, inputs.entries, inputs.tests)
+    let targets: Vec<ImpactTarget> = []
+    let initial: Vec<ImpactQuery> = []
+    impact_seed_targets(idx, selection.defs, opts.kind, mut targets, mut initial)?
+    let scope_edges = impact_scope_edges(opts.kind, initial)
+    let state = ImpactState {
+        limit: impact_effective_limit(opts.limit),
+        depth: 1,
+        first_edges: scope_edges,
+    }
+    impact_mark_targets(targets, mut state)
+    impact_walk(root, inputs.graph, idx, mut state, initial)?
+    let callers = impact_sorted_callers(state.callers)
+    let scope = impact_make_scope(opts, state, callers)
+    if !selection.removed.is_empty() { scope.complete = false }
+    .Ok(ImpactChangedReport {
+        schema_version: 1,
+        command: "impact",
+        revision: opts.revision.clone(),
+        target_count: targets.len(),
+        targets: move targets,
+        count: callers.len(),
+        callers: move callers,
+        scope: move scope,
+        removed: selection.removed.clone(),
+    })
+}
+
+priv fn impact_changed_target_line(t: ImpactTarget) -> str {
+    let role = if t.entry_point { " (entry point)" } else { "" }
+    let kind = if t.kind.is_empty() { "" } else { " ${t.kind}" }
+    let loc = if t.file.is_empty() { "" } else { " ${impact_text(t.file)}" }
+    let out = "  ${impact_text(t.name)}$kind$role$loc\n"
+    if !t.signature.is_empty() { out.push("      ${impact_text(t.signature)}\n") }
+    out
+}
+
+priv fn impact_changed_human(report: ImpactChangedReport) -> str {
+    let out = "Impact (--changed-since ${impact_text(report.revision)}): ${report.target_count} changed target(s)\n"
+    if !report.targets.is_empty() {
+        out.push("Targets:\n")
+        for t in report.targets { out.push(impact_changed_target_line(t)) }
+    }
+    if !report.removed.is_empty() {
+        out.push("Omitted removals (not in current graph): ${impact_join(report.removed)}; run urubu review for H003/H014\n")
+    }
+    out.push(impact_scope_line(report.scope))
+    if report.callers.is_empty() { out.push("No callers found.\n"); return out }
+    out.push("Callers:\n")
+    for caller in report.callers { out.push(impact_caller_line(caller)) }
+    out
+}
+
+fn impact_run_changed(opts: Cli) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let tree = history_tree(opts.root, opts.revision, true)?
+    let files = impact_changed_files(opts.root, tree)?
+    let inputs = impact_inputs(opts)?
+    let selection = impact_collect_changed_defs(opts.root, tree, files, inputs)?
+    let report = impact_build_changed(opts.root, opts, inputs, mut selection)?
+    if opts.format == "json" { return .Ok("${std.json.encode(report)}\n") }
+    .Ok(impact_changed_human(report))
+}

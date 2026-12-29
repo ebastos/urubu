@@ -1,9 +1,10 @@
 # Impact query
 
-`urubu impact SYMBOL [PATH] [--kind calls|types|traits|impls|all] [--format human|json] [--limit N]` answers
-"what calls or references this symbol?" from compiler evidence. It is a bounded
-graph query, not a findings scan and not a refactoring recommendation. It never
-runs the target application or its tests.
+`urubu impact SYMBOL [PATH] [--kind calls|types|traits|impls|all] [--format human|json] [--limit N]`
+and `urubu impact --changed-since REV [PATH] [--kind calls|types|traits|impls|all] [--format human|json] [--limit N]`
+answer "what calls or references this symbol (or changed definitions)?" from
+compiler evidence. It is a bounded graph query, not a findings scan and not a
+refactoring recommendation. It never runs the target application or its tests.
 
 ## Scope and traversal
 
@@ -142,13 +143,131 @@ A zero line means unknown. `depth` starts at 1 for direct callers and
 increases by one for each expanded caller level. `scope.edges` records the
 first-hop edge kind used for the target (`calls`, `types`, `traits`, `impls`
 or `all`). `complete` is the negation of `truncated` for the requested caller
-limit; it does not claim that every workspace manifest or external consumer is
-known. Impact exits 0 for a completed query and 2 for usage, compiler or
+limit (and in `--changed-since` mode is also `false` when `removed` is
+nonempty); it does not claim that every workspace manifest or external consumer
+is known. Impact exits 0 for a completed query and 2 for usage, compiler or
 validation failures. It has no findings gate, so `--fail-on` does not change
 a successful query's status.
 
 Human output is the default. `--kind` applies only to `impact`. `--output FILE`
 uses the same exclusive-create rule as other reports, and `--quiet` suppresses
-stdout. Other formats, `--select`, `--ignore`, `--severity`, `--baseline`,
-`--changed-since` and `--compare` are not impact options; scans remain the way
-to use them.
+stdout. `--changed-since REV` is mutually exclusive with `SYMBOL`. Other
+formats, `--select`, `--ignore`, `--severity`, `--baseline` and `--compare`
+are not impact options; scans remain the way to use them.
+
+## Change-scoped mode (`--changed-since REV`)
+
+`urubu impact --changed-since REV [PATH]` scopes the blast radius to definitions
+that actually changed relative to Git revision `REV`, plus all definitions in
+newly added or untracked nonignored `.blood` files. Like `similar
+--changed-since`, `PATH` accepts bare relative directories (for example
+`sub`) as well as `./sub` or absolute paths:
+
+* `REV` is resolved once to an immutable Git tree OID. Tracked changed paths
+  (working-tree and staged differences from `REV`) come from
+  `git diff --no-ext-diff --no-textconv --no-renames --relative --name-only -z`,
+  and untracked nonignored paths come from
+  `git ls-files --others --exclude-standard -z`. Manifests (`package.blood`,
+  `workspace.blood`) and non-source files are skipped.
+* Working-tree entries are inspected via parent directory listings for every
+  ancestor component inside `PATH` (not just leaf existence checks). Symlinks,
+  directories and other nonregular files at changed `.blood` paths or their
+  ancestor directories fail closed with exit 2. Current source files and prior
+  blobs are both bounded to 4 MiB and checked against NUL bytes and invalid
+  UTF-8.
+* Prior blobs for modified `.blood` files are read via `git ls-tree` and
+  `git cat-file blob` (bounded to 4 MiB per blob; missing, oversized, nonregular
+  or non-UTF-8 blobs fail closed with exit 2).
+* Modified files are lexed before and after with `source_scan`. Each top-level
+  declaration (`fn` including companion methods `Type.method`, `struct`,
+  `enum`, `trait`, `effect`, `service`, `layer`, `bundle`, `const`, `type`,
+  `refined`, `impl` — including dotted names such as `layer Greet.Plain`) is
+  mapped to an ordered list of length-prefixed canonical token fingerprints
+  prefixed with the active `namespace` (including modifiers and attributes,
+  ignoring comments and whitespace). Changing a file's `namespace` marks its
+  declarations changed. Definition matching strips the longest matching
+  active `namespace` prefix and compares exact declaration names (no
+  container-prefix fallback, so editing `struct Bot` does not select untouched
+  `Bot.bump` methods). Untouched sibling declarations keep identical
+  fingerprints and are excluded from `targets`. Comment-only or whitespace-only
+  edits select no targets.
+* Newly added and untracked `.blood` files select all outline and non-test
+  test-file definitions in those files. If a modified or new file has changed
+  or added non-test declarations but zero matching compiler outline definitions,
+  the query fails closed with exit 2 instead of silently skipping the file.
+* Deleted tracked `.blood` files (for example `deleted.blood`) and removed or
+  renamed-away declarations (for example `helpers.blood:old_fn`) are recorded in
+  `removed` (omitted from JSON when empty). Whenever `removed` is nonempty,
+  `scope.complete` is `false` and human output prints an `Omitted removals` line
+  pointing to `urubu review` for H003/H014.
+* Selected definitions are sorted deterministically by `(name, file, kind)`,
+  seeded into `visited` and `caller_keys` (so targets are never re-expanded or
+  duplicated inside `callers`), and walked with the same bounded deterministic
+  BFS as single-symbol mode.
+* When `--kind` is omitted, each target uses its own default edge kind (`calls`
+  for `fn`/`test`, `all` for non-functions). Each BFS batch expands using its
+  own edge kind. `scope.edges` is the requested `--kind`, `"calls"` when no
+  targets changed, the shared edge kind when all targets match, or `"mixed"`
+  when both function and non-function targets changed.
+
+### Change-mode JSON v1 document
+
+```json
+{
+  "schema_version": 1,
+  "command": "impact",
+  "revision": "HEAD",
+  "target_count": 2,
+  "targets": [
+    {
+      "name": "demo.Config",
+      "file": "helpers.blood",
+      "module": ".",
+      "kind": "struct",
+      "signature": "pub struct demo.Config",
+      "entry_point": false
+    },
+    {
+      "name": "demo.used_a",
+      "file": "helpers.blood",
+      "module": ".",
+      "kind": "fn",
+      "signature": "pub fn used_a(x: i64) -> i64",
+      "entry_point": false
+    }
+  ],
+  "count": 1,
+  "callers": [
+    {
+      "name": "demo.main",
+      "file": "main.blood",
+      "line": 3,
+      "module": ".",
+      "kind": "fn",
+      "depth": 1,
+      "test_only": false,
+      "entry_point": true,
+      "signature": "pub fn main() -> i64"
+    }
+  ],
+  "scope": {
+    "root": ".",
+    "limit": 200,
+    "callers": 1,
+    "production_callers": 1,
+    "test_callers": 0,
+    "modules": ["."],
+    "entry_points": ["demo.main"],
+    "max_depth": 1,
+    "truncated": false,
+    "complete": true,
+    "tests_executed": false,
+    "edges": "mixed"
+  }
+}
+```
+
+When deletions occur, `removed` is included (e.g. `"removed": ["helpers.blood:old_fn"]`)
+and `scope.complete` is `false`. Passing more than one positional argument with
+`--changed-since` (such as a symbol and a path), passing both a symbol and
+`--changed-since`, or supplying an invalid revision exits 2 with empty stdout.

@@ -8,7 +8,7 @@ const IMPACT_BATCH: u64 = 64
 const IMPACT_TEST_LIMIT: u64 = 4096
 
 @derive(std.Json)
-priv struct ImpactGraph {
+struct ImpactGraph {
     outline: Vec<Definition>,
     skipped: u64,
 }
@@ -50,14 +50,14 @@ priv struct ImpactFailure {
 // Test files are absent from the production outline, but the compiler can
 // enumerate their functions with `map --file`. Keep that evidence separate.
 @derive(std.Json)
-priv struct ImpactNamedDefinition {
+struct ImpactNamedDefinition {
     name: str,
     file: str,
     @std.Json(default: true) sig: str,
     kind: str = "",
 }
 
-priv struct ImpactQuery {
+struct ImpactQuery {
     operand: str,
     name: str,
     edges: str = "calls",
@@ -114,20 +114,20 @@ struct ImpactReport {
     scope: ImpactScope = ImpactScope {},
 }
 
-priv struct ImpactInputs {
+struct ImpactInputs {
     graph: ImpactGraph,
     entries: Vec<str>,
     tests: Vec<ImpactNamedDefinition>,
 }
 
-priv struct ImpactIndex {
+struct ImpactIndex {
     by_key: Map<str, u64> = Map.new(),
     file_modules: Map<str, str> = Map.new(),
     entries: Set<str> = Set.new(),
     private_tests: Set<str> = Set.new(),
 }
 
-priv struct ImpactState {
+struct ImpactState {
     callers: Vec<ImpactCaller> = [],
     caller_keys: Set<str> = Set.new(),
     visited: Set<str> = Set.new(),
@@ -219,7 +219,7 @@ priv fn impact_non_test_defs(defs: [ImpactNamedDefinition]) -> Vec<ImpactNamedDe
     out
 }
 
-priv fn impact_named_to_def(d: ImpactNamedDefinition) -> Definition {
+fn impact_named_to_def(d: ImpactNamedDefinition) -> Definition {
     let parent = std.path.parent(d.file) ?? "."
     let module = if parent.is_empty() { "." } else { parent }
     Definition {
@@ -307,7 +307,7 @@ priv fn impact_entry_names(root: str) -> Result<Vec<str>, str> needs { std.sys.F
     .Ok(impact_unique_sorted(names))
 }
 
-priv fn impact_index(graph: ImpactGraph, entries: [str], tests: [ImpactNamedDefinition]) -> ImpactIndex {
+fn impact_index(graph: ImpactGraph, entries: [str], tests: [ImpactNamedDefinition]) -> ImpactIndex {
     let idx = ImpactIndex {}
     for i in 0..graph.outline.len() {
         let d = graph.outline[i]
@@ -335,7 +335,7 @@ priv fn impact_definition(graph: ImpactGraph, idx: ImpactIndex, file: str, name:
     .Some(graph.outline[at].clone())
 }
 
-priv fn impact_short_name(name: str) -> str {
+fn impact_short_name(name: str) -> str {
     let parts = name.split(".")
     if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }
 }
@@ -418,13 +418,13 @@ priv fn impact_resolve(graph: ImpactGraph, tests: [ImpactNamedDefinition], targe
     .Ok((target.clone(), .None))
 }
 
-priv fn impact_query_operand(def: Option<Definition>, file: str, name: str, binding: str) -> str {
+fn impact_query_operand(def: Option<Definition>, file: str, name: str, binding: str) -> str {
     if binding.starts_with("~priv:") { return "$file:$name" }
     if def is .Some(d) && d.sig.starts_with("priv ") { return "${d.file}:${d.name}" }
     name.clone()
 }
 
-priv fn impact_query_for(def: Option<Definition>, file: str, name: str, binding: str) -> ImpactQuery {
+fn impact_query_for(def: Option<Definition>, file: str, name: str, binding: str) -> ImpactQuery {
     ImpactQuery {
         operand: impact_query_operand(def, file, name, binding),
         name: name.clone(),
@@ -532,8 +532,8 @@ priv fn impact_expand_edges(caller_kind: str, first_edges: str) -> str {
 // Direct callers are sorted before admission so the same report is produced
 // regardless of compiler ordering. Test blocks are roots; non-test referencers
 // expand with call edges for functions and the query's edge kind for types/traits/etc.
-priv fn impact_collect_report(graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
-    report: ImpactCallerReport, mut next: Vec<ImpactQuery>) {
+fn impact_collect_report(graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
+    report: ImpactCallerReport, batch_edges: str, mut next: Vec<ImpactQuery>) {
     let callers = report.callers.clone()
     callers.sort_by { a, b =>
         a.name.cmp(b.name).then(a.file.cmp(b.file)).then(a.kind.cmp(b.kind)).then(a.line.cmp(b.line))
@@ -541,7 +541,7 @@ priv fn impact_collect_report(graph: ImpactGraph, idx: ImpactIndex, mut st: Impa
     for direct in callers {
         if st.truncated { return }
         let def = impact_definition(graph, idx, direct.file, direct.name)
-        let next_edges = impact_expand_edges(direct.kind, st.first_edges)
+        let next_edges = impact_expand_edges(direct.kind, batch_edges)
         let query = impact_indexed_query_for(idx, def, direct.file, direct.name, direct.binding)
         query.edges = next_edges.clone()
         let caller = impact_make_caller(idx, direct, st.depth, def)
@@ -558,7 +558,7 @@ priv fn impact_option_problem(opts: Cli) -> str {
     for option in [
         ["--select", opts.select.clone()], ["--ignore", opts.ignore.clone()],
         ["--severity", opts.severity.clone()], ["--baseline", opts.baseline.clone()],
-        ["--config", opts.config.clone()], ["--changed-since", opts.revision.clone()],
+        ["--config", opts.config.clone()],
     ] {
         if !option[1].is_empty() { return "impact does not support ${option[0]}" }
     }
@@ -566,7 +566,17 @@ priv fn impact_option_problem(opts: Cli) -> str {
     ""
 }
 
+priv fn impact_changed_cli(mut opts: Cli, words: Vec<str>) -> str {
+    if words.len() > 2 { return "impact --changed-since takes an optional path, not a symbol" }
+    if words.len() == 2 {
+        opts.root = words[1].clone()
+        opts.root_explicit = true
+    }
+    ""
+}
+
 fn impact_cli_command(mut opts: Cli, words: Vec<str>) -> str {
+    if !opts.revision.is_empty() { return impact_changed_cli(mut opts, words) }
     if words.len() < 2 || words.len() > 3 { return "expected impact SYMBOL [PATH]" }
     if words[1].is_empty() { return "empty impact symbol" }
     opts.target = words[1].clone()
@@ -581,7 +591,7 @@ priv fn impact_kind_problem(kind: str) -> str {
     "invalid --kind: $kind; expected calls, types, traits, impls or all"
 }
 
-priv fn impact_target_edges(requested: str, def: Option<Definition>) -> str {
+fn impact_target_edges(requested: str, def: Option<Definition>) -> str {
     if !requested.is_empty() { return requested.clone() }
     if def is .Some(d) && d.kind != "fn" && d.kind != "test" { return "all" }
     "calls"
@@ -598,8 +608,12 @@ priv fn impact_batch_end(frontier: [ImpactQuery], at: u64) -> u64 {
 }
 
 fn impact_cli_problem(opts: Cli) -> str {
-    if opts.target.is_empty() { return "expected impact SYMBOL [PATH]" }
-    if opts.target.starts_with("-") { return "unsafe impact symbol: ${opts.target}" }
+    if !opts.revision.is_empty() {
+        if !opts.target.is_empty() { return "impact takes either SYMBOL or --changed-since REV, not both" }
+    } else {
+        if opts.target.is_empty() { return "expected impact SYMBOL [PATH]" }
+        if opts.target.starts_with("-") { return "unsafe impact symbol: ${opts.target}" }
+    }
     if opts.limit > IMPACT_MAX_LIMIT { return "impact --limit must be at most $IMPACT_MAX_LIMIT" }
     let kind = impact_kind_problem(opts.kind)
     if !kind.is_empty() { return kind }
@@ -608,7 +622,7 @@ fn impact_cli_problem(opts: Cli) -> str {
     impact_option_problem(opts)
 }
 
-priv fn impact_effective_limit(requested: u64) -> u64 {
+fn impact_effective_limit(requested: u64) -> u64 {
     if requested == 0 { IMPACT_DEFAULT_LIMIT } else { std.num.min(requested, IMPACT_MAX_LIMIT) }
 }
 
@@ -621,14 +635,14 @@ priv fn impact_walk_batch(root: str, graph: ImpactGraph, idx: ImpactIndex, mut s
     }
     for i in 0..reports.len() {
         if st.truncated { break }
-        impact_collect_report(graph, idx, mut st, reports[i], mut next)
+        impact_collect_report(graph, idx, mut st, reports[i], edges, mut next)
     }
     .Ok(())
 }
 
-priv fn impact_walk(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
-    start: ImpactQuery) -> Result<(), str> needs { std.sys.Process } {
-    let frontier: Vec<ImpactQuery> = [start.clone()]
+fn impact_walk(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
+    initial: Vec<ImpactQuery>) -> Result<(), str> needs { std.sys.Process } {
+    let frontier: Vec<ImpactQuery> = initial.clone()
     while !frontier.is_empty() {
         if st.truncated { break }
         frontier.sort_by { a, b => a.edges.cmp(b.edges).then(a.operand.cmp(b.operand)) }
@@ -649,7 +663,7 @@ priv fn impact_walk(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: Imp
     .Ok(())
 }
 
-priv fn impact_make_target(idx: ImpactIndex, name: str, def: Option<Definition>) -> ImpactTarget {
+fn impact_make_target(idx: ImpactIndex, name: str, def: Option<Definition>) -> ImpactTarget {
     let target = ImpactTarget { name: name.clone(), entry_point: idx.entries.contains(name) }
     if def is .Some(d) {
         target.file = d.file.clone()
@@ -660,7 +674,7 @@ priv fn impact_make_target(idx: ImpactIndex, name: str, def: Option<Definition>)
     target
 }
 
-priv fn impact_sorted_callers(callers: [ImpactCaller]) -> Vec<ImpactCaller> {
+fn impact_sorted_callers(callers: [ImpactCaller]) -> Vec<ImpactCaller> {
     let sorted = std.slice.to_vec(callers)
     sorted.sort_by { a, b =>
         a.depth.cmp(b.depth).then(a.name.cmp(b.name)).then(a.file.cmp(b.file))
@@ -675,7 +689,7 @@ priv fn impact_test_count(callers: [ImpactCaller]) -> u64 {
     count
 }
 
-priv fn impact_make_scope(opts: Cli, st: ImpactState, callers: [ImpactCaller]) -> ImpactScope {
+fn impact_make_scope(opts: Cli, st: ImpactState, callers: [ImpactCaller]) -> ImpactScope {
     let modules = std.slice.to_vec(st.modules.items_view())
     modules.sort()
     let entry_points = std.slice.to_vec(st.entry_points.items_view())
@@ -707,24 +721,24 @@ priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
     if !target.module.is_empty() { state.modules.insert(target.module.clone()) }
     if target.entry_point { state.entry_points.insert(target.name.clone()) }
     if target_def is .Some(d) { state.visited.insert(dead_key(d.file, d.name)) }
-    let walked = impact_walk(root, graph, idx, mut state, query)
+    let walked = impact_walk(root, graph, idx, mut state, [query])
     if walked is .Err(e) { return .Err(e) }
     let callers = impact_sorted_callers(state.callers)
     let scope = impact_make_scope(opts, state, callers)
     .Ok(ImpactReport { target: move target, count: callers.len(), callers: move callers, scope: move scope })
 }
 
-priv fn impact_text(text: str) -> str {
+fn impact_text(text: str) -> str {
     let encoded = std.json.encode(text)
     encoded[1..encoded.len() - 1].clone()
 }
 
-priv fn impact_join(values: [str]) -> str {
+fn impact_join(values: [str]) -> str {
     if values.is_empty() { return "none" }
     std.text.join(std.slice.to_vec(values), ", ")
 }
 
-priv fn impact_scope_line(scope: ImpactScope) -> str {
+fn impact_scope_line(scope: ImpactScope) -> str {
     let out = "Scope: ${scope.callers} caller(s), ${scope.production_callers} production, ${scope.test_callers} test; "
     out.push("modules: ${impact_join(scope.modules)}; entry points: ${impact_join(scope.entry_points)}\n")
     out.push("Traversal: edges ${scope.edges}, limit ${scope.limit}, max depth ${scope.max_depth}, complete ${scope.complete}; tests executed: no\n")
@@ -734,7 +748,7 @@ priv fn impact_scope_line(scope: ImpactScope) -> str {
     out
 }
 
-priv fn impact_caller_line(caller: ImpactCaller) -> str {
+fn impact_caller_line(caller: ImpactCaller) -> str {
     let role = if caller.test_only { "test" } else if caller.entry_point { "entry point" } else { "production" }
     let out = "  [depth ${caller.depth}] ${impact_text(caller.name)} ($role) ${impact_text(caller.file)}:${caller.line} module ${impact_text(caller.module)}\n"
     if !caller.signature.is_empty() { out.push("      ${impact_text(caller.signature)}\n") }
@@ -755,7 +769,7 @@ priv fn impact_human(report: ImpactReport) -> str {
     out
 }
 
-priv fn impact_inputs(opts: Cli) -> Result<ImpactInputs, str> needs { std.sys.Fs, std.sys.Process } {
+fn impact_inputs(opts: Cli) -> Result<ImpactInputs, str> needs { std.sys.Fs, std.sys.Process } {
     let graph = match impact_outline(opts.root) {
         .Err(e) => return .Err(e),
         .Ok(v) => v,
@@ -784,6 +798,7 @@ priv fn impact_collect(opts: Cli) -> Result<ImpactReport, str> needs { std.sys.F
 }
 
 fn impact_run(opts: Cli) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    if !opts.revision.is_empty() { return impact_run_changed(opts) }
     let report = match impact_collect(opts) {
         .Err(e) => return .Err(e),
         .Ok(v) => v,

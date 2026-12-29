@@ -651,4 +651,434 @@ EOF
 expect 2 impact shared.SamePriv "$privws" --format json
 grep -q 'ambiguous impact symbol' "$tmp/err"
 
+# Change-scoped impact: only changed definitions (plus all definitions in new/untracked files)
+chg="$tmp/changed"
+mkdir -p "$chg"
+cat >"$chg/package.blood" <<'EOF'
+Package {
+    name: "chgdemo"
+    src: "."
+    entry: "chgdemo.main"
+}
+EOF
+cat >"$chg/main.blood" <<'EOF'
+namespace chgdemo
+
+pub fn main() -> i64 {
+    used_a(1)
+}
+
+pub fn other_caller() -> i64 {
+    used_b(2)
+}
+EOF
+cat >"$chg/helpers.blood" <<'EOF'
+namespace chgdemo
+
+pub struct Config {
+    value: i64,
+}
+
+pub fn read_config(cfg: Config) -> i64 {
+    cfg.value
+}
+
+pub fn used_a(x: i64) -> i64 {
+    x + 1
+}
+
+pub fn used_b(x: i64) -> i64 {
+    x + 2
+}
+EOF
+cat >"$chg/chgdemo_tests.blood" <<'EOF'
+namespace chgdemo
+
+test "calls used_a" {
+    assert used_a(1) == 2
+}
+
+test "calls used_b" {
+    assert used_b(1) == 3
+}
+EOF
+git -C "$chg" init -q
+git -C "$chg" config user.email "test@example.com"
+git -C "$chg" config user.name "Test"
+git -C "$chg" add .
+git -C "$chg" commit -q -m init
+
+# Clean working tree: zero changed targets, valid report
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.schema_version, 1);
+    assert.equal(doc.command, "impact");
+    assert.equal(doc.revision, "HEAD");
+    assert.equal(doc.target_count, 0);
+    assert.deepEqual(doc.targets, []);
+    assert.equal(doc.count, 0);
+    assert.deepEqual(doc.callers, []);
+    assert.equal(doc.scope.edges, "calls");
+    assert.equal(doc.scope.complete, true);
+    assert.equal(doc.scope.tests_executed, false);
+' <"$tmp/out"
+
+# Modify ONLY used_a (leave used_b untouched) + comment-only edit inside used_b
+cat >"$chg/helpers.blood" <<'EOF'
+namespace chgdemo
+
+pub struct Config {
+    value: i64,
+}
+
+pub fn read_config(cfg: Config) -> i64 {
+    cfg.value
+}
+
+pub fn used_a(x: i64) -> i64 {
+    x + 10
+}
+
+pub fn used_b(x: i64) -> i64 {
+    // comment-only edit must not mark used_b changed
+    x + 2
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target_count, 1);
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.used_a"]);
+    assert.equal(doc.scope.edges, "calls");
+    assert.equal(doc.scope.complete, true);
+    assert.equal(doc.scope.tests_executed, false);
+    const names = doc.callers.map(c => c.name);
+    assert(names.includes("chgdemo.main"));
+    assert(names.includes("chgdemo.calls used_a"));
+    assert(!names.includes("chgdemo.other_caller"));
+    assert(!names.includes("chgdemo.calls used_b"));
+    assert(doc.scope.entry_points.includes("chgdemo.main"));
+    assert.equal(doc.scope.production_callers, 1);
+    assert.equal(doc.scope.test_callers, 1);
+' <"$tmp/out"
+
+# Human output for changed-since
+expect 0 impact --changed-since HEAD "$chg"
+grep -q 'Impact (--changed-since HEAD): 1 changed target(s)' "$tmp/out"
+grep -q 'Targets:' "$tmp/out"
+grep -q 'chgdemo.used_a' "$tmp/out"
+grep -q 'Callers:' "$tmp/out"
+
+# Modify struct Config + used_a simultaneously -> mixed edges
+cat >"$chg/helpers.blood" <<'EOF'
+namespace chgdemo
+
+pub struct Config {
+    value: i64,
+    extra: i64,
+}
+
+pub fn read_config(cfg: Config) -> i64 {
+    cfg.value
+}
+
+pub fn used_a(x: i64) -> i64 {
+    x + 10
+}
+
+pub fn used_b(x: i64) -> i64 {
+    // comment-only edit must not mark used_b changed
+    x + 2
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target_count, 2);
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Config", "chgdemo.used_a"]);
+    assert.equal(doc.scope.edges, "mixed");
+    const names = doc.callers.map(c => c.name);
+    assert(names.includes("chgdemo.read_config"));
+    assert(names.includes("chgdemo.main"));
+    assert(names.includes("chgdemo.calls used_a"));
+    assert(!names.includes("chgdemo.other_caller"));
+' <"$tmp/out"
+
+# Add untracked nonignored .blood file -> its definitions appear in targets
+cat >"$chg/extra.blood" <<'EOF'
+namespace chgdemo
+
+pub fn brand_new() -> i64 {
+    42
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Config", "chgdemo.brand_new", "chgdemo.used_a"]);
+' <"$tmp/out"
+
+# Invalid revision and conflicting symbol + path with --changed-since fail closed (exit 2, empty stdout)
+expect 2 impact --changed-since HEAD~999 "$chg" --format json
+expect 2 impact used_a sub --changed-since HEAD
+expect 2 impact used_a "$chg" --changed-since HEAD --format json
+
+# Bare relative directory name matches `similar --changed-since` parity
+(
+    cd "$tmp"
+    expect 0 impact --changed-since HEAD changed --format json
+)
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Config", "chgdemo.brand_new", "chgdemo.used_a"]);
+' <"$tmp/out"
+
+# Test impl method body edit, deleted declaration, namespace change, and symlink refusal
+rm -f "$chg/extra.blood"
+git -C "$chg" checkout -q -- helpers.blood
+cat >"$chg/impldemo.blood" <<'EOF'
+namespace chgdemo
+
+pub trait Scorer {
+    fn score(c: Self) -> i64
+}
+
+impl Scorer for Config {
+    fn score(c: Config) -> i64 {
+        c.value
+    }
+}
+
+pub fn call_score(cfg: Config) -> i64 {
+    cfg.score()
+}
+
+pub fn obsolete(x: i64) -> i64 {
+    x + 99
+}
+EOF
+git -C "$chg" add impldemo.blood
+git -C "$chg" commit -q -m add-impl
+
+# Edit ONLY impl method body
+cat >"$chg/impldemo.blood" <<'EOF'
+namespace chgdemo
+
+pub trait Scorer {
+    fn score(c: Self) -> i64
+}
+
+impl Scorer for Config {
+    fn score(c: Config) -> i64 {
+        c.value + 5
+    }
+}
+
+pub fn call_score(cfg: Config) -> i64 {
+    cfg.score()
+}
+
+pub fn obsolete(x: i64) -> i64 {
+    x + 99
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Scorer_for_Config"]);
+    assert.equal(doc.scope.complete, true);
+    assert.equal(doc.removed, undefined);
+' <"$tmp/out"
+
+# Delete a function inside a modified file -> removed lists it and scope.complete == false
+cat >"$chg/impldemo.blood" <<'EOF'
+namespace chgdemo
+
+pub trait Scorer {
+    fn score(c: Self) -> i64
+}
+
+impl Scorer for Config {
+    fn score(c: Config) -> i64 {
+        c.value
+    }
+}
+
+pub fn call_score(cfg: Config) -> i64 {
+    cfg.score()
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.removed, ["impldemo.blood:obsolete"]);
+    assert.equal(doc.scope.complete, false);
+' <"$tmp/out"
+expect 0 impact --changed-since HEAD "$chg"
+grep -q 'Omitted removals (not in current graph): impldemo.blood:obsolete' "$tmp/out"
+
+# Changing namespace marks declarations in that file changed
+cat >"$chg/nsfile.blood" <<'EOF'
+namespace alpha_ns
+
+pub fn ns_fn(x: i64) -> i64 {
+    x
+}
+EOF
+git -C "$chg" add nsfile.blood
+git -C "$chg" commit -q -m add-nsfile
+cat >"$chg/nsfile.blood" <<'EOF'
+namespace beta_ns
+
+pub fn ns_fn(x: i64) -> i64 {
+    x
+}
+EOF
+git -C "$chg" checkout -q -- impldemo.blood
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["beta_ns.ns_fn"]);
+' <"$tmp/out"
+git -C "$chg" checkout -q -- nsfile.blood
+
+# Replacing a tracked .blood file with a symlink fails closed (exit 2, empty stdout)
+ln -sf "$chg/helpers.blood" "$chg/nsfile.blood"
+expect 2 impact --changed-since HEAD "$chg" --format json
+grep -q 'unsupported working-tree entry' "$tmp/err"
+git -C "$chg" checkout -q -- nsfile.blood
+
+# Companion method edit selects ONLY Config.bump (not struct Config or Config.keep)
+cat >"$chg/methods.blood" <<'EOF'
+namespace chgdemo
+
+pub fn Config.bump(c: Config) -> i64 {
+    c.value + 1
+}
+
+pub fn Config.keep(c: Config) -> i64 {
+    c.value + 2
+}
+
+pub fn call_bump(c: Config) -> i64 {
+    c.bump()
+}
+
+pub fn call_keep(c: Config) -> i64 {
+    c.keep()
+}
+EOF
+cat >"$chg/main.blood" <<'EOF'
+namespace chgdemo
+
+pub service Greet {
+    fn hello() -> i64
+}
+
+pub layer Greet.Plain: Greet {
+    fn hello() -> i64 { 1 }
+}
+
+pub fn main() -> i64 {
+    let cfg = Config { value: 1 }
+    let g = provide { Greet.Plain } { Greet.hello() }
+    used_a(1) + call_bump(cfg) + g
+}
+
+pub fn other_caller() -> i64 {
+    used_b(2)
+}
+EOF
+git -C "$chg" add methods.blood main.blood
+git -C "$chg" commit -q -m add-methods-and-layer
+
+cat >"$chg/methods.blood" <<'EOF'
+namespace chgdemo
+
+pub fn Config.bump(c: Config) -> i64 {
+    c.value + 10
+}
+
+pub fn Config.keep(c: Config) -> i64 {
+    c.value + 2
+}
+
+pub fn call_bump(c: Config) -> i64 {
+    c.bump()
+}
+
+pub fn call_keep(c: Config) -> i64 {
+    c.keep()
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Config.bump"]);
+    const names = doc.callers.map(c => c.name);
+    assert(names.includes("chgdemo.call_bump"));
+    assert(names.includes("chgdemo.main"));
+    assert(!names.includes("chgdemo.call_keep"));
+    assert(!names.includes("chgdemo.Config.keep"));
+    assert(!names.includes("chgdemo.Config"));
+' <"$tmp/out"
+git -C "$chg" checkout -q -- methods.blood
+
+# Editing dotted layer Greet.Plain selects ONLY chgdemo.Greet.Plain (not service Greet)
+cat >"$chg/main.blood" <<'EOF'
+namespace chgdemo
+
+pub service Greet {
+    fn hello() -> i64
+}
+
+pub layer Greet.Plain: Greet {
+    fn hello() -> i64 { 2 }
+}
+
+pub fn main() -> i64 {
+    let cfg = Config { value: 1 }
+    let g = provide { Greet.Plain } { Greet.hello() }
+    used_a(1) + call_bump(cfg) + g
+}
+
+pub fn other_caller() -> i64 {
+    used_b(2)
+}
+EOF
+expect 0 impact --changed-since HEAD "$chg" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.deepEqual(doc.targets.map(t => t.name), ["chgdemo.Greet.Plain"]);
+    assert(doc.callers.some(c => c.name === "chgdemo.main"));
+    assert(!doc.targets.some(t => t.name === "chgdemo.Greet"));
+' <"$tmp/out"
+git -C "$chg" checkout -q -- main.blood
+
+# Ancestor directory symlink containing a changed .blood file fails closed (exit 2, empty stdout)
+mkdir -p "$chg/sub/deep" "$tmp/ext_dir"
+cat >"$chg/sub/deep/item.blood" <<'EOF'
+namespace chgdemo
+
+pub fn deep_fn() -> i64 { 1 }
+EOF
+git -C "$chg" add sub/deep/item.blood
+git -C "$chg" commit -q -m add-deep
+cp "$chg/sub/deep/item.blood" "$tmp/ext_dir/item.blood"
+rm -rf "$chg/sub/deep"
+ln -s "$tmp/ext_dir" "$chg/sub/deep"
+expect 2 impact --changed-since HEAD "$chg" --format json
+grep -q 'unsupported working-tree entry' "$tmp/err"
+
 echo "Urubu impact integration checks passed"
