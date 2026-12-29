@@ -662,7 +662,8 @@ pub bundle Core {
 
 pub fn removed_fn() -> i64 { 0 }
 "#
-    let after_service = before.replace("fn hello() -> i64\n", "fn hello() -> u64\n")
+    let nl = if before.contains("\r\n") { "\r\n" } else { "\n" }
+    let after_service = before.replace("fn hello() -> i64$nl", "fn hello() -> u64$nl")
     let c_service = test_changed_decls(before, after_service)
     assert c_service.len() == 1 && c_service.contains("Greet") && !c_service.contains("Greet.Plain")
 
