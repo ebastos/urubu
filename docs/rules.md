@@ -1,4 +1,4 @@
-# Urubu 0.3.0 rule guide
+# Urubu 0.4.0 rule guide
 
 `urubu rules` lists the 53 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not

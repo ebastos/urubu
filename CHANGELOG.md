@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.4.0 — 2026-12-29
+
 ### Toolchain and architecture
 - Target Blood **0.0.26** in CI and upgrade `.githooks/pre-commit` to run `urubu review --staged --fail-on warning`.
 - Modularize Urubu into layered directories (`core`, `policy`, `source`, `compiler`, `history`, `report`, `query`) with `urubu.json` enforcing `A005` module boundaries and `A008` effect boundaries, and split saved-review snapshot logic into `verify_snapshot.blood` and `verify_cache.blood`.

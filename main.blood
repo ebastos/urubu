@@ -1,7 +1,7 @@
 namespace urubu
 
 priv fn usage_text() -> str {
-    r#"Urubu 0.3.0 | Blood maintainability checks
+    r#"Urubu 0.4.0 | Blood maintainability checks
 
 Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
@@ -476,7 +476,7 @@ priv fn cli_run(opts: Cli) -> u8
     if opts.command == "verify" { return verify_command(opts)? }
     let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
     let content = match opts.command {
-        "version" => "urubu 0.3.0\n",
+        "version" => "urubu 0.4.0\n",
         "help" => usage_text(),
         "rules" => {
             let out = ""
