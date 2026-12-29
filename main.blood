@@ -50,14 +50,6 @@ priv fn cli_emit(opts: Cli, content: str) needs { std.sys.Stdio, std.sys.Fs } fa
     }
 }
 
-// Create a new file exclusively; never truncate or follow an existing path.
-priv fn create_new_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .CreateNew)?
-    let result = try std.sys.Fs.write_all(fd, content)
-    std.sys.Fs.close(move fd)?
-    if result is .Err(e) { fail e }
-}
-
 priv fn cli_doctor() -> Result<str, str> needs { std.sys.Process } {
     let result = ""
     for tool in ["blood", "git"] {
@@ -347,7 +339,11 @@ priv fn cli_run(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.St
             "${opts.root}  $desc\n"
         },
         "doctor" => match cli_doctor() { .Ok(out) => out, .Err(e) => return cli_error(e) },
-        "impact" | "similar" => match query_content(opts, config)? { .Ok(out) => out, .Err(e) => return cli_error(e) },
+        "impact" => match impact_run(opts) { .Ok(out) => out, .Err(e) => return cli_error(e) },
+        "similar" => {
+            let policy = match cli_policy(opts, config)? { .Ok(p) => p, .Err(e) => return cli_error(e) }
+            match similar_content(opts, policy) { .Ok(out) => out, .Err(e) => return cli_error(e) }
+        },
         "init" => {
             create_new_file(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
             "Created $config\n"

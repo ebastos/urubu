@@ -1,0 +1,27 @@
+namespace urubu
+
+struct Cli {
+    command: str = "check",
+    root: str = ".",
+    format: str = "human",
+    output: str = "",
+    select: str = "",
+    ignore: str = "",
+    severity: str = "",
+    gate: str = "error",
+    config: str = "",
+    baseline: str = "",
+    revision: str = "",
+    base: str = "",
+    target: str = "",
+    limit: u64 = 0,
+    save: str = "",
+    verify_file: str = "",
+    compare: bool = false,
+    staged: bool = false,
+    quiet: bool = false,
+    gate_explicit: bool = false,
+    root_explicit: bool = false,
+    format_explicit: bool = false,
+    limit_explicit: bool = false,
+}

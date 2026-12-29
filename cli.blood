@@ -1,31 +1,5 @@
 namespace urubu
 
-struct Cli {
-    command: str = "check",
-    root: str = ".",
-    format: str = "human",
-    output: str = "",
-    select: str = "",
-    ignore: str = "",
-    severity: str = "",
-    gate: str = "error",
-    config: str = "",
-    baseline: str = "",
-    revision: str = "",
-    base: str = "",
-    target: str = "",
-    limit: u64 = 0,
-    save: str = "",
-    verify_file: str = "",
-    compare: bool = false,
-    staged: bool = false,
-    quiet: bool = false,
-    gate_explicit: bool = false,
-    root_explicit: bool = false,
-    format_explicit: bool = false,
-    limit_explicit: bool = false,
-}
-
 fn cli_option(mut opts: Cli, key: str, value: str) -> str {
     if value.is_empty() { return "missing value for $key" }
     match key {
@@ -225,6 +199,13 @@ priv fn family_select_problem(command: str, select: str) -> str {
         if id != "*" && !id.starts_with(family) { return "$id is outside the $command family" }
     }
     ""
+}
+
+priv fn command_select_problem(opts: Cli) -> str {
+    let query = query_cli_problem(opts)
+    if query != "" { return query }
+    if opts.command == "review" { return review_select_problem(opts.select) }
+    family_select_problem(opts.command, opts.select)
 }
 
 priv fn review_mode_problem(opts: Cli) -> str {

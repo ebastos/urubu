@@ -1,0 +1,476 @@
+namespace urubu
+
+// Saved reviews are a versioned, presentation-independent record of one
+// review run. The base tree, effective policy inputs, source coverage and
+// suppression anchors are recorded so verify can fail closed on drift.
+const VERIFY_MAX_SNAPSHOT: u64 = 16_777_216
+const VERIFY_MAX_SYMBOL: u64 = 8192
+const VERIFY_MAX_PATH: u64 = 4096
+
+@derive(std.Json)
+priv struct VerifyBase {
+    revision: str,
+    tree: str,
+}
+
+@derive(std.Json)
+priv struct VerifyPolicySnapshot {
+    select: str,
+    ignore: str,
+    severity: str,
+    config_explicit: bool,
+    config_path: str,
+    config_text: str,
+}
+
+@derive(std.Json)
+priv struct VerifyBaselineSnapshot {
+    present: bool,
+    path: str,
+    text: str,
+}
+
+@derive(std.Json)
+priv struct VerifySuppression {
+    path: str,
+    anchor: str,
+    rules: str,
+}
+
+@derive(std.Json)
+priv struct VerifyFinding {
+    id: str,
+    rule: str,
+    path: str,
+    symbol: str,
+    severity: str,
+    actual: u64,
+    limit: u64,
+}
+
+@derive(std.Json)
+priv struct VerifySnapshot {
+    schema_version: u64,
+    kind: str,
+    root: str,
+    base: VerifyBase,
+    gate: str,
+    rules: Vec<str>,
+    policy: VerifyPolicySnapshot,
+    baseline: VerifyBaselineSnapshot,
+    coverage: Vec<str>,
+    suppressions: Vec<VerifySuppression>,
+    findings: Vec<VerifyFinding>,
+}
+
+// The identity deliberately excludes line, column and message. Length
+// prefixes keep rule, path and symbol boundaries unambiguous.
+fn verify_id(rule: str, path: str, symbol: str) -> str {
+    "${rule.len()}:${rule}${path.len()}:${path}${symbol.len()}:${symbol}"
+}
+
+fn verify_bounded(text: str, limit: u64) -> bool {
+    text.len() <= limit
+}
+
+fn verify_gate(gate: str) -> bool {
+    gate == "none" || gate == "never" || gate == "info" || gate == "warning" || gate == "error"
+}
+
+fn verify_severity(severity: str) -> bool {
+    severity == "info" || severity == "warning" || severity == "error"
+}
+
+fn verify_coverage_path(path: str) -> bool {
+    if !snapshot_path(path) { return false }
+    if path.ends_with(".blood") { return true }
+    let name = std.path.file_name(path) ?? ""
+    name == "package.lock" || name == "blood-lint.json"
+}
+
+// Module findings use the compiler's root module name. Everything else must
+// be a safe repository-relative path.
+fn verify_finding_path(path: str) -> bool {
+    path == "." || snapshot_path(path)
+}
+
+fn verify_canonical_rules(csv: str) -> str {
+    let rules: Vec<str> = []
+    for token in csv.split(",") {
+        let rule = std.text.ascii_upper_str(token.trim())
+        if !rule.is_empty() { rules.push(rule) }
+    }
+    rules.sort()
+    let unique: Vec<str> = []
+    for rule in rules {
+        if unique.is_empty() || unique[unique.len() - 1] != rule { unique.push(rule.clone()) }
+    }
+    std.text.join(unique, ",")
+}
+
+// Length-prefix every component so token and definition boundaries are
+// unambiguous even when values contain spaces, digits or colons.
+fn verify_anchor_text(parts: Vec<str>) -> str {
+    let out = "${parts.len()}:"
+    for part in parts {
+        out.push("${part.len()}:${part}")
+    }
+    out
+}
+
+// Find every function body so anchors can name their containing definition.
+priv struct VerifyDefinition {
+    name: str,
+    start: u64,
+    end: u64,
+}
+
+fn verify_definitions(scan: SourceScan) -> Vec<VerifyDefinition> {
+    let out: Vec<VerifyDefinition> = []
+    let ts = scan.tokens
+    let i: u64 = 0
+    while i < ts.len() {
+        if ts[i].value != "fn" { i += 1; continue }
+        let .Some(header) = source_header(ts, i) else { i += 1; continue }
+        let stats = source_body(ts, header.open)
+        if stats.end < ts.len() {
+            out.push(VerifyDefinition {
+                name: header.name.clone(),
+                start: ts[header.start].line,
+                end: ts[stats.end].line,
+            })
+        }
+        i += 1
+    }
+    out
+}
+
+fn verify_definition_lines(defs: Vec<VerifyDefinition>) -> Map<u64, str> {
+    let lines = Map.new<u64, str>()
+    let spans = Map.new<u64, u64>()
+    for def in defs {
+        let span = def.end - def.start
+        for line in def.start..(def.end + 1) {
+            let previous = spans.lookup(line)
+            if previous is .Some(old) && old <= span { continue }
+            lines.insert(line, def.name.clone())
+            spans.insert(line, span)
+        }
+    }
+    lines
+}
+
+priv struct VerifyAnchors {
+    counts: Map<str, u64>,
+    by_line: Map<u64, str>,
+}
+
+// One anchor per token-bearing line. A repeated anchor is ambiguous: moving
+// an ignore between those lines would otherwise look like no change.
+fn verify_anchors(scan: SourceScan, definitions: Map<u64, str>) -> VerifyAnchors {
+    let anchors = VerifyAnchors { counts: Map.new<str, u64>(), by_line: Map.new<u64, str>() }
+    let ts = scan.tokens
+    let i: u64 = 0
+    while i < ts.len() {
+        let line = ts[i].line
+        let words: Vec<str> = []
+        while i < ts.len() && ts[i].line == line {
+            words.push(ts[i].value.clone())
+            i += 1
+        }
+        let anchor = verify_anchor_text([definitions.lookup(line) ?? "", verify_anchor_text(words)])
+        let count = anchors.counts.lookup(anchor) ?? 0u64
+        anchors.counts.insert(anchor.clone(), count + 1)
+        anchors.by_line.insert(line, anchor)
+    }
+    anchors
+}
+
+fn verify_saved_policy(snapshot: VerifySnapshot) -> Result<Policy, str> {
+    let p = snapshot.policy
+    if !verify_bounded(p.config_path, VERIFY_MAX_PATH) { return .Err("saved review configuration path is too long") }
+    if p.config_explicit && (p.config_path.is_empty() || p.config_text.is_empty()) {
+        return .Err("saved review has an incomplete explicit configuration")
+    }
+    parse_policy(p.config_text, PolicyOptions { select: p.select.clone(), ignore: p.ignore.clone(), severity: p.severity.clone() })
+}
+
+fn verify_validate_findings(findings: Vec<VerifyFinding>, rules: Vec<str>) -> str {
+    let ids = Set.new<str>()
+    for f in findings {
+        if !rules.contains(f.rule) { return "saved review finding is outside its rule scope" }
+        if !verify_finding_path(f.path) || !verify_bounded(f.symbol, VERIFY_MAX_SYMBOL) { return "invalid saved review finding path or symbol" }
+        if !verify_severity(f.severity) { return "invalid saved review finding severity" }
+        if f.id != verify_id(f.rule, f.path, f.symbol) { return "invalid saved review finding identity" }
+        if !ids.insert(f.id.clone()) { return "duplicate saved review finding identity" }
+    }
+    ""
+}
+
+fn verify_validate_coverage(coverage: Vec<str>) -> str {
+    for i in 0..coverage.len() {
+        if !verify_coverage_path(coverage[i]) { return "invalid saved review coverage path" }
+        if i > 0 && coverage[i - 1] >= coverage[i] { return "duplicate or unsorted saved review coverage" }
+    }
+    ""
+}
+
+fn verify_validate_suppressions(suppressions: Vec<VerifySuppression>) -> str {
+    for i in 0..suppressions.len() {
+        let s = suppressions[i]
+        if !snapshot_path(s.path) || !s.path.ends_with(".blood") { return "invalid saved review suppression path" }
+        if !verify_bounded(s.anchor, VERIFY_MAX_SYMBOL) { return "saved review suppression anchor is too long" }
+        if s.rules != verify_canonical_rules(s.rules) { return "invalid saved review suppression rules" }
+        if i > 0 {
+            let prev = suppressions[i - 1]
+            let order = prev.path.cmp(s.path).then(prev.anchor.cmp(s.anchor)).then(prev.rules.cmp(s.rules))
+            if order is .Greater { return "unsorted saved review suppressions" }
+        }
+    }
+    ""
+}
+
+fn verify_rules_match(policy: Policy, rules: Vec<str>) -> bool {
+    if review_rules(policy, false) == rules { return true }
+    if !rule_disabled_by_config(policy, "H015") { return false }
+    review_rules(policy, true) == rules
+}
+
+fn verify_decode_document(text: str) -> Result<VerifySnapshot, str> {
+    let doc = std.json.decode<VerifySnapshot>(text) catch {
+        std.json.Bad { .. } => return .Err("invalid saved review JSON; expected Urubu review snapshot v1"),
+    }
+    if doc.schema_version != 1 || doc.kind != "urubu.review" {
+        return .Err("unsupported saved review format")
+    }
+    .Ok(doc)
+}
+
+fn verify_validate_header(doc: VerifySnapshot) -> str {
+    if !verify_bounded(doc.root, VERIFY_MAX_PATH) || doc.root.is_empty() { return "invalid saved review root" }
+    if !verify_bounded(doc.base.revision, 512) || doc.base.revision.is_empty() { return "invalid saved review base revision" }
+    if !snapshot_oid(doc.base.tree) { return "invalid saved review base tree" }
+    if !verify_gate(doc.gate) { return "invalid saved review gate" }
+    if doc.rules.is_empty() { return "saved review has no enabled rules" }
+    if !verify_bounded(doc.policy.config_text, VERIFY_MAX_SNAPSHOT) { return "saved review configuration is too large" }
+    ""
+}
+
+fn verify_validate_baseline(baseline: VerifyBaselineSnapshot) -> str {
+    if baseline.present {
+        if baseline.path.is_empty() || baseline.text.is_empty() ||
+            !verify_bounded(baseline.path, VERIFY_MAX_PATH) {
+            return "invalid saved review baseline"
+        }
+    } else if baseline.path != "" || baseline.text != "" {
+        return "invalid empty saved review baseline"
+    }
+    ""
+}
+
+fn verify_saved_policy_problem(doc: VerifySnapshot) -> str {
+    let policy = match verify_saved_policy(doc) {
+        .Err(e) => return "invalid saved review policy: $e",
+        .Ok(p) => p,
+    }
+    if !verify_rules_match(policy, doc.rules) { return "saved review rules do not match its policy" }
+    ""
+}
+
+fn verify_decode(text: str) -> Result<VerifySnapshot, str> {
+    let doc = match verify_decode_document(text) {
+        .Err(e) => return .Err(e),
+        .Ok(value) => value,
+    }
+    let header_problem = verify_validate_header(doc)
+    if header_problem != "" { return .Err(header_problem) }
+    let baseline_problem = verify_validate_baseline(doc.baseline)
+    if baseline_problem != "" { return .Err(baseline_problem) }
+    let coverage_problem = verify_validate_coverage(doc.coverage)
+    if coverage_problem != "" { return .Err(coverage_problem) }
+    let suppression_problem = verify_validate_suppressions(doc.suppressions)
+    if suppression_problem != "" { return .Err(suppression_problem) }
+    let finding_problem = verify_validate_findings(doc.findings, doc.rules)
+    if finding_problem != "" { return .Err(finding_problem) }
+    let policy_problem = verify_saved_policy_problem(doc)
+    if policy_problem != "" { return .Err(policy_problem) }
+    .Ok(doc)
+}
+
+fn verify_load(path: str) -> Result<VerifySnapshot, str> needs { std.sys.Fs } {
+    if path.is_empty() || path == "-" { return .Err("expected a saved review file, not standard input") }
+    let bytes = (try std.sys.Fs.read(path)).ok() ?? return .Err("cannot read saved review: $path")
+    if bytes.len() > VERIFY_MAX_SNAPSHOT { return .Err("saved review is too large: $path") }
+    let text = (try std.text.from_utf8(bytes)).ok() ?? return .Err("saved review is not UTF-8: $path")
+    verify_decode(text)
+}
+
+// The review scope is the tracked set plus nonignored untracked Blood sources.
+// Intersect it with files that actually exist now so a tracked deletion is
+// coverage drift, not a source read failure. Non-source compiler inputs stay
+// covered only while they are present.
+fn verify_current_coverage(root: str, policy: Policy, scope: ComparisonScope) -> Result<Vec<str>, str>
+    needs { std.sys.Fs } {
+    let sources: Vec<str> = []
+    let issue = source_files(root, "", policy, mut sources)
+    if !issue.is_empty() { return .Err(issue) }
+    let paths: Vec<str> = []
+    for path in sources {
+        if scope.tracked.contains(path) && verify_coverage_path(path) { paths.push(path.clone()) }
+    }
+    for path in scope.tracked.items_view() {
+        if path.ends_with(".blood") || !verify_coverage_path(path) || excluded(policy, path) { continue }
+        let present = (try std.sys.Fs.exists(std.path.join(root, path))).ok() ?? false
+        if present { paths.push(path.clone()) }
+    }
+    paths.sort()
+    .Ok(paths)
+}
+
+fn verify_coverage(root: str, tree: str, policy: Policy, rules: Vec<str>) -> Result<Vec<str>, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    if rules.is_empty() { return .Err("review has no enabled rules") }
+    let scope = ComparisonScope {}
+    let problem = comparison_scope(root, tree, mut scope)
+    if !problem.is_empty() { return .Err(problem) }
+    let extra = comparison_untracked(root, mut scope)
+    if !extra.is_empty() { return .Err(extra) }
+    comparison_exclusions(policy, mut scope)
+    verify_current_coverage(root, policy, scope)
+}
+
+fn verify_file_suppressions(path: str, text: str) -> Result<Vec<VerifySuppression>, str> {
+    let out: Vec<VerifySuppression> = []
+    let scan = source_scan(text)
+    let ignores: Map<u64, str> = Map.new()
+    collect_ignores(text, mut ignores)
+    let definitions = verify_definition_lines(verify_definitions(scan))
+    let anchors = verify_anchors(scan, definitions)
+    for line in ignores.keys_view() {
+        let .Some(anchor) = anchors.by_line.lookup(line) else {
+            return .Err("cannot anchor suppression target in $path")
+        }
+        if (anchors.counts.lookup(anchor) ?? 0u64) > 1 {
+            return .Err("ambiguous repeated suppression target in $path")
+        }
+        let rules = verify_canonical_rules(ignores.lookup(line) ?? "")
+        out.push(VerifySuppression { path: path.clone(), anchor: anchor.clone(), rules: rules })
+    }
+    .Ok(out)
+}
+
+fn verify_suppressions(root: str, coverage: Vec<str>) -> Result<Vec<VerifySuppression>, str> needs { std.sys.Fs } {
+    let out: Vec<VerifySuppression> = []
+    for path in coverage {
+        if !path.ends_with(".blood") { continue }
+        let text = (try std.sys.Fs.read_text(std.path.join(root, path))).ok()
+            ?? return .Err("cannot read source for suppression snapshot: $path")
+        let rows = match verify_file_suppressions(path, text) {
+            .Err(e) => return .Err(e),
+            .Ok(v) => v,
+        }
+        for row in rows { out.push(row.clone()) }
+    }
+    out.sort_by { a, b =>
+        a.path.cmp(b.path).then(a.anchor.cmp(b.anchor)).then(a.rules.cmp(b.rules))
+    }
+    .Ok(out)
+}
+
+fn verify_same_suppressions(a: Vec<VerifySuppression>, b: Vec<VerifySuppression>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].path != b[i].path || a[i].anchor != b[i].anchor || a[i].rules != b[i].rules { return false }
+    }
+    true
+}
+
+fn verify_snapshot_findings(findings: Vec<Finding>) -> Result<Vec<VerifyFinding>, str> {
+    let out: Vec<VerifyFinding> = []
+    let ids = Set.new<str>()
+    for f in findings {
+        if !historical_ids().contains(f.rule) || !verify_finding_path(f.path) || !verify_bounded(f.symbol, VERIFY_MAX_SYMBOL) {
+            return .Err("cannot save review finding with an unsupported identity")
+        }
+        let id = verify_id(f.rule, f.path, f.symbol)
+        if !ids.insert(id.clone()) { return .Err("cannot save ambiguous review finding identity: ${f.rule} ${f.path} ${f.symbol}") }
+        out.push(VerifyFinding {
+            id: id, rule: f.rule.clone(), path: f.path.clone(), symbol: f.symbol.clone(),
+            severity: f.severity.clone(), actual: f.actual, limit: f.limit,
+        })
+    }
+    out.sort_by { a, b => a.id.cmp(b.id) }
+    .Ok(out)
+}
+
+fn verify_encode(snapshot: VerifySnapshot) -> Result<str, str> {
+    let encoded = "${std.json.encode(snapshot)}\n"
+    if encoded.len() > VERIFY_MAX_SNAPSHOT { return .Err("review snapshot exceeds the size limit") }
+    .Ok(encoded)
+}
+
+// Resolve the base exactly once, use that immutable tree for the comparison,
+// and only then create the snapshot. The report and snapshot are independent.
+pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str, baseline_text: str)
+    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let tree = match history_tree(opts.root, opts.revision, true) {
+        .Err(e) => return .Err(e),
+        .Ok(oid) => oid,
+    }
+    let rules = match review_plan_at(opts.root, tree, policy) {
+        .Err(e) => return .Err(e),
+        .Ok(planned) => planned,
+    }
+    let raw = match review_at_tree(opts, policy, config_path, tree, rules) {
+        .Err(e) => return .Err(e),
+        .Ok(findings) => findings,
+    }
+    let final = match filter_findings(policy, raw, baseline_text) {
+        .Err(e) => return .Err(e),
+        .Ok(findings) => findings,
+    }
+    let coverage = match verify_coverage(opts.root, tree, policy, rules) {
+        .Err(e) => return .Err(e),
+        .Ok(paths) => paths,
+    }
+    let suppressions = match verify_suppressions(opts.root, coverage) {
+        .Err(e) => return .Err(e),
+        .Ok(entries) => entries,
+    }
+    let findings = match verify_snapshot_findings(final) {
+        .Err(e) => return .Err(e),
+        .Ok(rows) => rows,
+    }
+    let snapshot = VerifySnapshot {
+        schema_version: 1,
+        kind: "urubu.review",
+        root: opts.root.clone(),
+        base: VerifyBase { revision: opts.revision.clone(), tree: tree },
+        gate: opts.gate.clone(),
+        rules: rules,
+        policy: VerifyPolicySnapshot {
+            select: opts.select.clone(),
+            ignore: opts.ignore.clone(),
+            severity: opts.severity.clone(),
+            config_explicit: opts.config != "",
+            config_path: config_path.clone(),
+            config_text: config_text.clone(),
+        },
+        baseline: VerifyBaselineSnapshot {
+            present: opts.baseline != "",
+            path: opts.baseline.clone(),
+            text: baseline_text.clone(),
+        },
+        coverage: coverage,
+        suppressions: suppressions,
+        findings: findings,
+    }
+    let encoded = match verify_encode(snapshot) {
+        .Err(e) => return .Err(e),
+        .Ok(text) => text,
+    }
+    if (try create_new_file(opts.save, encoded)).is_err() {
+        return .Err("cannot create review snapshot: ${opts.save}")
+    }
+    .Ok(raw)
+}

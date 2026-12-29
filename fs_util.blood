@@ -1,0 +1,9 @@
+namespace urubu
+
+// Create a new file exclusively; never truncate or follow an existing path.
+priv fn create_new_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let result = try std.sys.Fs.write_all(fd, content)
+    std.sys.Fs.close(move fd)?
+    if result is .Err(e) { fail e }
+}
