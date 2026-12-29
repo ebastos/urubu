@@ -1,12 +1,12 @@
 # Urubu 0.3.0 rule guide
 
-`urubu rules` lists the 51 implemented checks. Numeric limits below are
+`urubu rules` lists the 53 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
 ## Opt-in findings
 
-M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in:
+C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in:
 they produce findings only when named by `--select` (an ID or family prefix),
 given a non-`off` `rules` entry in `urubu.json`, or requested by a focused
 family command. `--ignore` wins over all three. An explicit selection still
@@ -14,8 +14,8 @@ overrides a configured `off`, matching the behavior of other rules. Focused
 commands request their family's opt-in rules unless configured off or
 ignored; `--select` narrows the request.
 
-M002, M003, H004, H006 and H007 are measurement rules. Stats retains their
-measurements even when their findings are not enabled. M002 and M003 are
+C008, M002, M003, H004, H006 and H007 are measurement rules. Stats retains their
+measurements even when their findings are not enabled. C008, M002 and M003 are
 always collected. H004/H005 churn is collected for `hotspots` without a
 revision, or when H004 or H005 is selected or configured; H006/H007 growth
 is collected when a revision is supplied and the command is `stats`, or
@@ -62,6 +62,7 @@ ambiguous receivers are deliberately not treated as proof of non-use.
 | C005 | >6 | Parameters, not commas in nested types. |
 | C006 | >100 | Compiler expression count for the function. |
 | C007 | >8 | Decisions, standalone else branches and match arms. |
+| C008 | >5 | Combined count of compiler signature `needs` and `fails` entries. Opt-in finding; measurement remains in stats. |
 
 C002 through C005 and C007 are token-based estimates. They are not a
 second Blood parser. Complex expressions in conditions, generated functions
@@ -97,6 +98,7 @@ baseline. Never cache or remove a repeated call without checking side effects.
 | A005 | Directed edge matching an explicit architecture boundary. Off without a matching boundary. |
 | A006 | Longest acyclic dependency chain exceeds six modules including the origin. Cyclic vertices are excluded. |
 | A007 | Module with no incoming or outgoing dependency in a multi-module executable. Not inferred across workspaces or libraries. |
+| A008 | Function `needs` or `fails` entry matching an explicit `architecture.effect_boundaries` rule. `std.sys.Host` subsumes its 13 `std.sys.*` services for `forbid_needs`. Off without a matching boundary. |
 
 The graph comes from the complete outline and dependency query, not a ranked
 hotspot list. A skipped definition or a saturated one-million-edge query is

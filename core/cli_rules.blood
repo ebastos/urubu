@@ -15,6 +15,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("C005", "Parameter count > 6. Group related inputs.")
     rules.insert("C006", "Expression count > 100. Split the function into smaller steps.")
     rules.insert("C007", "Branch count > 8. Consider a table or simpler predicates.")
+    rules.insert("C008", "Effect and failure surface > 5. Narrow required capabilities or error variants. Opt-in; measurement remains in stats.")
     rules.insert("R001", "Identical bodies of at least 50 tokens. Consider sharing the implementation.")
     rules.insert("R002", "Identifier-normalized clones of at least 50 tokens. Check for shared logic.")
     rules.insert("R003", "Identical nontrivial bodies of 15 to 49 tokens, capped by the R001 limit. Check whether sharing improves clarity.")
@@ -27,6 +28,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("A005", "Forbidden module dependency. Respect configured architecture boundaries.")
     rules.insert("A006", "Acyclic dependency chain > 6 modules. Review excessive layering.")
     rules.insert("A007", "Isolated module in a multi-module application. Check application wiring.")
+    rules.insert("A008", "Forbidden effect or failure requirement. Respect configured effect boundaries.")
     rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value. Opt-in.")
     rules.insert("M002", "File length > 500 lines. Split by responsibility. Opt-in; measurement remains in stats.")
     rules.insert("M003", "Module size > 100 definitions. Consider a separate module. Opt-in; measurement remains in stats.")
@@ -64,7 +66,7 @@ pub fn known_rule(id: str) -> bool {
 /// configuration. Their measurements may still be retained by stats.
 pub fn opt_in_rule(id: str) -> bool {
     match id {
-        "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
+        "C008" | "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
         "H004" | "H006" | "H007" => true,
         _ => false,
     }
@@ -73,7 +75,7 @@ pub fn opt_in_rule(id: str) -> bool {
 /// Opt-in rules whose measurements remain in stats without being enabled.
 pub fn retained_measurement(id: str) -> bool {
     match id {
-        "M002" | "M003" | "H004" | "H006" | "H007" => true,
+        "C008" | "M002" | "M003" | "H004" | "H006" | "H007" => true,
         _ => false,
     }
 }
@@ -82,7 +84,7 @@ pub fn retained_measurement(id: str) -> bool {
 /// A fixed eligibility range (R003) or a growth count (H002) is not one.
 priv fn configurable_maximum(id: str) -> bool {
     match id {
-        "C001" | "C002" | "C003" | "C004" | "C005" | "C006" | "C007" |
+        "C001" | "C002" | "C003" | "C004" | "C005" | "C006" | "C007" | "C008" |
         "R001" | "R002" | "R005" |
         "A002" | "A003" | "A004" | "A006" |
         "M002" | "M003" | "M004" | "M006" |

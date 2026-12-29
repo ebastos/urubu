@@ -131,6 +131,13 @@ replace it. An example:
   "architecture": {
     "boundaries": [
       { "from": "domain", "forbid": ["http", "database"] }
+    ],
+    "effect_boundaries": [
+      {
+        "in": "domain/**",
+        "forbid_needs": ["std.sys.Fs", "std.sys.Net"],
+        "forbid_fails": ["std.sys.IoError"]
+      }
     ]
   }
 }
@@ -141,11 +148,14 @@ limit of 59 reports bodies of 60 tokens or more. Non-threshold rules take
 severity only: info, warning, error or off. Patterns match path segments;
 `*` stays within a segment, `**` crosses directories and `?` matches one
 byte. Compiler module names are directory paths. Exclusions filter findings
-and source indexing, not the project's compiler dependency graph.
+and source indexing, not the project's compiler dependency graph. Effect
+boundary patterns match dot-separated segments with `*`, `**` and `?`;
+`forbid_needs` also catches `std.sys.Host` when a pattern matches any of its
+13 included `std.sys.*` services.
 
 ### Opt-in rules
 
-M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are absent
+C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are absent
 from findings by default in project-wide commands. Enable them with
 `--select` (an ID or family prefix), a non-`off` entry under `rules`, or by
 running the focused family command. `--ignore` still wins; an explicit
@@ -154,8 +164,8 @@ their family's opt-in rules unless configured off or ignored, and
 `--select` narrows the request: `urubu smells` includes M008, while
 `urubu smells --select M008` reports only M008.
 
-Stats retains measurements for M002, M003, H004, H006 and H007 even when
-their findings are not enabled. M002 and M003 are collected by every scan.
+Stats retains measurements for C008, M002, M003, H004, H006 and H007 even when
+their findings are not enabled. C008, M002 and M003 are collected by every scan.
 Churn is collected when requested, for example `urubu stats --select H004`
 or `urubu hotspots --select H004`. Growth needs a revision, for example
 `urubu stats --changed-since HEAD~1`, and then includes H006/H007

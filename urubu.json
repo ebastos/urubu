@@ -8,6 +8,12 @@
       { "from": "report", "forbid": ["source", "compiler", "history", "query", "."] },
       { "from": "history", "forbid": ["report", "query", "."] },
       { "from": "query", "forbid": ["report", "."] }
+    ],
+    "effect_boundaries": [
+      { "in": "report", "forbid_needs": ["std.sys.Fs", "std.sys.Process", "std.sys.Env", "std.sys.Stdio", "std.sys.Net"] },
+      { "in": "policy", "forbid_needs": ["std.sys.Process", "std.sys.Env", "std.sys.Net", "std.sys.Stdio"] },
+      { "in": "source", "forbid_needs": ["std.sys.Process", "std.sys.Env", "std.sys.Net", "std.sys.Stdio"] },
+      { "in": "core", "forbid_needs": ["std.sys.Process", "std.sys.Env", "std.sys.Net", "std.sys.Stdio"] }
     ]
   }
 }

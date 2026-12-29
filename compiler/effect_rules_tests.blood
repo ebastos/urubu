@@ -1,0 +1,244 @@
+namespace urubu
+
+priv fn effect_def(name: str, file: str, module: str, sig: str) -> Definition {
+    Definition {
+        name: name.clone(), file: file.clone(), module: module.clone(),
+        sig: sig.clone(), kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+}
+
+priv fn a008_candidate(file: str, module: str, kind: str, effect: str) -> Finding {
+    Finding {
+        rule: "A008", path: file.clone(), line: 12, column: 0,
+        symbol: "demo.run", message: effect.clone(), severity: "error",
+        actual: 0, limit: 0, before_state: module.clone(), after_state: kind.clone(),
+    }
+}
+
+priv fn c008_candidate(actual: u64) -> Finding {
+    Finding {
+        rule: "C008", path: "src/run.blood", line: 12, column: 0,
+        symbol: "demo.run", message: "Effect and failure surface", severity: "warning",
+        actual: actual, limit: 5,
+    }
+}
+
+test "effects: catalogue, defaults and provenance for A008 and C008" {
+    assert known_rule("A008") && known_rule("C008")
+    assert !opt_in_rule("A008") && opt_in_rule("C008")
+    assert !retained_measurement("A008") && retained_measurement("C008")
+    assert rule_provenance("A008") == ["compiler", "config"]
+    assert rule_provenance("C008") == ["compiler"]
+    assert policy_history_default_severity("A008") == "error"
+    assert policy_history_default_severity("C008") == "off"
+    assert policy_history_default_maximum("C008") == .Some(5u64)
+    assert parse_policy(r#"{"rules":{"A008":{"max":2}}}"#, PolicyOptions {}).is_err()
+    assert parse_policy(r#"{"rules":{"C008":{"max":3}}}"#, PolicyOptions {}).is_ok()
+}
+
+test "effects: dot pattern matching supports exact, star, double star and question" {
+    assert dot_matches("std.sys.Fs", "std.sys.Fs")
+    assert !dot_matches("std.sys.Fs", "std.sys.Net")
+    assert !dot_matches("std.sys.Fs", "std.sys.Fs.Extra")
+    assert dot_matches("std.sys.*", "std.sys.Fs")
+    assert !dot_matches("std.sys.*", "std.sys.a.b")
+    assert dot_matches("std.sys.**", "std.sys")
+    assert dot_matches("std.sys.**", "std.sys.Fs")
+    assert dot_matches("std.sys.**", "std.sys.a.b")
+    assert dot_matches("**.IoError", "std.sys.IoError")
+    assert dot_matches("**.IoError", "IoError")
+    assert dot_matches("std.sys.F?", "std.sys.Fs")
+    assert !dot_matches("std.sys.?", "std.sys.Fs")
+    assert !dot_matches("MyErr", "Other.MyErr")
+}
+
+test "effects: A008 config accepts boundaries, effect_boundaries, or both and rejects malformed input" {
+    assert parse_policy(r#"{"architecture":{"boundaries":[{"from":"a","forbid":["b"]}]}}"#, PolicyOptions {}).is_ok()
+    assert parse_policy(r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#, PolicyOptions {}).is_ok()
+    assert parse_policy(r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_fails":["IoError"]}]}}"#, PolicyOptions {}).is_ok()
+    assert parse_policy(r#"{"architecture":{"boundaries":[{"from":"a","forbid":["b"]}],"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"],"forbid_fails":["IoError"]}]}}"#, PolicyOptions {}).is_ok()
+    let invalid = [
+        r#"{"architecture":{}}"#,
+        r#"{"architecture":{"unknown":[]}}"#,
+        r#"{"architecture":{"boundaries":[],"boundaries":[]}}"#,
+        r#"{"architecture":{"effect_boundaries":[],"effect_boundaries":[]}}"#,
+        r#"{"architecture":{"effect_boundaries":"bad"}}"#,
+        r#"{"architecture":{"effect_boundaries":[[]]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"forbid_needs":["std.sys.Fs"]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"","forbid_needs":["std.sys.Fs"]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"  ","forbid_needs":["std.sys.Fs"]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":1,"forbid_needs":["std.sys.Fs"]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain"}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":[]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_fails":[]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":[1]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":[" "]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":"std.sys.Fs"}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["a"],"extra":["b"]}]}}"#,
+        r#"{"architecture":{"effect_boundaries":[{"in":"domain","in":"other","forbid_needs":["a"]}]}}"#,
+    ]
+    for cfg in invalid {
+        assert parse_policy(cfg, PolicyOptions {}).is_err()
+    }
+}
+
+test "effects: A008 exact, glob, host subsumption and forbid_fails matching" {
+    let cfg = r#"{"architecture":{"effect_boundaries":[{"in":"domain/**","forbid_needs":["std.sys.Fs","net.*"],"forbid_fails":["std.sys.IoError"]}]}}"#
+    let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+    let items: Vec<Finding> = [
+        a008_candidate("domain/a.blood", "domain/billing", "needs", "std.sys.Fs"),
+        a008_candidate("domain/a.blood", "domain/billing", "needs", "net.Http"),
+        a008_candidate("domain/a.blood", "domain/billing", "needs", "std.sys.Host"),
+        a008_candidate("domain/a.blood", "domain/billing", "fails", "std.sys.IoError"),
+        a008_candidate("domain/a.blood", "domain/billing", "fails", "std.sys.Host"),
+        a008_candidate("domain/a.blood", "domain/billing", "needs", "std.sys.Clock"),
+        a008_candidate("infra/a.blood", "infra", "needs", "std.sys.Fs"),
+    ]
+    let .Ok(out) = filter_findings(p, items, "") else { assert false; return }
+    assert out.len() == 4
+    let msgs = out.map { f => f.message.clone() }
+    assert msgs.contains("Function requires forbidden effect std.sys.Fs in module domain/billing")
+    assert msgs.contains("Function requires forbidden effect net.Http in module domain/billing")
+    assert msgs.contains("Function requires std.sys.Host (includes forbidden effect std.sys.Fs) in module domain/billing")
+    assert msgs.contains("Function declares forbidden failure std.sys.IoError in module domain/billing")
+    for f in out {
+        assert f.before_state.is_empty() && f.after_state.is_empty() && f.severity == "error"
+    }
+    let syms = out.map { f => f.symbol.clone() }
+    assert syms.contains("demo.run needs std.sys.Fs")
+    assert syms.contains("demo.run needs net.Http")
+    assert syms.contains("demo.run needs std.sys.Host")
+    assert syms.contains("demo.run fails std.sys.IoError")
+}
+
+test "effects: std.sys.Host subsumption matches exact 13 host services and ignores non-host names" {
+    for pat in ["**.Fs", "std.*.Fs", "std.sys.Fs"] {
+        let cfg = "{\"architecture\":{\"effect_boundaries\":[{\"in\":\"pure\",\"forbid_needs\":[\"$pat\"]}]}}"
+        let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+        let .Ok(out) = filter_findings(p, [a008_candidate("pure/a.blood", "pure", "needs", "std.sys.Host")], "") else { assert false; return }
+        assert out.len() == 1
+        assert out[0].message == "Function requires std.sys.Host (includes forbidden effect std.sys.Fs) in module pure"
+    }
+    for pat in ["std.sys.Host", "std.sys.**"] {
+        let cfg = "{\"architecture\":{\"effect_boundaries\":[{\"in\":\"pure\",\"forbid_needs\":[\"$pat\"]}]}}"
+        let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+        let .Ok(out) = filter_findings(p, [a008_candidate("pure/a.blood", "pure", "needs", "std.sys.Host")], "") else { assert false; return }
+        assert out.len() == 1
+        assert out[0].message == "Function requires forbidden effect std.sys.Host in module pure"
+    }
+    for pat in ["std.sys.IoError", "std.sys.MemFs", "app.Host"] {
+        let cfg = "{\"architecture\":{\"effect_boundaries\":[{\"in\":\"pure\",\"forbid_needs\":[\"$pat\"]}]}}"
+        let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+        let .Ok(out) = filter_findings(p, [a008_candidate("pure/a.blood", "pure", "needs", "std.sys.Host")], "") else { assert false; return }
+        assert out.is_empty()
+    }
+}
+
+test "effects: A008 baseline identities stay distinct per kind and effect" {
+    let cfg = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs","std.sys.Process","std.sys.Net"]}]}}"#
+    let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+    let fs = a008_candidate("domain/a.blood", "domain", "needs", "std.sys.Fs")
+    let proc = a008_candidate("domain/a.blood", "domain", "needs", "std.sys.Process")
+    let net = a008_candidate("domain/a.blood", "domain", "needs", "std.sys.Net")
+    let .Ok(initial) = filter_findings(p, [fs, proc.clone()], "") else { assert false; return }
+    assert initial.len() == 2
+    let baseline = encode_baseline(initial)
+    let .Ok(after_partial_fix) = filter_findings(p, [proc.clone()], baseline) else { assert false; return }
+    assert after_partial_fix.is_empty()
+    let .Ok(with_new) = filter_findings(p, [proc, net], baseline) else { assert false; return }
+    assert with_new.len() == 1 && with_new[0].symbol == "demo.run needs std.sys.Net"
+}
+
+test "effects: A008 direct Host forbid, exclusions, severity override and unconfigured silence" {
+    let host_cfg = r#"{"architecture":{"effect_boundaries":[{"in":"pure","forbid_needs":["std.sys.Host"]}]}}"#
+    let .Ok(host_p) = parse_policy(host_cfg, PolicyOptions {}) else { assert false; return }
+    let .Ok(host_out) = filter_findings(host_p, [a008_candidate("pure/a.blood", "pure", "needs", "std.sys.Host")], "") else { assert false; return }
+    assert host_out.len() == 1
+    assert host_out[0].message == "Function requires forbidden effect std.sys.Host in module pure"
+
+    let excl_cfg = r#"{"project":{"exclude":["gen/**"]},"rules":{"A008":"warning"},"architecture":{"effect_boundaries":[{"in":"**","forbid_needs":["std.sys.Fs"]}]}}"#
+    let .Ok(excl_p) = parse_policy(excl_cfg, PolicyOptions {}) else { assert false; return }
+    let .Ok(excl_out) = filter_findings(excl_p, [
+        a008_candidate("gen/a.blood", "ok", "needs", "std.sys.Fs"),
+        a008_candidate("src/a.blood", "gen/mod", "needs", "std.sys.Fs"),
+        a008_candidate("src/a.blood", "app", "needs", "std.sys.Fs"),
+    ], "") else { assert false; return }
+    assert excl_out.len() == 1 && excl_out[0].severity == "warning"
+
+    let .Ok(empty_p) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let .Ok(empty_out) = filter_findings(empty_p, [a008_candidate("src/a.blood", "app", "needs", "std.sys.Fs")], "") else { assert false; return }
+    assert empty_out.is_empty()
+}
+
+test "effects: C008 boundary equality, opt-in selection, stats retention, custom max and ignore" {
+    let rows: Vec<Finding> = [c008_candidate(5), c008_candidate(6)]
+    let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let .Ok(hidden) = filter_findings(defaults, rows, "") else { assert false; return }
+    assert hidden.is_empty()
+    let stats = filter_metrics(defaults, rows)
+    assert stats.len() == 2 && stats[0].actual == 5 && stats[1].actual == 6
+
+    for opts in [PolicyOptions { select: "C008" }, PolicyOptions { select: "C" }, PolicyOptions { focus: "C" }] {
+        let .Ok(p) = parse_policy("", opts) else { assert false; return }
+        let .Ok(out) = filter_findings(p, rows, "") else { assert false; return }
+        assert out.len() == 1 && out[0].actual == 6 && out[0].limit == 5
+    }
+
+    let .Ok(custom) = parse_policy(r#"{"rules":{"C008":{"max":4}}}"#, PolicyOptions {}) else { assert false; return }
+    let .Ok(custom_out) = filter_findings(custom, rows, "") else { assert false; return }
+    assert custom_out.len() == 2 && custom_out[0].limit == 4
+
+    let .Ok(ignored) = parse_policy("", PolicyOptions { select: "C008", ignore: "C008" }) else { assert false; return }
+    let .Ok(ignored_out) = filter_findings(ignored, rows, "") else { assert false; return }
+    assert ignored_out.is_empty()
+}
+
+test "effects: effect_findings extracts sorted needs/fails and fails closed on empty or invalid signatures" {
+    let out: Vec<Finding> = []
+    assert effect_findings(effect_def("m.empty", "m.blood", "m", ""), 1, mut out).contains("empty signature")
+    assert effect_findings(effect_def("m.const", "m.blood", "m", "pub const X: u64"), 2, mut out).contains("invalid compiler signature")
+    assert out.is_empty()
+
+    let sig = "pub fn run(x: u64) -> str needs { std.sys.Process, std.sys.Fs } fails { ZetaErr, AlphaErr }"
+    assert effect_findings(effect_def("m.run", "m.blood", "domain", sig), 10, mut out) == ""
+    assert out.len() == 5
+    assert out[0].rule == "C008" && out[0].actual == 4 && out[0].limit == 5 && out[0].line == 10
+    assert out[1].rule == "A008" && out[1].after_state == "needs" && out[1].message == "std.sys.Fs"
+    assert out[2].rule == "A008" && out[2].after_state == "needs" && out[2].message == "std.sys.Process"
+    assert out[3].rule == "A008" && out[3].after_state == "fails" && out[3].message == "AlphaErr"
+    assert out[4].rule == "A008" && out[4].after_state == "fails" && out[4].message == "ZetaErr"
+    assert out[1].before_state == "domain" && out[3].before_state == "domain"
+}
+
+test "effects: decode_reports fails closed on malformed fn signatures and omits A008 from stats" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let lint = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
+        let empty_sig = "{\"outline\":[{\"name\":\"m.bad\",\"file\":\"m.blood\",\"module\":\"m\",\"kind\":\"fn\",\"sig\":\"\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+        let bad_sig = "{\"outline\":[{\"name\":\"m.bad\",\"file\":\"m.blood\",\"module\":\"m\",\"kind\":\"fn\",\"sig\":\"fn bad() needs { std.sys.Fs\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+        let raw: Vec<Finding> = []
+        assert decode_reports(".", empty_sig, lint, CompilerMode {}, mut raw) != ""
+        assert decode_reports(".", bad_sig, lint, CompilerMode {}, mut raw) != ""
+        let .Ok(p) = parse_policy(r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#, PolicyOptions {}) else { assert false; return }
+        let stats = filter_metrics(p, [a008_candidate("domain/a.blood", "domain", "needs", "std.sys.Fs")])
+        assert stats.is_empty()
+    }
+}
+
+test "effects: decode_reports integrates outline needs and fails with effect boundary policy" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let sig = "pub fn load() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Clock } fails { ErrA, ErrB }"
+        let graph = "{\"outline\":[{\"name\":\"domain.load\",\"file\":\"domain/load.blood\",\"module\":\"domain\",\"kind\":\"fn\",\"sig\":\"$sig\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+        let lint = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
+        let raw: Vec<Finding> = []
+        assert decode_reports(".", graph, lint, CompilerMode {}, mut raw) == ""
+        let cfg = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
+        let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
+        let .Ok(checked) = filter_findings(p, raw, "") else { assert false; return }
+        assert checked.len() == 1 && checked[0].rule == "A008"
+        assert checked[0].message == "Function requires forbidden effect std.sys.Fs in module domain"
+        let .Ok(with_c008) = parse_policy(cfg, PolicyOptions { select: "A008,C008" }) else { assert false; return }
+        let .Ok(both) = filter_findings(with_c008, raw, "") else { assert false; return }
+        assert both.len() == 2
+        assert both.filter { f => f.rule == "C008" && f.actual == 6 && f.limit == 5 }.len() == 1
+    }
+}

@@ -11,7 +11,7 @@ priv fn rule_fixture(rule: str, actual: u64, limit: u64) -> Finding {
 }
 
 test "policy: opt-in rules require selection or non-off config" {
-    let ids = ["M001", "M002", "M003", "M005", "M006", "M007", "M008", "H004", "H006", "H007"]
+    let ids = ["C008", "M001", "M002", "M003", "M005", "M006", "M007", "M008", "H004", "H006", "H007"]
     let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
     for id in ids {
         assert opt_in_rule(id)
@@ -39,14 +39,15 @@ test "policy: opt-in rules require selection or non-off config" {
 test "policy: stats retain opt-in measurements without enabling their findings" {
     let .Ok(p) = parse_policy("", PolicyOptions {}) else { assert false; return }
     let rows: Vec<Finding> = [
+        rule_fixture("C008", 6, 5),
         rule_fixture("M001", 0, 0), rule_fixture("M002", 600, 500), rule_fixture("M003", 120, 100),
         rule_fixture("M005", 0, 0), rule_fixture("M006", 20, 12), rule_fixture("M007", 0, 0),
         rule_fixture("M008", 0, 0), rule_fixture("H004", 12, 10), rule_fixture("H006", 120, 100),
         rule_fixture("H007", 6, 5), rule_fixture("M004", 60, 50),
     ]
     let stats = filter_metrics(p, rows)
-    assert stats.len() == 6
-    for id in ["M002", "M003", "M004", "H004", "H006", "H007"] {
+    assert stats.len() == 7
+    for id in ["C008", "M002", "M003", "M004", "H004", "H006", "H007"] {
         assert stats.filter { f => f.rule == id }.len() == 1
     }
     assert stats.filter { f => f.rule == "M006" }.is_empty()

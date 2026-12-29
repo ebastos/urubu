@@ -211,7 +211,8 @@ fn decode_reports_graph(root: str, graph: str, lint: str, mode: CompilerMode,
         .Err(problem) => return problem,
         .Ok(reports) => reports,
     }
-    analyze_outline(root, outline, mut findings)
+    let outline_issue = analyze_outline(root, outline, mut findings)
+    if !outline_issue.is_empty() { return outline_issue }
     analyze_reachability(root, dead, mut findings)
     if mode.previous {
         previous_inventory(root, outline.outline, mut findings)
@@ -343,7 +344,7 @@ priv fn cycle_findings(cycles: Vec<Vec<str>>, mut findings: Vec<Finding>) {
 }
 
 /// Per-function measurements in fixed rule order, then a thin-wrapper hint.
-priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>) {
+priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>) -> str {
     findings.push(measure(d, line, "C001", "warning", "Cyclomatic complexity", d.cc, 10))
     findings.push(measure(d, line, "C006", "warning", "Expression count", d.exprs, 100))
     findings.push(measure(d, line, "A002", "warning", "Fan-out (callees)", d.callees, 15))
@@ -351,10 +352,11 @@ priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>
     if d.wrapper && d.callees == 1 {
         findings.push(measure(d, line, "M001", "info", "Possible thin wrapper", 0, 0))
     }
+    effect_findings(d, line, mut findings)
 }
 
 // Outline has signatures but no spans. Index declaration lines once per file.
-priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) needs { std.sys.Fs } {
+priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
     cycle_findings(graph.cycles, mut findings)
     let file: str = ""
     let lines = Map.new<str, u64>()
@@ -366,6 +368,8 @@ priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) n
         }
         let names = d.name.split(".")
         let line = lines.lookup(names[names.len() - 1]) ?? 0u64
-        definition_findings(d, line, mut findings)
+        let issue = definition_findings(d, line, mut findings)
+        if !issue.is_empty() { return issue }
     }
+    ""
 }

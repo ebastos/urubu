@@ -72,10 +72,12 @@ and real evidence. A missing fact is not zero.
 | C002 | Cognitive cost > 15; document branch and nesting weights. |
 | C003–C005 | Nesting > 4, function lines > 60, parameters > 6. |
 | C006–C007 | Expressions > 100; branch count > 8. |
+| C008 | Combined `needs` and `fails` surface > 5; opt-in finding, retained in stats. |
 | R001–R002 | Exact and identifier-normalized token clones; skip comments, preserve literals, enforce minimum size and avoid duplicate reports. |
 | R003–R005 | Identical bodies, approximate clones and repeated expressions require separate evidence and overlap handling. |
 | A001–A003 | Module cycles, outgoing calls > 15, incoming calls > 25. |
 | A004–A007 | Coupling, forbidden dependency edges, depth and disconnected modules from a complete graph. |
+| A008 | Forbidden effect or failure requirement against configured `architecture.effect_boundaries`, including `std.sys.Host` subsumption. |
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
 | H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
@@ -93,9 +95,9 @@ name a rule and provide a reason. Fingerprint by rule, relative file and
 stable symbol or source context, not absolute line number. An unchanged
 issue moving down a file stays suppressed; a worsening metric resurfaces.
 
-M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in
+C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in
 findings, enabled by `--select`, a non-off `rules` entry, or a focused family
-command. Stats retains measurements for M002, M003, H004, H006 and H007 even
+command. Stats retains measurements for C008, M002, M003, H004, H006 and H007 even
 when those findings are not enabled; churn and growth still require their
 normal requests.
 

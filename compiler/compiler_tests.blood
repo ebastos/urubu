@@ -49,8 +49,9 @@ test "compiler: cycles, measured definitions and single-callee wrappers" {
         assert out[2].rule == "C006" && out[2].actual == 101
         assert out[3].rule == "A002" && out[3].actual == 16
         assert out[4].rule == "A003" && out[4].actual == 26
-        assert out[5].actual == out[5].limit
-        assert out[9].rule == "M001"
+        assert out[5].rule == "C008" && out[5].actual == 0 && out[5].limit == 5
+        assert out[6].actual == out[6].limit
+        assert out[10].rule == "M001"
     }
 }
 
@@ -104,17 +105,18 @@ test "compiler: cycle findings skip singletons and keep compiler order" {
 
 test "compiler: definition findings order and wrapper boundary" {
     let out: Vec<Finding> = []
-    definition_findings(compiler_definition(4, 1, true), 9, mut out)
-    assert out.len() == 5
+    assert definition_findings(compiler_definition(4, 1, true), 9, mut out) == ""
+    assert out.len() == 6
     assert out[0].rule == "C001" && out[0].actual == 4 && out[0].limit == 10 && out[0].line == 9
     assert out[1].rule == "C006" && out[1].actual == 7 && out[1].limit == 100
     assert out[2].rule == "A002" && out[2].actual == 1 && out[2].limit == 15
     assert out[3].rule == "A003" && out[3].actual == 3 && out[3].severity == "info"
     assert out[4].rule == "M001" && out[4].actual == 0 && out[4].limit == 0
+    assert out[5].rule == "C008" && out[5].actual == 0 && out[5].limit == 5
     let plain: Vec<Finding> = []
-    definition_findings(compiler_definition(4, 2, true), 0, mut plain)
-    definition_findings(compiler_definition(4, 1, false), 0, mut plain)
-    assert plain.len() == 8 && plain.filter { f => f.rule == "M001" }.is_empty()
+    assert definition_findings(compiler_definition(4, 2, true), 0, mut plain) == ""
+    assert definition_findings(compiler_definition(4, 1, false), 0, mut plain) == ""
+    assert plain.len() == 10 && plain.filter { f => f.rule == "M001" }.is_empty()
 }
 
 test "compiler: isolated modes pin the store inside the snapshot parent" {

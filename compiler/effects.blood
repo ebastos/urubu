@@ -1,0 +1,33 @@
+namespace urubu
+
+priv fn emit_effect_candidates(d: Definition, line: u64, kind: str,
+    entries: Set<str>, mut findings: Vec<Finding>) {
+    let sorted: Vec<str> = []
+    for entry in entries.items_view() { sorted.push(entry.clone()) }
+    sorted.sort()
+    for entry in sorted {
+        findings.push(Finding {
+            rule: "A008", path: d.file.clone(), line: line, column: 0,
+            symbol: d.name.clone(), message: entry.clone(), severity: "error",
+            actual: 0, limit: 0,
+            before_state: d.module.clone(), after_state: kind.clone(),
+        })
+    }
+}
+
+fn effect_findings(d: Definition, line: u64, mut findings: Vec<Finding>) -> str {
+    if d.sig.is_empty() { return "invalid compiler signature for ${d.name}: empty signature" }
+    let parsed = match contract_signature(d.sig) {
+        .Ok(sig) => sig,
+        .Err(reason) => return "invalid compiler signature for ${d.name}: $reason",
+    }
+    let surface = parsed.needs.len() + parsed.fails.len()
+    findings.push(Finding {
+        rule: "C008", path: d.file.clone(), line: line, column: 0,
+        symbol: d.name.clone(), message: "Effect and failure surface", severity: "warning",
+        actual: surface, limit: 5,
+    })
+    emit_effect_candidates(d, line, "needs", parsed.needs, mut findings)
+    emit_effect_candidates(d, line, "fails", parsed.fails, mut findings)
+    ""
+}

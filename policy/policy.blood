@@ -10,6 +10,17 @@ priv struct Boundary {
     forbid: Vec<str>,
 }
 
+priv struct EffectBoundary {
+    module_glob: str,
+    forbid_needs: Vec<str>,
+    forbid_fails: Vec<str>,
+}
+
+priv struct EffectMatch {
+    name: str,
+    subsumed: bool,
+}
+
 pub struct Policy {
     priv rules: Map<str, RuleSetting>,
     priv excludes: Vec<str>,
@@ -17,6 +28,7 @@ pub struct Policy {
     priv ignored: Vec<str>,
     priv minimum: u64,
     priv boundaries: Vec<Boundary>,
+    priv effect_boundaries: Vec<EffectBoundary> = [],
     priv focus: str,
 }
 
@@ -134,15 +146,170 @@ priv fn read_boundary(item: std.json.Value, mut policy: Policy) -> str {
     ""
 }
 
-priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
-    let .Object { keys, values } = value else { return "architecture must be an object" }
-    if keys.len() != 1 || keys[0] != "boundaries" { return "expected architecture.boundaries" }
-    let .List { items } = values[0] else { return "architecture.boundaries must be an array" }
+priv fn read_boundaries_list(value: std.json.Value, mut policy: Policy) -> str {
+    let .List { items } = value else { return "architecture.boundaries must be an array" }
     for i in 0..items.len() {
         let error = read_boundary(items[i], mut policy)
         if !error.is_empty() { return error }
     }
     ""
+}
+
+priv fn read_effect_in(value: std.json.Value, mut boundary: EffectBoundary) -> str {
+    let .Str { value: origin } = value else { return "expected module glob in in" }
+    let trimmed = origin.trim()
+    if trimmed.is_empty() { return "empty effect boundary module glob" }
+    boundary.module_glob = trimmed.clone()
+    ""
+}
+
+priv fn read_effect_patterns(value: std.json.Value, field: str, mut out: Vec<str>) -> str {
+    let .List { items } = value else { return "expected array in $field" }
+    if items.len() == 0 { return "empty $field" }
+    for i in 0..items.len() {
+        let .Str { value: pat } = items[i] else { return "expected effect pattern in $field" }
+        let trimmed = pat.trim()
+        if trimmed.is_empty() { return "empty effect pattern in $field" }
+        out.push(trimmed.clone())
+    }
+    ""
+}
+
+priv fn read_effect_field(key: str, value: std.json.Value, mut boundary: EffectBoundary) -> str {
+    match key {
+        "in" => read_effect_in(value, mut boundary),
+        "forbid_needs" => read_effect_patterns(value, "forbid_needs", mut boundary.forbid_needs),
+        "forbid_fails" => read_effect_patterns(value, "forbid_fails", mut boundary.forbid_fails),
+        _ => "unknown effect boundary setting '$key'",
+    }
+}
+
+priv fn read_effect_boundary(item: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys, values } = item else { return "expected effect boundary object" }
+    let boundary = EffectBoundary { module_glob: "", forbid_needs: [], forbid_fails: [] }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) { return "duplicate effect boundary key '${keys[i]}'" }
+        let error = read_effect_field(keys[i], values[i], mut boundary)
+        if !error.is_empty() { return error }
+    }
+    if boundary.module_glob.is_empty() { return "effect boundary requires in" }
+    if boundary.forbid_needs.is_empty() && boundary.forbid_fails.is_empty() {
+        return "effect boundary requires forbid_needs or forbid_fails"
+    }
+    policy.effect_boundaries.push(move boundary)
+    ""
+}
+
+priv fn read_effect_boundaries_list(value: std.json.Value, mut policy: Policy) -> str {
+    let .List { items } = value else { return "architecture.effect_boundaries must be an array" }
+    for i in 0..items.len() {
+        let error = read_effect_boundary(items[i], mut policy)
+        if !error.is_empty() { return error }
+    }
+    ""
+}
+
+priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
+    let .Object { keys, values } = value else { return "architecture must be an object" }
+    if keys.len() == 0 { return "expected architecture.boundaries or architecture.effect_boundaries" }
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) { return "duplicate architecture setting '${keys[i]}'" }
+        let error = match keys[i] {
+            "boundaries" => read_boundaries_list(values[i], mut policy),
+            "effect_boundaries" => read_effect_boundaries_list(values[i], mut policy),
+            _ => return "unknown architecture setting '${keys[i]}'",
+        }
+        if !error.is_empty() { return error }
+    }
+    ""
+}
+
+priv fn host_services() -> Vec<str> {
+    [
+        "std.sys.Fs", "std.sys.Clock", "std.sys.Process", "std.sys.Net",
+        "std.sys.Unix", "std.sys.Dns", "std.sys.Poll", "std.sys.Signals",
+        "std.sys.Env", "std.sys.Stdio", "std.sys.Tty", "std.sys.Random",
+        "std.sys.TlsRoots",
+    ]
+}
+
+priv fn seg_prefix_done(pattern: Vec<str>, p: u64, prefix: bool) -> bool {
+    prefix && p == pattern.len()
+}
+
+priv fn seg_skip(pattern: Vec<str>, p: u64, prefix: bool) -> bool {
+    prefix && p < pattern.len() && (pattern[p].is_empty() || pattern[p] == ".")
+}
+
+priv fn seg_star(pattern: Vec<str>, p: u64) -> bool {
+    p < pattern.len() && pattern[p] == "**"
+}
+
+priv fn seg_eq(pattern: Vec<str>, parts: Vec<str>, p: u64, n: u64) -> bool {
+    p < pattern.len() && segment_matches(pattern[p], parts[n])
+}
+
+priv fn seg_trailing(pattern: Vec<str>, p: u64, prefix: bool) -> bool {
+    p < pattern.len() && (pattern[p] == "**" || (prefix && pattern[p].is_empty()))
+}
+
+priv fn segments_match(pattern: Vec<str>, parts: Vec<str>, prefix: bool) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let resume: u64 = 0
+    let start: u64 = 0
+    while n < parts.len() {
+        if seg_prefix_done(pattern, p, prefix) { return true }
+        if seg_star(pattern, p) { p += 1; resume = p; start = n }
+        else if seg_skip(pattern, p, prefix) { p += 1 }
+        else if seg_eq(pattern, parts, p, n) { p += 1; n += 1 }
+        else if resume > 0 { start += 1; n = start; p = resume }
+        else { return false }
+    }
+    while seg_trailing(pattern, p, prefix) { p += 1 }
+    p == pattern.len()
+}
+
+priv fn dot_matches(pat: str, effect: str) -> bool {
+    segments_match(pat.split("."), effect.split("."), false)
+}
+
+priv fn effect_pattern_matches(kind: str, pat: str, effect: str) -> Option<EffectMatch> {
+    if dot_matches(pat, effect) {
+        return .Some(EffectMatch { name: effect.clone(), subsumed: false })
+    }
+    if kind != "needs" || effect != "std.sys.Host" { return .None }
+    for svc in host_services() {
+        if dot_matches(pat, svc) {
+            return .Some(EffectMatch { name: svc.clone(), subsumed: true })
+        }
+    }
+    .None
+}
+
+priv fn match_effect_list(kind: str, patterns: Vec<str>, effect: str) -> Option<EffectMatch> {
+    for pat in patterns {
+        let matched = effect_pattern_matches(kind, pat, effect)
+        if matched.is_some() { return matched }
+    }
+    .None
+}
+
+priv fn forbidden_effect(policy: Policy, module: str, kind: str, effect: str) -> Option<EffectMatch> {
+    if kind != "needs" && kind != "fails" { return .None }
+    let parts = module.split("/")
+    for boundary in policy.effect_boundaries {
+        if !path_matches(boundary.module_glob, parts) { continue }
+        let matched = if kind == "needs" {
+            match_effect_list(kind, boundary.forbid_needs, effect)
+        } else {
+            match_effect_list(kind, boundary.forbid_fails, effect)
+        }
+        if matched.is_some() { return matched }
+    }
+    .None
 }
 
 priv fn forbidden(policy: Policy, origin: str, target: str) -> bool {
@@ -265,6 +432,27 @@ priv fn boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bo
     true
 }
 
+/// Rewrite an A008 candidate as an effect boundary violation; false drops an allowed effect.
+priv fn effect_boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bool {
+    if f.rule != "A008" { return true }
+    let module = f.before_state
+    let kind = f.after_state
+    let effect = f.message
+    if excluded(policy, module) { return false }
+    let .Some(matched) = forbidden_effect(policy, module, kind, effect) else { return false }
+    finding.symbol = "${f.symbol} $kind $effect"
+    finding.before_state = ""
+    finding.after_state = ""
+    finding.message = if matched.subsumed {
+        "Function requires std.sys.Host (includes forbidden effect ${matched.name}) in module $module"
+    } else if kind == "needs" {
+        "Function requires forbidden effect $effect in module $module"
+    } else {
+        "Function declares forbidden failure $effect in module $module"
+    }
+    true
+}
+
 priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
     if metrics && f.limit == 0 { return }
     let enabled = if metrics { stats_rule(policy, f.rule) } else { matches_rule(policy, f.rule) }
@@ -277,6 +465,7 @@ priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Fin
     if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
     let finding = f.clone()
     if !boundary_finding(policy, f, mut finding) { return }
+    if !effect_boundary_finding(policy, f, mut finding) { return }
     finding.limit = limit
     finding.severity = move severity
     out.push(move finding)
@@ -313,30 +502,7 @@ priv fn path_matches(glob: str, parts: Vec<str>) -> bool {
         }
         return false
     }
-    let pattern = glob.split("/")
-    let p: u64 = 0
-    let n: u64 = 0
-    let resume: u64 = 0
-    let start: u64 = 0
-    while n < parts.len() {
-        if p == pattern.len() { return true }
-        if pattern[p] == "**" {
-            p += 1
-            resume = p
-            start = n
-        } else if pattern[p].is_empty() || pattern[p] == "." {
-            p += 1
-        } else if segment_matches(pattern[p], parts[n]) {
-            p += 1
-            n += 1
-        } else if resume > 0 {
-            start += 1
-            n = start
-            p = resume
-        } else { return false }
-    }
-    while p < pattern.len() && (pattern[p] == "**" || pattern[p].is_empty()) { p += 1 }
-    p == pattern.len()
+    segments_match(glob.split("/"), parts, true)
 }
 
 pub fn excluded(policy: Policy, path: str) -> bool {
