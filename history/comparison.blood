@@ -48,15 +48,33 @@ priv fn collect_previous_for(previous_root: str, rules: Vec<str>, capture: bool,
     collect_previous(previous_root, mut previous)
 }
 
+struct CompareTarget {
+    root: str,
+    previous_root: str,
+    config_path: str,
+    policy: Policy,
+    rules: Vec<str>,
+    scope: ComparisonScope,
+    capture: bool = false,
+}
+
+struct HistoryCompareRequest {
+    root: str,
+    tree: str,
+    config_path: str,
+    policy: Policy,
+    rules: Vec<str>,
+    options: CompareHistoryOptions = CompareHistoryOptions {},
+}
+
 // One historical compiler query feeds definition regressions, H009, H011 and
 // contract comparisons. Keeping collection and dispatch here bounds
 // compare_snapshot's decisions.
-priv fn compare_compiler_with(root: str, previous_root: str, policy: Policy, rules: Vec<str>,
-    scope: ComparisonScope, current: Vec<Finding>, mut previous_graph: CompilerGraph,
-    mut changes: Vec<Finding>, move precollected: Option<CollectedCompiler>,
-    capture: bool, mut captured: CollectedCompiler) -> str
+priv fn compare_compiler_with(target: CompareTarget, current: Vec<Finding>,
+    mut previous_graph: CompilerGraph, mut changes: Vec<Finding>,
+    move precollected: Option<CollectedCompiler>, mut captured: CollectedCompiler) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if !compiler_history_requested(rules) { return "" }
+    if !compiler_history_requested(target.rules) { return "" }
     let previous: Vec<Finding> = []
     let issue = match precollected {
         .Some(collected) => {
@@ -64,61 +82,62 @@ priv fn compare_compiler_with(root: str, previous_root: str, policy: Policy, rul
             previous_graph = move collected.graph
             collected.issue
         },
-        .None => collect_previous_for(previous_root, rules, capture, mut previous, mut previous_graph),
+        .None => collect_previous_for(target.previous_root, target.rules, target.capture,
+            mut previous, mut previous_graph),
     }
     if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
-    record_captured_compiler(capture, previous, previous_graph, mut captured)
-    if definition_history_requested(rules) {
-        compare_definitions(root, previous, current, scope, policy, rules, mut changes)
+    record_captured_compiler(target.capture, previous, previous_graph, mut captured)
+    if definition_history_requested(target.rules) {
+        compare_definitions(target.root, previous, current, target.scope, target.policy,
+            target.rules, mut changes)
     }
-    if rules.contains("H009") { compare_added_complexity(previous, current, scope, policy, mut changes) }
+    if target.rules.contains("H009") {
+        compare_added_complexity(previous, current, target.scope, target.policy, mut changes)
+    }
     ""
 }
 
-priv fn compare_contract_policy_history(root: str, previous_root: str, config_path: str,
-    scope: ComparisonScope, policy: Policy, rules: Vec<str>, mut current_graph: CompilerGraph,
+priv fn compare_contract_policy_history(target: CompareTarget, mut current_graph: CompilerGraph,
     mut previous_graph: CompilerGraph, mut changes: Vec<Finding>) -> str needs { std.sys.Fs } {
-    if contract_rules_selected(rules) {
-        let problem = compare_contracts(root, previous_root, scope, policy, rules,
-            mut current_graph, mut previous_graph, mut changes)
+    if contract_rules_selected(target.rules) {
+        let problem = compare_contracts(target, mut current_graph, mut previous_graph, mut changes)
         if !problem.is_empty() { return problem }
     }
-    if rules.contains("H015") {
-        return policy_history_compare(root, previous_root, config_path, scope, mut changes)
+    if target.rules.contains("H015") {
+        return policy_history_compare(target.root, target.previous_root, target.config_path,
+            target.scope, mut changes)
     }
     ""
 }
 
-fn compare_snapshot_capture(root: str, previous_root: str, config_path: str, policy: Policy,
-    rules: Vec<str>, scope: ComparisonScope, mut current_graph: CompilerGraph,
+fn compare_snapshot_capture(target: CompareTarget, mut current_graph: CompilerGraph,
     mut findings: Vec<Finding>, move precollected: Option<CollectedCompiler>,
-    capture: bool, mut captured: CollectedCompiler) -> str
+    mut captured: CollectedCompiler) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let identity = comparison_identity(root, previous_root, scope)
+    let identity = comparison_identity(target.root, target.previous_root, target.scope)
     if !identity.is_empty() { return identity }
     let changes: Vec<Finding> = []
     let previous_graph = CompilerGraph {}
-    let issue = compare_compiler_with(root, previous_root, policy, rules, scope, findings,
-        mut previous_graph, mut changes, move precollected, capture, mut captured)
+    let issue = compare_compiler_with(target, findings, mut previous_graph, mut changes,
+        move precollected, mut captured)
     if !issue.is_empty() { return issue }
-    let boundary = compare_boundary_history_if_selected(rules, previous_graph, current_graph, findings, policy, mut changes)
+    let boundary = compare_boundary_history_if_selected(target.rules, previous_graph, current_graph,
+        findings, target.policy, mut changes)
     if !boundary.is_empty() { return boundary }
-    let clones = compare_clone_history(root, previous_root, scope, policy, rules, mut changes)
+    let clones = compare_clone_history(target.root, target.previous_root, target.scope,
+        target.policy, target.rules, mut changes)
     if !clones.is_empty() { return clones }
-    let extra = compare_contract_policy_history(root, previous_root, config_path, scope, policy, rules,
-        mut current_graph, mut previous_graph, mut changes)
+    let extra = compare_contract_policy_history(target, mut current_graph, mut previous_graph, mut changes)
     if !extra.is_empty() { return extra }
     for change in changes { findings.push(change.clone()) }
     ""
 }
 
-fn compare_snapshot_with(root: str, previous_root: str, config_path: str, policy: Policy,
-    rules: Vec<str>, scope: ComparisonScope, mut current_graph: CompilerGraph,
+fn compare_snapshot_with(target: CompareTarget, mut current_graph: CompilerGraph,
     mut findings: Vec<Finding>, move precollected: Option<CollectedCompiler>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
-    compare_snapshot_capture(root, previous_root, config_path, policy, rules, scope,
-        mut current_graph, mut findings, move precollected, false, mut unused)
+    compare_snapshot_capture(target, mut current_graph, mut findings, move precollected, mut unused)
 }
 
 fn compare_prepare_scope(root: str, tree: str, policy: Policy, include_untracked: bool)
@@ -182,8 +201,14 @@ fn compare_with_live_parallel(spec: ParallelCompareSpec, policy: Policy, rules: 
     } else {
         match scope_res {
             .Err(e) => e,
-            .Ok(scope) => compare_snapshot_with(spec.current_root, snap.root, spec.config_path,
-                policy, rules, scope, mut live.graph, mut live.findings, .Some(move prev)),
+            .Ok(scope) => {
+                let target = CompareTarget {
+                    root: spec.current_root.clone(), previous_root: snap.root.clone(),
+                    config_path: spec.config_path.clone(), policy: policy.clone(),
+                    rules: rules.clone(), scope: scope.clone(),
+                }
+                compare_snapshot_with(target, mut live.graph, mut live.findings, .Some(move prev))
+            },
         }
     }
     let combined = snapshot_finish(move snap, issue)
@@ -199,32 +224,35 @@ struct CompareHistoryOptions {
 
 /// Use one disposable historical tree, never a worktree checkout. Every
 /// collector returns a diagnostic instead of exiting across the cleanup path.
-fn compare_history_mode_with(root: str, tree: str, config_path: str, policy: Policy, rules: Vec<str>,
-    options: CompareHistoryOptions, mut current_graph: CompilerGraph, mut findings: Vec<Finding>,
-    move precollected: Option<CollectedCompiler>, mut captured: CollectedCompiler) -> str
+fn compare_history_mode_with(req: HistoryCompareRequest, mut current_graph: CompilerGraph,
+    mut findings: Vec<Finding>, move precollected: Option<CollectedCompiler>,
+    mut captured: CollectedCompiler) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if rules.is_empty() { return "" }
-    let scope = match compare_prepare_scope(root, tree, policy, options.include_untracked) {
+    if req.rules.is_empty() { return "" }
+    let scope = match compare_prepare_scope(req.root, req.tree, req.policy, req.options.include_untracked) {
         .Err(reason) => return reason,
         .Ok(prepared) => prepared,
     }
-    match snapshot_open(root, tree) {
+    match snapshot_open(req.root, req.tree) {
         .Err(reason) => reason,
         .Ok(snap) => {
-            let issue = compare_snapshot_capture(root, snap.root, config_path, policy, rules, scope,
-                mut current_graph, mut findings, move precollected, options.capture, mut captured)
+            let target = CompareTarget {
+                root: req.root.clone(), previous_root: snap.root.clone(),
+                config_path: req.config_path.clone(), policy: req.policy.clone(),
+                rules: req.rules.clone(), scope: scope, capture: req.options.capture,
+            }
+            let issue = compare_snapshot_capture(target, mut current_graph, mut findings,
+                move precollected, mut captured)
             snapshot_finish(move snap, issue)
         },
     }
 }
 
-fn compare_history_mode(root: str, tree: str, config_path: str, policy: Policy, rules: Vec<str>,
-    include_untracked: bool, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
+fn compare_history_mode(req: HistoryCompareRequest, mut current_graph: CompilerGraph,
+    mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
-    let options = CompareHistoryOptions { include_untracked: include_untracked }
-    compare_history_mode_with(root, tree, config_path, policy, rules, options,
-        mut current_graph, mut findings, .None, mut unused)
+    compare_history_mode_with(req, mut current_graph, mut findings, .None, mut unused)
 }
 
 /// Legacy comparison entry point. Rules that need validated graph evidence
@@ -235,15 +263,22 @@ pub fn compare_history(root: str, tree: str, policy: Policy, rules: Vec<str>, mu
         return "compare_history requires captured compiler graph evidence for H011-H014; use compare_history_graph"
     }
     let current_graph = CompilerGraph {}
-    compare_history_mode(root, tree, std.path.join(root, "urubu.json"), policy, rules, false,
-        mut current_graph, mut findings)
+    let req = HistoryCompareRequest {
+        root: root.clone(), tree: tree.clone(), config_path: std.path.join(root, "urubu.json"),
+        policy: policy.clone(), rules: rules.clone(),
+    }
+    compare_history_mode(req, mut current_graph, mut findings)
 }
 
 /// Compare against a graph captured from the already validated current scan.
 pub fn compare_history_graph_config(root: str, tree: str, policy: Policy, rules: Vec<str>,
     config_path: str, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, config_path, policy, rules, false, mut current_graph, mut findings)
+    let req = HistoryCompareRequest {
+        root: root.clone(), tree: tree.clone(), config_path: config_path.clone(),
+        policy: policy.clone(), rules: rules.clone(),
+    }
+    compare_history_mode(req, mut current_graph, mut findings)
 }
 
 pub fn compare_history_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,
@@ -257,7 +292,12 @@ pub fn compare_history_graph(root: str, tree: str, policy: Policy, rules: Vec<st
 pub fn compare_review_graph_config(root: str, tree: str, policy: Policy, rules: Vec<str>,
     config_path: str, mut current_graph: CompilerGraph, mut findings: Vec<Finding>) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    compare_history_mode(root, tree, config_path, policy, rules, true, mut current_graph, mut findings)
+    let req = HistoryCompareRequest {
+        root: root.clone(), tree: tree.clone(), config_path: config_path.clone(),
+        policy: policy.clone(), rules: rules.clone(),
+        options: CompareHistoryOptions { include_untracked: true },
+    }
+    compare_history_mode(req, mut current_graph, mut findings)
 }
 
 pub fn compare_review_graph(root: str, tree: str, policy: Policy, rules: Vec<str>,

@@ -631,14 +631,14 @@ priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
 priv fn impact_changed_target_line(t: ImpactTarget) -> str {
     let role = if t.entry_point { " (entry point)" } else { "" }
     let kind = if t.kind.is_empty() { "" } else { " ${t.kind}" }
-    let loc = if t.file.is_empty() { "" } else { " ${impact_text(t.file)}" }
-    let out = "  ${impact_text(t.name)}$kind$role$loc\n"
-    if !t.signature.is_empty() { out.push("      ${impact_text(t.signature)}\n") }
+    let loc = if t.file.is_empty() { "" } else { " ${escape_text(t.file)}" }
+    let out = "  ${escape_text(t.name)}$kind$role$loc\n"
+    if !t.signature.is_empty() { out.push("      ${escape_text(t.signature)}\n") }
     out
 }
 
 priv fn impact_changed_human(report: ImpactChangedReport) -> str {
-    let out = "Impact (--changed-since ${impact_text(report.revision)}): ${report.target_count} changed target(s)\n"
+    let out = "Impact (--changed-since ${escape_text(report.revision)}): ${report.target_count} changed target(s)\n"
     if !report.targets.is_empty() {
         out.push("Targets:\n")
         for t in report.targets { out.push(impact_changed_target_line(t)) }

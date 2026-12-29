@@ -283,49 +283,55 @@ fn contract_h017(paths: Vec<str>, old: ContractInventory, new: ContractInventory
     }
 }
 
+priv fn contract_compare_definitions(target: CompareTarget, old_defs: Vec<ContractDefinition>,
+    new_defs: Vec<ContractDefinition>, mut lines: Map<str, Map<str, u64>>, mut out: Vec<Finding>) -> str
+    needs { std.sys.Fs } {
+    if target.rules.contains("H012") {
+        let old_public = contract_index(contract_public(old_defs, true), true)
+        let new_public = contract_index(contract_public(new_defs, true), true)
+        let problem = contract_h012(old_public, new_public, target.root, mut lines, mut out)
+        if !problem.is_empty() { return problem }
+    }
+    if target.rules.contains("H013") {
+        let old_functions = contract_location_index(contract_functions(old_defs), target.scope, true)
+        let new_functions = contract_location_index(contract_functions(new_defs), target.scope, false)
+        let problem = contract_h013(old_functions, new_functions, target.root, mut lines, mut out)
+        if !problem.is_empty() { return problem }
+    }
+    if target.rules.contains("H014") {
+        let old_api = contract_index(contract_public(old_defs, false), true)
+        let new_api = contract_index(contract_public(new_defs, false), true)
+        contract_h014(old_api, new_api, target.scope, mut out)
+    }
+    ""
+}
+
 /// Compare both inventories captured by the validated scans. H012-H014 use
 /// outline definitions; H017 only reads manifests and never needs compiler
 /// evidence. All candidates are matched conservatively: ambiguous keys are
 /// skipped rather than guessed.
-fn compare_contracts(root: str, previous_root: str, scope: ComparisonScope, policy: Policy,
-    rules: Vec<str>, mut current_graph: CompilerGraph, mut previous_graph: CompilerGraph,
-    mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
-    let wants_definitions = contract_definition_rules_selected(rules)
-    let wants_manifests = rules.contains("H017")
-    let manifest_paths = if wants_manifests { contract_manifest_paths(scope, policy) } else { [] }
+fn compare_contracts(target: CompareTarget, mut current_graph: CompilerGraph,
+    mut previous_graph: CompilerGraph, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let wants_definitions = contract_definition_rules_selected(target.rules)
+    let wants_manifests = target.rules.contains("H017")
+    let manifest_paths = if wants_manifests { contract_manifest_paths(target.scope, target.policy) } else { [] }
     let current_definitions = contract_graph_definitions(mut current_graph, wants_definitions)
     let previous_definitions = contract_graph_definitions(mut previous_graph, wants_definitions)
-    let before = match contract_inventory(previous_root, move previous_definitions,
-        wants_manifests, manifest_paths, scope, false) {
+    let before = match contract_inventory(target.previous_root, move previous_definitions,
+        wants_manifests, manifest_paths, target.scope, false) {
         .Ok(inventory) => inventory,
         .Err(reason) => return "historical contract evidence unavailable: $reason",
     }
-    let after = match contract_inventory(root, move current_definitions,
-        wants_manifests, manifest_paths, scope, true) {
+    let after = match contract_inventory(target.root, move current_definitions,
+        wants_manifests, manifest_paths, target.scope, true) {
         .Ok(inventory) => inventory,
         .Err(reason) => return "current contract evidence unavailable: $reason",
     }
-    let old_eligible = contract_eligible(before.definitions, scope, policy, false)
-    let new_eligible = contract_eligible(after.definitions, scope, policy, true)
+    let old_eligible = contract_eligible(before.definitions, target.scope, target.policy, false)
+    let new_eligible = contract_eligible(after.definitions, target.scope, target.policy, true)
     let lines = std.mem.take(mut current_graph.fn_lines)
-
-    if rules.contains("H012") {
-        let old_public = contract_index(contract_public(old_eligible, true), true)
-        let new_public = contract_index(contract_public(new_eligible, true), true)
-        let problem = contract_h012(old_public, new_public, root, mut lines, mut out)
-        if !problem.is_empty() { return problem }
-    }
-    if rules.contains("H013") {
-        let old_functions = contract_location_index(contract_functions(old_eligible), scope, true)
-        let new_functions = contract_location_index(contract_functions(new_eligible), scope, false)
-        let problem = contract_h013(old_functions, new_functions, root, mut lines, mut out)
-        if !problem.is_empty() { return problem }
-    }
-    if rules.contains("H014") {
-        let old_api = contract_index(contract_public(old_eligible, false), true)
-        let new_api = contract_index(contract_public(new_eligible, false), true)
-        contract_h014(old_api, new_api, scope, mut out)
-    }
+    let problem = contract_compare_definitions(target, old_eligible, new_eligible, mut lines, mut out)
+    if !problem.is_empty() { return problem }
     if wants_manifests { contract_h017(manifest_paths, before, after, mut out) }
     ""
 }

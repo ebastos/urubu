@@ -102,7 +102,7 @@ main_text = replace_exact(
     "main.blood usage header",
 )
 main_text, n = re.subn(
-    r'^(        "version" => "urubu )[0-9]+\.[0-9]+\.[0-9]+(\\n",)$',
+    r'^(\s*"version"\s*=>.*"urubu )[0-9]+\.[0-9]+\.[0-9]+(\\n".*,)$',
     rf'\g<1>{new_ver}\g<2>',
     main_text,
     flags=re.MULTILINE,

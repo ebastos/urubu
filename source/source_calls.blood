@@ -1,5 +1,19 @@
 namespace urubu
 
+priv fn repeated_call_close(ts: Vec<SourceToken>, open: u64, bound: u64) -> Option<u64> {
+    let depth: u64 = 1
+    for j in open + 1..bound {
+        let v = ts[j].value
+        if v == "{" || v == "}" { return .None }
+        if v == "(" { depth += 1 }
+        if v == ")" {
+            depth -= 1
+            if depth == 0 { return .Some(j + 1) }
+        }
+    }
+    .None
+}
+
 /// Limit lookahead per possible call. Ignore nested calls inside an
 /// accepted expression, ambiguous receivers, and expressions with blocks.
 priv fn repeated_call_end(ts: Vec<SourceToken>, start: u64, end: u64) -> u64 {
@@ -8,17 +22,33 @@ priv fn repeated_call_end(ts: Vec<SourceToken>, start: u64, end: u64) -> u64 {
     let i = start + 1
     while i + 1 < bound && ts[i].value == "." && ts[i + 1].word { i += 2 }
     if i >= bound || ts[i].value != "(" { return start }
-    let depth: u64 = 1
-    for j in i + 1..bound {
+    repeated_call_close(ts, i, bound) ?? start
+}
+
+priv fn repeated_call_key(ts: Vec<SourceToken>, start: u64, end: u64, mut key_buf: std.bytes.Bytes) -> str {
+    key_buf.clear()
+    for j in start..end {
         let v = ts[j].value
-        if v == "{" || v == "}" { return start }
-        if v == "(" { depth += 1 }
-        if v == ")" {
-            depth -= 1
-            if depth == 0 { return j + 1 }
-        }
+        key_buf.push_u64(v.len())
+        key_buf.push_byte(':')
+        key_buf.push_str(v)
     }
-    start
+    (try key_buf.to_str()).ok() ?? ""
+}
+
+priv fn emit_repeated_calls(path: str, name: str, ts: Vec<SourceToken>,
+    counts: Map<str, u64>, first: Map<str, u64>, mut findings: Vec<Finding>) {
+    for key in counts.keys_view() {
+        let count = counts.lookup(key) ?? continue
+        if count < 2 { continue }
+        let at = first.lookup(key) ?? continue
+        // Token framing, not line position or the call's occurrence order,
+        // distinguishes different expressions in the same baseline entry.
+        let fingerprint = std.text.fmt_hex_u64(std.hash.fnv1a(key), 16)
+        findings.push(Finding { rule: "R005", path: path.clone(), line: ts[at].line, column: ts[at].column,
+            symbol: "$name#$fingerprint", message: "Repeated call expression starting with ${ts[at].value}; check for side effects before extracting",
+            severity: "info", actual: count, limit: 2 })
+    }
 }
 
 fn repeated_calls(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>, mut findings: Vec<Finding>) {
@@ -30,28 +60,11 @@ fn repeated_calls(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<Source
     while i < stats.end {
         let end = repeated_call_end(ts, i, stats.end)
         if end - i < 12 { i += 1; continue }
-        key_buf.clear()
-        for j in i..end {
-            let v = ts[j].value
-            key_buf.push_u64(v.len())
-            key_buf.push_byte(':')
-            key_buf.push_str(v)
-        }
-        let key = (try key_buf.to_str()).ok() ?? ""
+        let key = repeated_call_key(ts, i, end, mut key_buf)
         let count = counts.lookup(key) ?? 0
         if count == 0 { first.insert(key.clone(), i) }
         counts.insert(move key, count + 1)
         i = end
     }
-    for key in counts.keys_view() {
-        let count = counts.lookup(key) ?? continue
-        if count < 2 { continue }
-        let at = first.lookup(key) ?? continue
-        // Token framing, not line position or the call's occurrence order,
-        // distinguishes different expressions in the same baseline entry.
-        let fingerprint = std.text.fmt_hex_u64(std.hash.fnv1a(key), 16)
-        findings.push(Finding { rule: "R005", path: path.clone(), line: ts[at].line, column: ts[at].column,
-            symbol: "${h.name}#$fingerprint", message: "Repeated call expression starting with ${ts[at].value}; check for side effects before extracting",
-            severity: "info", actual: count, limit: 2 })
-    }
+    emit_repeated_calls(path, h.name, ts, counts, first, mut findings)
 }

@@ -16,3 +16,8 @@ fn query_cli_problem(opts: Cli) -> str {
     if opts.format == "grouped" || opts.format == "json-v2" { return "" }
     "--limit applies only to impact, similar, grouped or json-v2"
 }
+
+fn query_short_name(name: str) -> str {
+    let parts = name.split(".")
+    if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }
+}

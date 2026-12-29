@@ -89,46 +89,64 @@ priv fn comment_finding(path: str, start: SourceToken) -> Finding {
         actual: 0, limit: 0 }
 }
 
+@derive(Copy)
+priv struct CommentRun {
+    code: u64 = 0
+    first: u64 = 0
+    run: u64 = 0
+    anchored: bool = false
+    reported: bool = false
+    example: bool = false
+    fenced: bool = false
+}
+
+priv fn comment_record_code(path: str, comments: Vec<SourceToken>, i: u64, anchor: bool,
+    mut state: CommentRun, mut findings: Vec<Finding>) {
+    if state.run == 0 {
+        state.first = i
+        state.anchored = false
+        state.reported = false
+    }
+    state.run += 1
+    state.anchored = state.anchored || anchor
+    if state.run >= 2 && state.anchored && !state.reported {
+        findings.push(comment_finding(path, comments[state.first]))
+        state.reported = true
+    }
+}
+
+priv fn comment_apply(path: str, comments: Vec<SourceToken>, i: u64, kind: CommentEvidence,
+    mut state: CommentRun, mut findings: Vec<Finding>) {
+    if kind == .Fence {
+        state.fenced = !state.fenced
+        state.run = 0
+        return
+    }
+    if state.fenced { return }
+    if kind == .Label { state.example = true }
+    if state.example { return }
+    if kind == .Prose { state.run = 0; return }
+    comment_record_code(path, comments, i, kind == .Anchor, mut state, mut findings)
+}
+
+priv fn comment_step(path: str, scan: SourceScan, i: u64, mut state: CommentRun, mut findings: Vec<Finding>) {
+    let note = scan.comments[i]
+    if i == 0 || scan.comments[i - 1].line + 1 != note.line {
+        state.run = 0
+        state.example = false
+    }
+    while state.code < scan.tokens.len() && scan.tokens[state.code].line < note.line { state.code += 1 }
+    if !plain_comment(note, scan.tokens, state.code) {
+        state.run = 0
+        return
+    }
+    let kind = comment_evidence(note.value[2..note.value.len()].trim())
+    comment_apply(path, scan.comments, i, kind, mut state, mut findings)
+}
+
 priv fn commented_code(path: str, scan: SourceScan, mut findings: Vec<Finding>) {
-    let code: u64 = 0
-    let first: u64 = 0
-    let run: u64 = 0
-    let anchored = false
-    let reported = false
-    let example = false
-    let fenced = false
+    let state = CommentRun {}
     for i in 0..scan.comments.len() {
-        let note = scan.comments[i]
-        if i == 0 || scan.comments[i - 1].line + 1 != note.line {
-            run = 0
-            example = false
-        }
-        while code < scan.tokens.len() && scan.tokens[code].line < note.line { code += 1 }
-        if !plain_comment(note, scan.tokens, code) {
-            run = 0
-            continue
-        }
-        let kind = comment_evidence(note.value[2..note.value.len()].trim())
-        if kind == .Fence {
-            fenced = !fenced
-            run = 0
-            continue
-        }
-        if fenced { continue }
-        if kind == .Label { example = true }
-        if example { continue }
-        if kind == .Prose { run = 0; continue }
-        let anchor = kind == .Anchor
-        if run == 0 {
-            first = i
-            anchored = false
-            reported = false
-        }
-        run += 1
-        anchored = anchored || anchor
-        if run >= 2 && anchored && !reported {
-            findings.push(comment_finding(path, scan.comments[first]))
-            reported = true
-        }
+        comment_step(path, scan, i, mut state, mut findings)
     }
 }

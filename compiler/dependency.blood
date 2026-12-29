@@ -315,33 +315,56 @@ priv fn dep_packages(root: str, dirs: [str]) -> Option<Vec<LocalPackage>> needs 
     .Some(packages)
 }
 
+priv struct DepWorkspace {
+    root: str,
+    packages: Vec<LocalPackage>,
+    graph: Outline,
+    mode: CompilerMode,
+}
+
+priv fn dep_confirm_relied(ws: DepWorkspace, owner: LocalPackage, target: LocalPackage,
+    evidence: DepEvidence, mut cache: Map<str, Vec<str>>) -> str
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    for pkg in ws.packages {
+        if pkg.name != target.name && !evidence.relied.contains(pkg.name) { continue }
+        let app_error = dep_confirm(ws.root, owner, pkg.name, ws.mode, mut cache)?
+        if app_error != "" { return app_error }
+        let lib_error = dep_confirm(ws.root, pkg, "", ws.mode, mut cache)?
+        if lib_error != "" { return lib_error }
+    }
+    ""
+}
+
+priv fn dep_check_owner(ws: DepWorkspace, owner: LocalPackage, mut cache: Map<str, Vec<str>>,
+    mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let alternatives = dep_alternatives(owner, ws.packages, ws.graph)
+    for target in ws.packages {
+        let line = dep_declaration(owner, target) ?? continue
+        let symbols = dep_symbols(owner, target, ws.graph)
+        if symbols.is_empty() { continue }
+        let evidence = DepEvidence { names: symbols, alternatives: alternatives.clone() }
+        if dep_observed(ws.root, owner.src, mut evidence, false)? || dep_observed(ws.root, target.src, mut evidence, true)? { continue }
+        let problem = dep_confirm_relied(ws, owner, target, evidence, mut cache)?
+        if problem != "" { return problem }
+        findings.push(Finding { rule: "D006", severity: "info", path: owner.manifest.clone(), line, column: 0,
+            symbol: target.name.clone(), actual: 0, limit: 0,
+            message: "No observed use of direct workspace dependency ${target.name} in ${owner.name} or its tests" })
+    }
+    ""
+}
+
 fn dependency_findings(root: str, graph: Outline, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
     try {
         if !std.sys.Fs.exists("$root/workspace.blood")? { return "" }
         let dirs = dep_directories(root, std.sys.Fs.read_text("$root/workspace.blood")?)?
         if dirs.len() < 2 { return "" }
         let packages = dep_packages(root, dirs)? ?? return ""
+        let ws = DepWorkspace { root: root.clone(), packages: packages.clone(), graph: graph.clone(), mode: mode.clone() }
         let cache = Map.new<str, Vec<str>>()
         for owner in packages {
             if owner.entry == "" { continue }
-            let alternatives = dep_alternatives(owner, packages, graph)
-            for target in packages {
-                let line = dep_declaration(owner, target) ?? continue
-                let symbols = dep_symbols(owner, target, graph)
-                if symbols.is_empty() { continue }
-                let evidence = DepEvidence { names: symbols, alternatives: alternatives.clone() }
-                if dep_observed(root, owner.src, mut evidence, false)? || dep_observed(root, target.src, mut evidence, true)? { continue }
-                for pkg in packages {
-                    if pkg.name != target.name && !evidence.relied.contains(pkg.name) { continue }
-                    let app_error = dep_confirm(root, owner, pkg.name, mode, mut cache)?
-                    if app_error != "" { return app_error }
-                    let lib_error = dep_confirm(root, pkg, "", mode, mut cache)?
-                    if lib_error != "" { return lib_error }
-                }
-                findings.push(Finding { rule: "D006", severity: "info", path: owner.manifest.clone(), line, column: 0,
-                    symbol: target.name.clone(), actual: 0, limit: 0,
-                    message: "No observed use of direct workspace dependency ${target.name} in ${owner.name} or its tests" })
-            }
+            let problem = dep_check_owner(ws, owner, mut cache, mut findings)?
+            if problem != "" { return problem }
         }
         ""
     } catch {

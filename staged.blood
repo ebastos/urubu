@@ -251,25 +251,29 @@ pub fn compare_staged(root: str, staged_root: str, tree: str, policy: Policy, ru
     match snapshot_open(root, tree) {
         .Err(reason) => reason,
         .Ok(previous) => {
-            let issue = compare_snapshot_with(staged_root, previous.root, config_path, policy, rules,
-                scope, mut current_graph, mut findings, .None)
+            let target = CompareTarget {
+                root: staged_root.clone(), previous_root: previous.root.clone(),
+                config_path: config_path.clone(), policy: policy.clone(),
+                rules: rules.clone(), scope: scope,
+            }
+            let issue = compare_snapshot_with(target, mut current_graph, mut findings, .None)
             snapshot_finish(move previous, issue)
         },
     }
 }
 
+priv struct StagedPlan {
+    tree: str,
+    rules: Vec<str>,
+    config_path: str,
+}
+
 priv fn cli_staged_plan(opts: Cli, policy: Policy, staged_root: str)
-    -> Result<(str, Vec<str>, str), str> needs { std.sys.Process } {
-    let tree = match history_tree(opts.root, opts.revision, true) {
-        .Err(e) => return .Err(e),
-        .Ok(oid) => oid,
-    }
-    let rules = match review_plan_at(opts.root, tree, policy) {
-        .Err(e) => return .Err(e),
-        .Ok(planned) => planned,
-    }
+    -> Result<StagedPlan, str> needs { std.sys.Process } {
+    let tree = history_tree(opts.root, opts.revision, true)?
+    let rules = review_plan_at(opts.root, tree, policy)?
     let config_path = if opts.config != "" { opts.config.clone() } else { std.path.join(staged_root, "urubu.json") }
-    .Ok((move tree, move rules, move config_path))
+    .Ok(StagedPlan { tree: move tree, rules: move rules, config_path: move config_path })
 }
 
 priv fn cli_staged_finalize(staged_root: str, rules: Vec<str>, mut raw: Vec<Finding>)
@@ -278,62 +282,44 @@ priv fn cli_staged_finalize(staged_root: str, rules: Vec<str>, mut raw: Vec<Find
     suppress_findings(staged_root, raw)
 }
 
-priv fn cli_staged_review_sequential(opts: Cli, policy: Policy, staged_root: str, tree: str,
-    rules: Vec<str>, index: StagedIndex, config_path: str) -> Result<Vec<Finding>, str>
+priv fn cli_staged_review_sequential(opts: Cli, policy: Policy, staged_root: str,
+    plan: StagedPlan, index: StagedIndex) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
     let problem = collect_staged_graph(staged_root, policy, "H", mut raw, mut current_graph)
     current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
-    let compared = compare_staged(opts.root, staged_root, tree, policy, rules, index,
-        config_path, mut current_graph, mut raw)
+    let compared = compare_staged(opts.root, staged_root, plan.tree, policy, plan.rules, index,
+        plan.config_path, mut current_graph, mut raw)
     if compared != "" { return .Err(compared) }
     .Ok(move raw)
 }
 
 priv fn cli_staged_review_seq(opts: Cli, policy: Policy, staged_root: str, index: StagedIndex)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let (tree, rules, config_path) = match cli_staged_plan(opts, policy, staged_root) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let raw = match cli_staged_review_sequential(opts, policy, staged_root, tree, rules, index, config_path) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    .Ok(cli_staged_finalize(staged_root, rules, mut raw))
+    let plan = cli_staged_plan(opts, policy, staged_root)?
+    let raw = cli_staged_review_sequential(opts, policy, staged_root, plan, index)?
+    .Ok(cli_staged_finalize(staged_root, plan.rules, mut raw))
 }
 
 fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedIndex)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
-    let (tree, rules, config_path) = match cli_staged_plan(opts, policy, staged_root) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let raw = if rules.is_empty() || !snapshot_oid(tree) || !compiler_history_requested(rules) {
-        match cli_staged_review_sequential(opts, policy, staged_root, tree, rules, index, config_path) {
-            .Err(e) => return .Err(e),
-            .Ok(v) => v,
-        }
+    let plan = cli_staged_plan(opts, policy, staged_root)?
+    let raw = if plan.rules.is_empty() || !snapshot_oid(plan.tree) || !compiler_history_requested(plan.rules) {
+        cli_staged_review_sequential(opts, policy, staged_root, plan, index)?
     } else {
-        let staged_mode = match resolved_compiler_mode(
+        let staged_mode = resolved_compiler_mode(
             compiler_live_mode(policy, "H", CompilerMode { compare: true, isolated: true })
-        ) {
-            .Err(e) => return .Err(e),
-            .Ok(m) => m,
-        }
-        let scope_res = staged_prepare_scope(opts.root, tree, policy, index.paths.view_of())
+        )?
+        let scope_res = staged_prepare_scope(opts.root, plan.tree, policy, index.paths.view_of())
         let spec = ParallelCompareSpec {
             repo_root: opts.root.clone(), current_root: staged_root.clone(),
-            tree: tree.clone(), config_path: config_path.clone(),
+            tree: plan.tree.clone(), config_path: plan.config_path.clone(),
         }
-        match compare_with_live_parallel(spec, policy, rules, scope_res, staged_mode) {
-            .Err(e) => return .Err(e),
-            .Ok(v) => v,
-        }
+        compare_with_live_parallel(spec, policy, plan.rules, scope_res, staged_mode)?
     }
-    .Ok(cli_staged_finalize(staged_root, rules, mut raw))
+    .Ok(cli_staged_finalize(staged_root, plan.rules, mut raw))
 }
 
 priv fn cli_staged_inputs(opts: Cli, staged_root: str) -> Result<(Policy, str), str>

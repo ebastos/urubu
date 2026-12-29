@@ -412,39 +412,37 @@ fn verify_encode(snapshot: VerifySnapshot) -> Result<str, str> {
     verify_encode_bounded(snapshot, VERIFY_MAX_SNAPSHOT)
 }
 
+priv fn verify_policy_snapshot(opts: Cli, config_path: str, config_text: str) -> VerifyPolicySnapshot {
+    VerifyPolicySnapshot {
+        select: opts.select.clone(),
+        ignore: opts.ignore.clone(),
+        severity: opts.severity.clone(),
+        config_explicit: opts.config != "",
+        config_path: config_path.clone(),
+        config_text: config_text.clone(),
+    }
+}
+
+priv fn verify_baseline_snapshot(opts: Cli, baseline_text: str) -> VerifyBaselineSnapshot {
+    VerifyBaselineSnapshot {
+        present: opts.baseline != "",
+        path: opts.baseline.clone(),
+        text: baseline_text.clone(),
+    }
+}
+
 // Resolve the base exactly once, use that immutable tree for the comparison,
 // and only then create the snapshot. The report and snapshot are independent.
 pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str, baseline_text: str)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let tree = match history_tree(opts.root, opts.revision, true) {
-        .Err(e) => return .Err(e),
-        .Ok(oid) => oid,
-    }
-    let rules = match review_plan_at(opts.root, tree, policy) {
-        .Err(e) => return .Err(e),
-        .Ok(planned) => planned,
-    }
+    let tree = history_tree(opts.root, opts.revision, true)?
+    let rules = review_plan_at(opts.root, tree, policy)?
     let previous_compiler = CollectedCompiler { issue: "not collected", findings: [], graph: CompilerGraph {} }
-    let raw = match review_at_tree_capture(opts, policy, config_path, tree, rules, mut previous_compiler) {
-        .Err(e) => return .Err(e),
-        .Ok(findings) => findings,
-    }
-    let final = match filter_findings(policy, raw, baseline_text) {
-        .Err(e) => return .Err(e),
-        .Ok(findings) => findings,
-    }
-    let coverage = match verify_coverage(opts.root, tree, policy, rules) {
-        .Err(e) => return .Err(e),
-        .Ok(paths) => paths,
-    }
-    let suppressions = match verify_suppressions(opts.root, coverage) {
-        .Err(e) => return .Err(e),
-        .Ok(entries) => entries,
-    }
-    let findings = match verify_snapshot_findings(final) {
-        .Err(e) => return .Err(e),
-        .Ok(rows) => rows,
-    }
+    let raw = review_at_tree_capture(opts, policy, config_path, tree, rules, mut previous_compiler)?
+    let final = filter_findings(policy, raw, baseline_text)?
+    let coverage = verify_coverage(opts.root, tree, policy, rules)?
+    let suppressions = verify_suppressions(opts.root, coverage)?
+    let findings = verify_snapshot_findings(final)?
     let snapshot = VerifySnapshot {
         schema_version: VERIFY_SNAPSHOT_VERSION,
         kind: "urubu.review",
@@ -452,27 +450,13 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
         base: VerifyBase { revision: opts.revision.clone(), tree: tree },
         gate: opts.gate.clone(),
         rules: rules.clone(),
-        policy: VerifyPolicySnapshot {
-            select: opts.select.clone(),
-            ignore: opts.ignore.clone(),
-            severity: opts.severity.clone(),
-            config_explicit: opts.config != "",
-            config_path: config_path.clone(),
-            config_text: config_text.clone(),
-        },
-        baseline: VerifyBaselineSnapshot {
-            present: opts.baseline != "",
-            path: opts.baseline.clone(),
-            text: baseline_text.clone(),
-        },
+        policy: verify_policy_snapshot(opts, config_path, config_text),
+        baseline: verify_baseline_snapshot(opts, baseline_text),
         coverage: coverage,
         suppressions: suppressions,
         findings: findings,
     }
-    let encoded = match verify_encode_snapshot(mut snapshot, rules, previous_compiler) {
-        .Err(e) => return .Err(e),
-        .Ok(text) => text,
-    }
+    let encoded = verify_encode_snapshot(mut snapshot, rules, previous_compiler)?
     if (try create_new_file(opts.save, encoded)).is_err() {
         return .Err("cannot create review snapshot: ${opts.save}")
     }

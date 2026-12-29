@@ -70,9 +70,8 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
     if tree.is_empty() { return .Ok(paths) }
     // Include both ends of a move for module scoping. The comparison engine
     // also obtains rename pairs to correlate the old and new symbols.
-    let diff = history_git(opts.root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
-        "--relative", "--name-only", "-z", "--end-of-options", tree.clone(), "--", "."], comparing)
-    let names = match diff { .Err(e) => return .Err(e), .Ok(s) => s }
+    let names = history_git(opts.root, ["diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+        "--relative", "--name-only", "-z", "--end-of-options", tree.clone(), "--", "."], comparing)?
     if names != "" && !names.ends_with("\0") { return .Err("incomplete Git diff path list") }
     for path in names.split("\0") {
         if path == "" { continue }
@@ -137,88 +136,95 @@ priv fn cli_append_findings(mut dst: Vec<Finding>, src: Vec<Finding>) {
     for f in src { dst.push(f.clone()) }
 }
 
-priv fn cli_finish_compare_snap(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
-    config_path: str, prev_root: str, mut live: CollectedCompiler, move prev: CollectedCompiler,
-    mut raw: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv struct CliAnalysis {
+    opts: Cli,
+    policy: Policy,
+    tree: str,
+    comparisons: Vec<str>,
+    config_path: str,
+}
+
+priv fn cli_finish_compare_snap(plan: CliAnalysis, prev_root: str, mut live: CollectedCompiler,
+    move prev: CollectedCompiler, mut raw: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if live.issue != "" { return live.issue.clone() }
     let sources = if live.graph.file_texts.is_empty() {
-        analyze_sources(opts.root, policy, mut live.findings)
+        analyze_sources(plan.opts.root, plan.policy, mut live.findings)
     } else {
-        analyze_sources_cached(opts.root, policy, mut live.graph.file_texts, mut live.findings)
+        analyze_sources_cached(plan.opts.root, plan.policy, mut live.graph.file_texts, mut live.findings)
     }
     live.graph.file_texts = Map.new()
     if sources != "" { return sources }
-    let prefix = cli_history_prefix(opts, policy, tree, true, mut live.findings)
+    let prefix = cli_history_prefix(plan.opts, plan.policy, plan.tree, true, mut live.findings)
     if prefix != "" { return prefix }
-    let prepared = match compare_prepare_scope(opts.root, tree, policy, false) {
+    let prepared = match compare_prepare_scope(plan.opts.root, plan.tree, plan.policy, false) {
         .Err(e) => return e,
         .Ok(scope) => scope,
     }
-    let issue = compare_snapshot_with(opts.root, prev_root, config_path, policy, comparisons,
-        prepared, mut live.graph, mut live.findings, .Some(move prev))
+    let target = CompareTarget {
+        root: plan.opts.root.clone(), previous_root: prev_root.clone(),
+        config_path: plan.config_path.clone(), policy: plan.policy.clone(),
+        rules: plan.comparisons.clone(), scope: prepared,
+    }
+    let issue = compare_snapshot_with(target, mut live.graph, mut live.findings, .Some(move prev))
     if issue != "" { return issue }
     cli_append_findings(mut raw, live.findings)
     ""
 }
 
-priv fn cli_analyze_compare_parallel(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
-    config_path: str, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_try_compare_parallel(plan: CliAnalysis, mut raw: Vec<Finding>) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
-    let live_mode = match cli_resolved_live_mode(opts, policy, cli_family(opts.command), true) {
-        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+    let live_mode = match cli_resolved_live_mode(plan.opts, plan.policy, cli_family(plan.opts.command), true) {
+        .Err(_) => return .None,
         .Ok(m) => m,
     }
     let prev_mode = match resolved_compiler_mode(CompilerMode { previous: true }) {
-        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+        .Err(_) => return .None,
         .Ok(m) => m,
     }
-    let snap = match snapshot_open(opts.root, tree) {
-        .Err(_) => return cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph),
+    let snap = match snapshot_open(plan.opts.root, plan.tree) {
+        .Err(_) => return .None,
         .Ok(s) => s,
     }
-    let (live, prev) = collect_pair_parallel(opts.root, live_mode, snap.root, prev_mode)
-    let issue = cli_finish_compare_snap(opts, policy, tree, comparisons, config_path, snap.root,
-        mut live, move prev, mut raw)
-    snapshot_finish(move snap, issue)
+    let (live, prev) = collect_pair_parallel(plan.opts.root, live_mode, snap.root, prev_mode)
+    let issue = cli_finish_compare_snap(plan, snap.root, mut live, move prev, mut raw)
+    .Some(snapshot_finish(move snap, issue))
 }
 
-priv fn cli_analyze_sequential(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>,
-    config_path: str, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_analyze_sequential(plan: CliAnalysis, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let compiler = cli_collect_compiler(opts, policy, comparisons, mut raw, mut current_graph)
+    let compiler = cli_collect_compiler(plan.opts, plan.policy, plan.comparisons, mut raw, mut current_graph)
     if compiler != "" { return compiler }
     let sources = if current_graph.file_texts.is_empty() {
-        analyze_sources(opts.root, policy, mut raw)
+        analyze_sources(plan.opts.root, plan.policy, mut raw)
     } else {
-        analyze_sources_cached(opts.root, policy, mut current_graph.file_texts, mut raw)
+        analyze_sources_cached(plan.opts.root, plan.policy, mut current_graph.file_texts, mut raw)
     }
     current_graph.file_texts = Map.new()
     if sources != "" { return sources }
-    cli_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+    cli_history(plan, mut raw, mut current_graph)
 }
 
-priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_analyze(plan: CliAnalysis, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
-    if !comparisons.is_empty() && tree != "" && snapshot_oid(tree) &&
-        compiler_history_requested(comparisons) {
-        return cli_analyze_compare_parallel(opts, policy, tree, comparisons, config_path,
-            mut raw, mut current_graph)
+    if !plan.comparisons.is_empty() && plan.tree != "" && snapshot_oid(plan.tree) &&
+        compiler_history_requested(plan.comparisons) {
+        if cli_try_compare_parallel(plan, mut raw) is .Some(issue) { return issue }
     }
-    cli_analyze_sequential(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+    cli_analyze_sequential(plan, mut raw, mut current_graph)
 }
 
-priv fn cli_compare_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_compare_history(plan: CliAnalysis, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if config_path != std.path.join(opts.root, "urubu.json") {
-        return compare_history_graph_config(opts.root, tree, policy, comparisons, config_path,
+    if plan.config_path != std.path.join(plan.opts.root, "urubu.json") {
+        return compare_history_graph_config(plan.opts.root, plan.tree, plan.policy, plan.comparisons,
+            plan.config_path, mut current_graph, mut raw)
+    }
+    if comparison_graph_required(plan.comparisons) {
+        return compare_history_graph(plan.opts.root, plan.tree, plan.policy, plan.comparisons,
             mut current_graph, mut raw)
     }
-    if comparison_graph_required(comparisons) {
-        return compare_history_graph(opts.root, tree, policy, comparisons, mut current_graph, mut raw)
-    }
-    compare_history(opts.root, tree, policy, comparisons, mut raw)
+    compare_history(plan.opts.root, plan.tree, plan.policy, plan.comparisons, mut raw)
 }
 
 priv fn cli_history_prefix(opts: Cli, policy: Policy, tree: str, comparing: bool,
@@ -233,14 +239,13 @@ priv fn cli_history_prefix(opts: Cli, policy: Policy, tree: str, comparing: bool
     ""
 }
 
-priv fn cli_history(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
-    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+priv fn cli_history(plan: CliAnalysis, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let comparing = !comparisons.is_empty()
-    let prefix = cli_history_prefix(opts, policy, tree, comparing, mut raw)
+    let comparing = !plan.comparisons.is_empty()
+    let prefix = cli_history_prefix(plan.opts, plan.policy, plan.tree, comparing, mut raw)
     if prefix != "" { return prefix }
-    if tree == "" || !comparing { return "" }
-    cli_compare_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+    if plan.tree == "" || !comparing { return "" }
+    cli_compare_history(plan, mut raw, mut current_graph)
 }
 
 priv fn cli_config_text(opts: Cli, config_path: str) -> Result<str, str> needs { std.sys.Fs }
@@ -283,20 +288,16 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
     let historical = comparison_requested(opts)
     // Resolve the user reference exactly once. All Git queries share its immutable tree.
-    let tree = if opts.revision == "" { "" } else {
-        match history_tree(opts.root, opts.revision, historical) {
-            .Err(e) => return .Err(e),
-            .Ok(oid) => oid,
-        }
-    }
-    let comparisons = match cli_comparison_plan(opts, policy, tree, historical) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let paths = match cli_changed(opts, tree, !comparisons.is_empty()) { .Err(e) => return .Err(e), .Ok(v) => v }
+    let tree = if opts.revision == "" { "" } else { history_tree(opts.root, opts.revision, historical)? }
+    let comparisons = cli_comparison_plan(opts, policy, tree, historical)?
+    let paths = cli_changed(opts, tree, !comparisons.is_empty())?
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = cli_analyze(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
+    let plan = CliAnalysis {
+        opts: opts.clone(), policy: policy.clone(), tree: tree,
+        comparisons: comparisons, config_path: config_path.clone(),
+    }
+    let problem = cli_analyze(plan, mut raw, mut current_graph)
     if problem != "" { return .Err(problem) }
     let family = cli_family(opts.command)
     if family != "" || opts.revision != "" {
@@ -305,63 +306,79 @@ priv fn cli_scope(opts: Cli, policy: Policy, config_path: str) -> Result<Vec<Fin
     .Ok(suppress_findings(opts.root, raw))
 }
 
-priv fn review_compare_with(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
-    mut current_graph: CompilerGraph, mut raw: Vec<Finding>,
-    move precollected: Option<CollectedCompiler>, capture: bool, mut captured: CollectedCompiler) -> str
+priv struct ReviewPlan {
+    opts: Cli,
+    policy: Policy,
+    config_path: str,
+    tree: str,
+    rules: Vec<str>,
+    capture: bool = false,
+}
+
+priv fn review_compare_with(plan: ReviewPlan, mut current_graph: CompilerGraph, mut raw: Vec<Finding>,
+    move precollected: Option<CollectedCompiler>, mut captured: CollectedCompiler) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if capture || precollected is .Some(_) {
-        let options = CompareHistoryOptions { include_untracked: true, capture: capture }
-        return compare_history_mode_with(opts.root, tree, config_path, policy, rules, options,
-            mut current_graph, mut raw, move precollected, mut captured)
+    if plan.capture || precollected is .Some(_) {
+        let req = HistoryCompareRequest {
+            root: plan.opts.root.clone(), tree: plan.tree.clone(),
+            config_path: plan.config_path.clone(), policy: plan.policy.clone(),
+            rules: plan.rules.clone(),
+            options: CompareHistoryOptions { include_untracked: true, capture: plan.capture },
+        }
+        return compare_history_mode_with(req, mut current_graph, mut raw, move precollected, mut captured)
     }
-    if config_path == std.path.join(opts.root, "urubu.json") {
-        return compare_review_graph(opts.root, tree, policy, rules, mut current_graph, mut raw)
+    if plan.config_path == std.path.join(plan.opts.root, "urubu.json") {
+        return compare_review_graph(plan.opts.root, plan.tree, plan.policy, plan.rules,
+            mut current_graph, mut raw)
     }
-    compare_review_graph_config(opts.root, tree, policy, rules, config_path, mut current_graph, mut raw)
+    compare_review_graph_config(plan.opts.root, plan.tree, plan.policy, plan.rules,
+        plan.config_path, mut current_graph, mut raw)
 }
 
 // Review one immutable base tree with the enabled historical regression set.
 // The tree is resolved by the caller so verify can pin it exactly once.
-priv fn review_at_tree_with(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
-    move precollected: Option<CollectedCompiler>, capture: bool, mut captured: CollectedCompiler)
-    -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if rules.is_empty() {
+priv fn review_at_tree_with(plan: ReviewPlan, move precollected: Option<CollectedCompiler>,
+    mut captured: CollectedCompiler) -> Result<Vec<Finding>, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if plan.rules.is_empty() {
         return .Err("review requires at least one enabled rule from ${std.text.join(historical_ids(), ", ")}")
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = if opts.read_only_store {
+    let problem = if plan.opts.read_only_store {
         let mode = CompilerMode { compare: true, read_only_store: true }
-        collect_selected_mode(opts.root, policy, "H", mode, mut raw, mut current_graph)
+        collect_selected_mode(plan.opts.root, plan.policy, "H", mode, mut raw, mut current_graph)
     } else {
-        collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
+        collect_selected_graph(plan.opts.root, plan.policy, "H", true, mut raw, mut current_graph)
     }
     current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
-    let compared = review_compare_with(opts, policy, config_path, tree, rules,
-        mut current_graph, mut raw, move precollected, capture, mut captured)
+    let compared = review_compare_with(plan, mut current_graph, mut raw, move precollected, mut captured)
     if compared != "" { return .Err(compared) }
-    raw.retain { f => rules.contains(f.rule) }
-    .Ok(suppress_findings(opts.root, raw))
+    raw.retain { f => plan.rules.contains(f.rule) }
+    .Ok(suppress_findings(plan.opts.root, raw))
 }
 
 fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
-    review_at_tree_with(opts, policy, config_path, tree, rules, .None, false, mut unused)
+    let plan = ReviewPlan { opts: opts.clone(), policy: policy.clone(), config_path: config_path.clone(), tree: tree.clone(), rules: rules.clone() }
+    review_at_tree_with(plan, .None, mut unused)
 }
 
 fn review_at_tree_with_base(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
     move precollected: Option<CollectedCompiler>) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let unused = CollectedCompiler { issue: "unused", findings: [], graph: CompilerGraph {} }
-    review_at_tree_with(opts, policy, config_path, tree, rules, move precollected, false, mut unused)
+    let plan = ReviewPlan { opts: opts.clone(), policy: policy.clone(), config_path: config_path.clone(), tree: tree.clone(), rules: rules.clone() }
+    review_at_tree_with(plan, move precollected, mut unused)
 }
 
 fn review_at_tree_capture(opts: Cli, policy: Policy, config_path: str, tree: str, rules: Vec<str>,
     mut captured: CollectedCompiler) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    review_at_tree_with(opts, policy, config_path, tree, rules, .None, true, mut captured)
+    let plan = ReviewPlan { opts: opts.clone(), policy: policy.clone(), config_path: config_path.clone(), tree: tree.clone(), rules: rules.clone(), capture: true }
+    review_at_tree_with(plan, .None, mut captured)
 }
 
 priv fn review_at_tree_parallel(opts: Cli, policy: Policy, config_path: str, tree: str,
@@ -444,6 +461,23 @@ priv fn cli_baseline(opts: Cli) -> Result<str, str> needs { std.sys.Fs }
     .Ok(baseline)
 }
 
+priv fn cli_scan_inputs(opts: Cli, config_path: str) -> Result<(str, Policy, str), str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let config = match cli_config_text(opts, config_path)? {
+        .Err(e) => return .Err(e),
+        .Ok(text) => text,
+    }
+    let policy = match cli_policy_text(opts, config) {
+        .Err(e) => return .Err(e),
+        .Ok(p) => p,
+    }
+    let baseline = match cli_baseline(opts)? {
+        .Err(e) => return .Err(e),
+        .Ok(text) => text,
+    }
+    .Ok((move config, move policy, move baseline))
+}
+
 priv fn cli_scan(opts: Cli, config_path: str) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed } {
@@ -451,17 +485,9 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8
         if std.tasks.Tasks.width() <= 1 { return cli_staged_scan(opts) }
         return cli_staged_scan_parallel(opts)
     }
-    let config = match cli_config_text(opts, config_path)? {
+    let (config, policy, baseline) = match cli_scan_inputs(opts, config_path)? {
         .Err(e) => return cli_error(e),
-        .Ok(text) => text,
-    }
-    let policy = match cli_policy_text(opts, config) {
-        .Err(e) => return cli_error(e),
-        .Ok(p) => p,
-    }
-    let baseline = match cli_baseline(opts)? {
-        .Err(e) => return cli_error(e),
-        .Ok(text) => text,
+        .Ok(inputs) => inputs,
     }
     let selected = cli_selected(opts, policy, config_path, config, baseline)
     match selected {
@@ -470,37 +496,69 @@ priv fn cli_scan(opts: Cli, config_path: str) -> u8
     }
 }
 
+priv fn cli_rules_text() -> str {
+    let out = ""
+    cli_rules().for_each { id, desc => out.push("$id  $desc\n") }
+    out
+}
+
+priv fn cli_explain_text(rule: str) -> Result<str, str> {
+    let .Some(desc) = cli_rules().lookup(rule) else { return .Err("unknown rule: $rule") }
+    .Ok("$rule  $desc\n")
+}
+
+priv fn cli_info_command(opts: Cli) -> Option<Result<str, str>> {
+    match opts.command {
+        "version" => .Some(.Ok("urubu 0.4.0\n")),
+        "help" => .Some(.Ok(usage_text())),
+        "rules" => .Some(.Ok(cli_rules_text())),
+        "explain" => .Some(cli_explain_text(opts.root)),
+        _ => .None,
+    }
+}
+
+priv fn cli_similar_text(opts: Cli, config: str) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let policy = match cli_policy(opts, config)? {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    similar_content(opts, policy)
+}
+
+priv fn cli_tool_command(opts: Cli, config: str) -> Option<Result<str, str>>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    match opts.command {
+        "doctor" => .Some(cli_doctor()),
+        "impact" => .Some(impact_run(opts)),
+        "similar" => .Some(cli_similar_text(opts, config)?),
+        "init" => {
+            create_new_file(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
+            .Some(.Ok("Created $config\n"))
+        },
+        _ => .None,
+    }
+}
+
+priv fn cli_finish_text(opts: Cli, res: Result<str, str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    match res {
+        .Err(e) => cli_error(e),
+        .Ok(content) => {
+            cli_emit(opts, content)?
+            0
+        },
+    }
+}
+
 priv fn cli_run(opts: Cli) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.tasks.Tasks }
     fails { std.sys.IoError, std.Malformed } {
     if opts.command == "verify" { return verify_command(opts)? }
+    if cli_info_command(opts) is .Some(res) { return cli_finish_text(opts, res)? }
     let config = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.root, "urubu.json") }
-    let content = match opts.command {
-        "version" => "urubu 0.4.0\n",
-        "help" => usage_text(),
-        "rules" => {
-            let out = ""
-            cli_rules().for_each { id, desc => out.push("$id  $desc\n") }
-            out
-        },
-        "explain" => {
-            let .Some(desc) = cli_rules().lookup(opts.root) else { return cli_error("unknown rule: ${opts.root}") }
-            "${opts.root}  $desc\n"
-        },
-        "doctor" => match cli_doctor() { .Ok(out) => out, .Err(e) => return cli_error(e) },
-        "impact" => match impact_run(opts) { .Ok(out) => out, .Err(e) => return cli_error(e) },
-        "similar" => {
-            let policy = match cli_policy(opts, config)? { .Ok(p) => p, .Err(e) => return cli_error(e) }
-            match similar_content(opts, policy) { .Ok(out) => out, .Err(e) => return cli_error(e) }
-        },
-        "init" => {
-            create_new_file(config, "{\n  \"rules\": {},\n  \"project\": {\"exclude\": []}\n}\n")?
-            "Created $config\n"
-        },
-        _ => return cli_scan(opts, config)?,
-    }
-    cli_emit(opts, content)?
-    0
+    if cli_tool_command(opts, config)? is .Some(res) { return cli_finish_text(opts, res)? }
+    cli_scan(opts, config)?
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {

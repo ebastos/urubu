@@ -1,10 +1,5 @@
 namespace urubu
 
-priv fn text_safe(text: str) -> str {
-    let encoded = std.json.encode(text)
-    encoded[1..encoded.len() - 1].clone()
-}
-
 priv fn text_location(path: str, line: u64, column: u64) -> str {
     if line > 0 && column > 0 { "${path}:${line}:${column}" }
     else if line > 0 { "${path}:${line}" }
@@ -56,7 +51,7 @@ priv fn coverage_text(coverage: GroupCoverage) -> str {
 priv fn append_evidence(mut out: str, group: FindingGroup) {
     if group.evidence.len() <= 1 { return }
     for evidence in group.evidence {
-        out.push("  evidence: ${evidence.rule} ${evidence.severity} ${text_safe(evidence.message)}${evidence_metric(evidence)}\n")
+        out.push("  evidence: ${evidence.rule} ${evidence.severity} ${escape_text(evidence.message)}${evidence_metric(evidence)}\n")
     }
 }
 
@@ -64,7 +59,7 @@ priv fn append_guidance(mut out: str, group: FindingGroup) {
     if group.guidance.is_empty() { return }
     let parts: Vec<str> = []
     for item in group.guidance {
-        parts.push("${item.rule}: ${text_safe(item.text)}")
+        parts.push("${item.rule}: ${escape_text(item.text)}")
     }
     out.push("  guidance: ${std.text.join(parts, "; ")}\n")
 }
@@ -81,7 +76,7 @@ priv fn append_changes(mut out: str, group: FindingGroup) {
         if group.after is .Some(new) { out.push("  change: $old -> $new\n") }
     }
     if !group.before_state.is_empty() || !group.after_state.is_empty() {
-        out.push("  state: ${text_safe(group.before_state)} -> ${text_safe(group.after_state)}\n")
+        out.push("  state: ${escape_text(group.before_state)} -> ${escape_text(group.after_state)}\n")
     }
 }
 
@@ -108,7 +103,7 @@ priv fn grouped_text(report: GroupedReport) -> str {
         let provenance = std.text.join(group.provenance, "+")
         out.push("$markers $rules ${text_location(group.path, group.line, group.column)}$symbol")
         out.push(" (id ${group.id}; provenance $provenance)${optional_metric(group.actual, group.limit)}\n")
-        if !group.message.is_empty() { out.push("  ${text_safe(group.message)}\n") }
+        if !group.message.is_empty() { out.push("  ${escape_text(group.message)}\n") }
         append_evidence(mut out, group)
         append_guidance(mut out, group)
         append_changes(mut out, group)

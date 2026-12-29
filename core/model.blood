@@ -30,3 +30,17 @@ pub struct Finding {
     @std.Json(omit_empty) pub before_state: str = "",
     @std.Json(omit_empty) pub after_state: str = "",
 }
+
+fn finding_severity_rank(name: str) -> u64 {
+    match name {
+        "info" => 1,
+        "warning" => 2,
+        "error" => 3,
+        _ => 0,
+    }
+}
+
+fn escape_text(text: str) -> str {
+    let encoded = std.json.encode(text)
+    encoded[1..encoded.len() - 1].clone()
+}

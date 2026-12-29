@@ -17,6 +17,13 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
         },
         "--config" => opts.config = value.clone(),
         "--baseline" => opts.baseline = value.clone(),
+        _ => return cli_mode_option(mut opts, key, value),
+    }
+    ""
+}
+
+priv fn cli_mode_option(mut opts: Cli, key: str, value: str) -> str {
+    match key {
         "--changed-since" => opts.revision = value.clone(),
         "--base" => opts.base = value.clone(),
         "--save" => opts.save = value.clone(),
@@ -25,17 +32,10 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
             opts.limit = n
             opts.limit_explicit = true
         },
-        _ => return cli_extra_option(mut opts, key, value),
+        "--kind" => opts.kind = value.clone(),
+        _ => return "unknown option: $key",
     }
     ""
-}
-
-priv fn cli_extra_option(mut opts: Cli, key: str, value: str) -> str {
-    if key == "--kind" {
-        opts.kind = value.clone()
-        return ""
-    }
-    "unknown option: $key"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -56,6 +56,10 @@ priv fn report_destination(opts: Cli) -> str {
     if opts.command == "baseline" && opts.output == "" { opts.baseline.clone() } else { opts.output.clone() }
 }
 
+priv fn protected_destination(opts: Cli, path: str) -> bool {
+    protected_path(path) || (opts.config != "" && std.path.normalize(path) == std.path.normalize(opts.config))
+}
+
 priv fn check_destination(opts: Cli) -> str {
     let problem = init_problem(opts)
     if problem != "" { return problem }
@@ -66,7 +70,7 @@ priv fn check_destination(opts: Cli) -> str {
     if save_problem != "" { return save_problem }
     let path = report_destination(opts)
     if path == "" || path == "-" { return "" }
-    if protected_path(path) || (opts.config != "" && std.path.normalize(path) == std.path.normalize(opts.config)) {
+    if protected_destination(opts, path) {
         return "cannot write a report to a source or configuration file: $path"
     }
     ""
@@ -96,6 +100,14 @@ priv fn cli_flag(mut opts: Cli, arg: str) -> bool {
     true
 }
 
+priv fn cli_short_circuit(arg: str) -> str {
+    match arg {
+        "--help" | "-h" => "help",
+        "--version" | "-V" => "version",
+        _ => "",
+    }
+}
+
 // Options may precede or follow the command. Help and version short-circuit
 // parsing, so later arguments cannot accidentally redirect their output.
 priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
@@ -109,22 +121,15 @@ priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
             words.push(arg)
             continue
         }
-        match arg {
-            "--" => positional = true,
-            "--help" | "-h" => {
-                opts = Cli {}
-                return .Ok(["help"])
-            },
-            "--version" | "-V" => {
-                opts = Cli {}
-                return .Ok(["version"])
-            },
-            _ => {
-                if cli_flag(mut opts, arg) { continue }
-                let problem = read_value(mut opts, args, mut i)
-                if !problem.is_empty() { return .Err(problem) }
-            },
+        if arg == "--" { positional = true; continue }
+        let immediate = cli_short_circuit(arg)
+        if immediate != "" {
+            opts = Cli {}
+            return .Ok([move immediate])
         }
+        if cli_flag(mut opts, arg) { continue }
+        let problem = read_value(mut opts, args, mut i)
+        if !problem.is_empty() { return .Err(problem) }
     }
     if words.is_empty() { words.push("check") }
     .Ok(move words)
@@ -158,32 +163,52 @@ priv fn cli_verify_command(mut opts: Cli, words: Vec<str>, mut start: u64) -> st
     ""
 }
 
+priv fn cli_scan_command(cmd: str) -> bool {
+    match cmd {
+        "diff" | "review" | "verify" | "check" | "dead" | "complexity" | "duplicates" |
+        "architecture" | "smells" | "hotspots" | "stats" | "report" | "init" => true,
+        _ => false,
+    }
+}
+
+priv fn cli_no_arg_command(cmd: str) -> bool {
+    match cmd {
+        "doctor" | "rules" | "help" | "version" => true,
+        _ => false,
+    }
+}
+
+priv fn cli_classify_command(mut opts: Cli, words: Vec<str>, mut start: u64) -> str {
+    if opts.command == "baseline" {
+        if (words.get(1) ?? "") != "create" { return "expected baseline create [PATH]" }
+        start = 2
+        return ""
+    }
+    if opts.command == "explain" {
+        if words.len() != 2 { return "expected explain RULE" }
+        return ""
+    }
+    if cli_scan_command(opts.command) { return "" }
+    if cli_no_arg_command(opts.command) {
+        if words.len() > 1 { return "unexpected argument: ${words[1]}" }
+        return ""
+    }
+    if !cli_path_operand(opts.command) { return "unknown command: ${opts.command}" }
+    opts.command = "check"
+    start = 0
+    ""
+}
+
 priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     opts.command = words[0].clone()
+    if opts.command == "impact" || opts.command == "similar" { return query_cli_command(mut opts, words) }
     let start = 1u64
     let revision_problem = cli_revision_command(mut opts, words, mut start)
     if revision_problem != "" { return revision_problem }
     let verify_problem = cli_verify_command(mut opts, words, mut start)
     if verify_problem != "" { return verify_problem }
-    match opts.command {
-        "baseline" => {
-            if (words.get(1) ?? "") != "create" { return "expected baseline create [PATH]" }
-            start = 2
-        },
-        "explain" => if words.len() != 2 { return "expected explain RULE" },
-        "impact" | "similar" => return query_cli_command(mut opts, words),
-        "diff" | "review" | "verify" => {},
-        "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
-        "hotspots" | "stats" | "report" | "init" => {},
-        "doctor" | "rules" | "help" | "version" => {
-            if words.len() > 1 { return "unexpected argument: ${words[1]}" }
-        },
-        _ => {
-            if !cli_path_operand(opts.command) { return "unknown command: ${opts.command}" }
-            opts.command = "check"
-            start = 0
-        },
-    }
+    let problem = cli_classify_command(mut opts, words, mut start)
+    if problem != "" { return problem }
     if words.len() <= start { return "" }
     if words.len() > start + 1 { return "unexpected argument: ${words[start + 1]}" }
     opts.root = words[start].clone()
@@ -254,10 +279,14 @@ priv fn validate_command_modes(opts: Cli) -> str {
     review_mode_problem(opts)
 }
 
+priv fn invalid_revision(opts: Cli) -> bool {
+    opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "")
+}
+
 priv fn validate_command(opts: Cli) -> str {
     let modes = validate_command_modes(opts)
     if modes != "" { return modes }
-    if opts.revision.starts_with("-") || opts.revision.contains("..") || (opts.command == "diff" && opts.revision == "") {
+    if invalid_revision(opts) {
         return "expected one Git revision, not an option or range"
     }
     if opts.root == "" { return "empty path or rule" }

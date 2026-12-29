@@ -133,17 +133,11 @@ fn verify_change_status(previous: u64, current: u64) -> str {
     "unchanged"
 }
 
-fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Vec<VerifyChange>, str> {
-    let before = verify_saved_index(saved)
-    let now = match verify_current_index(current) {
-        .Err(e) => return .Err(e),
-        .Ok(rows) => rows,
-    }
-    let changes: Vec<VerifyChange> = []
+priv fn verify_compare_saved(before: Map<str, VerifyFinding>, now: Map<str, Finding>,
+    mut changes: Vec<VerifyChange>) -> Result<(), str> {
     for id in before.keys_view() {
         let old = before.lookup(id) ?? continue
-        let current_match = now.lookup(old.id)
-        let .Some(f) = current_match else {
+        let .Some(f) = now.lookup(old.id) else {
             changes.push(verify_resolved(old))
             continue
         }
@@ -153,6 +147,14 @@ fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Ve
         let status = verify_change_status(old.actual, f.actual)
         changes.push(verify_change(status, old, f, old.actual, f.actual))
     }
+    .Ok(())
+}
+
+fn verify_compare(saved: Vec<VerifyFinding>, current: Vec<Finding>) -> Result<Vec<VerifyChange>, str> {
+    let before = verify_saved_index(saved)
+    let now = verify_current_index(current)?
+    let changes: Vec<VerifyChange> = []
+    verify_compare_saved(before, now, mut changes)?
     for id in now.keys_view() {
         if before.contains(id) { continue }
         let f = now.lookup(id) ?? continue
@@ -192,15 +194,10 @@ fn verify_report(snapshot: VerifySnapshot, move changes: Vec<VerifyChange>, gate
     }
 }
 
-fn verify_escape(text: str) -> str {
-    let encoded = std.json.encode(text)
-    encoded[1..encoded.len() - 1].clone()
-}
-
 fn verify_human(report: VerifyReport) -> str {
     let c = report.counts
     let out = "Urubu verify: ${c.resolved} resolved, ${c.improved} improved, ${c.unchanged} unchanged, ${c.introduced} introduced, ${c.worsened} worsened\n"
-    out.push("Base: ${verify_escape(report.base.revision)} (tree ${report.base.tree})\n")
+    out.push("Base: ${escape_text(report.base.revision)} (tree ${report.base.tree})\n")
     let gate = if report.gate_reached { "reached" } else { "not reached" }
     out.push("Gate: ${report.gate} $gate\n")
     for change in report.findings {
@@ -212,7 +209,7 @@ fn verify_human(report: VerifyReport) -> str {
             "${change.previous_actual} -> ${change.current_actual}"
         }
         let row = "${change.status}\t${change.rule}\t${change.path}\t${change.symbol}\t$metric"
-        out.push("${verify_escape(row)}\n")
+        out.push("${escape_text(row)}\n")
     }
     out
 }

@@ -41,15 +41,6 @@ priv struct PolicyHistorySuppression {
     count: u64,
 }
 
-priv fn policy_history_rank(name: str) -> u64 {
-    match name {
-        "info" => 1,
-        "warning" => 2,
-        "error" => 3,
-        _ => 0,
-    }
-}
-
 priv fn policy_history_default_severity(rule: str) -> str {
     match rule {
         "D001" | "A005" | "A008" => "error",
@@ -259,7 +250,7 @@ priv fn policy_history_rule_diff(rule: str, before: PolicyHistoryRule, after: Po
         changes.push("disabled")
         return changes
     }
-    if policy_history_rank(new_severity) < policy_history_rank(old_severity) {
+    if finding_severity_rank(new_severity) < finding_severity_rank(old_severity) {
         changes.push("severity $old_severity -> $new_severity")
     }
     let old_max = policy_history_effective_maximum(rule, before)

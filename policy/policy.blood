@@ -32,15 +32,6 @@ pub struct Policy {
     priv focus: str,
 }
 
-priv fn policy_rank(name: str) -> u64 {
-    match name {
-        "info" => 1,
-        "warning" => 2,
-        "error" => 3,
-        _ => 0,
-    }
-}
-
 priv fn selectors(csv: str) -> Vec<str> {
     let out: Vec<str> = []
     for token in csv.split(",") {
@@ -109,7 +100,7 @@ priv fn read_rule(value: std.json.Value, mut setting: RuleSetting) -> str {
         let error = read_rule_fields(value, mut setting)
         if !error.is_empty() || setting.severity.is_empty() { return error }
     }
-    if setting.severity != "off" && policy_rank(setting.severity) == 0 {
+    if setting.severity != "off" && finding_severity_rank(setting.severity) == 0 {
         return "severity must be info, warning, error or off"
     }
     ""
@@ -345,17 +336,7 @@ pub struct PolicyOptions {
     pub focus: str = "",
 }
 
-/// Empty inputs denote absent CLI options, not JSON null.
-pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> {
-    let minimum = if options.severity.is_empty() { 1u64 } else { policy_rank(options.severity) }
-    if minimum == 0 { return .Err("severity must be info, warning or error") }
-    let policy = Policy {
-        rules: Map.new(), excludes: [], selected: selectors(options.select), ignored: selectors(options.ignore), minimum, boundaries: [],
-        focus: options.focus.clone(),
-    }
-    if !valid_selection(options.select, policy.selected) { return .Err("invalid rule selection '${options.select}'") }
-    if !valid_selection(options.ignore, policy.ignored) { return .Err("invalid ignored rules '${options.ignore}'") }
-    if config.is_empty() { return .Ok(move policy) }
+priv fn read_policy_document(config: str, mut policy: Policy) -> Result<(), str> {
     let doc = std.json.decode<std.json.Value>(config) catch {
         std.json.Bad { .. } => return .Err("invalid configuration JSON"),
     }
@@ -371,6 +352,21 @@ pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> 
         }
         if !error.is_empty() { return .Err(error) }
     }
+    .Ok(())
+}
+
+/// Empty inputs denote absent CLI options, not JSON null.
+pub fn parse_policy(config: str, options: PolicyOptions) -> Result<Policy, str> {
+    let minimum = if options.severity.is_empty() { 1u64 } else { finding_severity_rank(options.severity) }
+    if minimum == 0 { return .Err("severity must be info, warning or error") }
+    let policy = Policy {
+        rules: Map.new(), excludes: [], selected: selectors(options.select), ignored: selectors(options.ignore), minimum, boundaries: [],
+        focus: options.focus.clone(),
+    }
+    if !valid_selection(options.select, policy.selected) { return .Err("invalid rule selection '${options.select}'") }
+    if !valid_selection(options.ignore, policy.ignored) { return .Err("invalid ignored rules '${options.ignore}'") }
+    if config.is_empty() { return .Ok(move policy) }
+    read_policy_document(config, mut policy)?
     .Ok(move policy)
 }
 
@@ -462,7 +458,7 @@ priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Fin
     if f.rule != "H015" && excluded(policy, f.path) { return }
     let severity = effective_severity(policy, f)
     let limit = effective_limit(policy, f)
-    if policy_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
+    if finding_severity_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
     let finding = f.clone()
     if !boundary_finding(policy, f, mut finding) { return }
     if !effect_boundary_finding(policy, f, mut finding) { return }
@@ -535,7 +531,7 @@ pub fn rule_disabled_by_config(policy: Policy, rule: str) -> bool {
 pub fn policy_audit_view(policy: Policy) -> Policy {
     let out = policy.clone()
     let setting = out.rules.lookup("H015") ?? RuleSetting {}
-    if setting.severity == "off" || policy_rank(setting.severity) < policy_rank("warning") {
+    if setting.severity == "off" || finding_severity_rank(setting.severity) < finding_severity_rank("warning") {
         setting.severity = "warning"
         out.rules.insert("H015", setting)
     }

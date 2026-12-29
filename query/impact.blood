@@ -340,11 +340,6 @@ priv fn impact_definition(graph: ImpactGraph, idx: ImpactIndex, file: str, name:
     .Some(graph.outline[at].clone())
 }
 
-fn impact_short_name(name: str) -> str {
-    let parts = name.split(".")
-    if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }
-}
-
 priv fn impact_ambiguous_labels(target: str, labels: Vec<str>) -> str {
     let sorted = std.slice.to_vec(labels)
     sorted.sort()
@@ -359,7 +354,7 @@ priv fn impact_test_matches(tests: [ImpactNamedDefinition], target: str, short: 
     let matches: Vec<u64> = []
     for i in 0..tests.len() {
         let name = tests[i].name.clone()
-        if (!short && name == target) || (short && impact_short_name(name) == target) {
+        if (!short && name == target) || (short && query_short_name(name) == target) {
             matches.push(i)
         }
     }
@@ -387,7 +382,7 @@ priv fn impact_matches(graph: ImpactGraph, target: str, short: bool) -> Vec<u64>
     let matches: Vec<u64> = []
     for i in 0..graph.outline.len() {
         let name = graph.outline[i].name.clone()
-        if (!short && name == target) || (short && impact_short_name(name) == target) {
+        if (!short && name == target) || (short && query_short_name(name) == target) {
             matches.push(i)
         }
     }
@@ -738,11 +733,6 @@ priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
     .Ok(ImpactReport { target: move target, count: callers.len(), callers: move callers, scope: move scope })
 }
 
-fn impact_text(text: str) -> str {
-    let encoded = std.json.encode(text)
-    encoded[1..encoded.len() - 1].clone()
-}
-
 fn impact_join(values: [str]) -> str {
     if values.is_empty() { return "none" }
     std.text.join(std.slice.to_vec(values), ", ")
@@ -761,18 +751,18 @@ fn impact_scope_line(scope: ImpactScope) -> str {
 
 fn impact_caller_line(caller: ImpactCaller) -> str {
     let role = if caller.test_only { "test" } else if caller.entry_point { "entry point" } else { "production" }
-    let out = "  [depth ${caller.depth}] ${impact_text(caller.name)} ($role) ${impact_text(caller.file)}:${caller.line} module ${impact_text(caller.module)}\n"
-    if !caller.signature.is_empty() { out.push("      ${impact_text(caller.signature)}\n") }
+    let out = "  [depth ${caller.depth}] ${escape_text(caller.name)} ($role) ${escape_text(caller.file)}:${caller.line} module ${escape_text(caller.module)}\n"
+    if !caller.signature.is_empty() { out.push("      ${escape_text(caller.signature)}\n") }
     out
 }
 
 priv fn impact_human(report: ImpactReport) -> str {
     let t = report.target
-    let out = "Impact: ${impact_text(t.name)}\n"
+    let out = "Impact: ${escape_text(t.name)}\n"
     if !t.file.is_empty() {
-        out.push("Location: ${impact_text(t.file)} (module ${impact_text(t.module)})\n")
+        out.push("Location: ${escape_text(t.file)} (module ${escape_text(t.module)})\n")
     }
-    if !t.signature.is_empty() { out.push("Signature: ${impact_text(t.signature)}\n") }
+    if !t.signature.is_empty() { out.push("Signature: ${escape_text(t.signature)}\n") }
     out.push(impact_scope_line(report.scope))
     if report.callers.is_empty() { out.push("No callers found.\n"); return out }
     out.push("Callers:\n")

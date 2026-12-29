@@ -302,8 +302,11 @@ test "contract comparison: H012 uses captured graph definitions without a compil
     let scope = ComparisonScope {}
     scope.tracked.insert("a.blood")
     let out: Vec<Finding> = []
-    let problem = compare_contracts(".", ".", scope, policy, ["H012"],
-        mut new, mut old, mut out)
+    let target = CompareTarget {
+        root: ".", previous_root: ".", config_path: "", policy: policy,
+        rules: ["H012"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut new, mut old, mut out)
     assert problem == ""
     assert out.len() == 1 && out[0].rule == "H012" && out[0].symbol == "demo.f"
     assert out[0].actual == 1 && out[0].limit == 0
@@ -322,8 +325,11 @@ test "contract comparison: H017 needs manifests but no compiler evidence" {
     let current = CompilerGraph {}
     let previous = CompilerGraph {}
     let out: Vec<Finding> = []
-    let problem = compare_contracts("/now", "/old", scope, policy, ["H017"],
-        mut current, mut previous, mut out)
+    let target = CompareTarget {
+        root: "/now", previous_root: "/old", config_path: "", policy: policy,
+        rules: ["H017"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut current, mut previous, mut out)
     assert problem == ""
     assert out.len() == 1 && out[0].rule == "H017" && out[0].symbol == "demo"
     assert out[0].actual == 2 && out[0].limit == 0

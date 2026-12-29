@@ -119,11 +119,6 @@ fn similar_compiler_key(path: str, name: str) -> str {
     "$path\n$name"
 }
 
-fn similar_short_name(name: str) -> str {
-    let parts = name.split(".")
-    if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }
-}
-
 /// Validate the same map and lint reports as ordinary scans, then retain the
 /// compiler outline for symbol disambiguation. Source bodies remain lexical.
 fn similar_compiler_definitions(root: str, mode: CompilerMode) -> Result<Vec<Definition>, str> needs { std.sys.Process } {
@@ -213,33 +208,50 @@ priv fn similar_body_flags(tokens: Vec<SourceToken>, start: u64, end: u64,
     (short, regular)
 }
 
-fn similar_scan_source(path: str, text: str, floor: u64, short_max: u64, changed: bool,
+@derive(Copy)
+priv struct SimilarThresholds {
+    floor: u64,
+    short_max: u64,
+}
+
+priv struct SimilarFileMeta {
+    path: str,
+    space: str,
+    changed: bool,
+    file_index: u64,
+}
+
+priv fn similar_make_function(meta: SimilarFileMeta, header: SourceHeader, end: u64,
+    tokens: Vec<SourceToken>, limits: SimilarThresholds) -> SimilarFunction {
+    let start = header.open + 1
+    let (short, regular) = similar_body_flags(tokens, start, end, limits.floor, limits.short_max)
+    let exact = if short || regular { exact_body_key(tokens, start, end) } else { "" }
+    let renamed = if regular { renamed_body_key(tokens, start, end) } else { "" }
+    SimilarFunction {
+        name: header.name.clone(), space: meta.space.clone(), path: meta.path.clone(),
+        file: meta.file_index, open: header.open, end: end, body: end - start,
+        line: tokens[header.start].line, column: tokens[header.start].column,
+        exact: move exact, renamed: move renamed, short: short, regular: regular,
+        changed: meta.changed, compiler_name: "", compiler_evidence: false,
+        compiler_ambiguous: false,
+    }
+}
+
+fn similar_scan_source(path: str, text: str, limits: SimilarThresholds, changed: bool,
     file_index: u64, mut inv: SimilarInventory) -> str {
     let scan = source_scan(text)
-    let space = similar_namespace(scan.tokens)
+    let meta = SimilarFileMeta {
+        path: path.clone(), space: similar_namespace(scan.tokens),
+        changed: changed, file_index: file_index,
+    }
     let i: u64 = 0
     while i < scan.tokens.len() {
-        if scan.tokens[i].value == "fn" {
-            if source_header(scan.tokens, i) is .Some(header) {
-                let stats = source_body(scan.tokens, header.open)
-                if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
-                let start = header.open + 1
-                let count = stats.end - start
-                let (short, regular) = similar_body_flags(scan.tokens, start, stats.end, floor, short_max)
-                let exact = if short || regular { exact_body_key(scan.tokens, start, stats.end) } else { "" }
-                let renamed = if regular { renamed_body_key(scan.tokens, start, stats.end) } else { "" }
-                inv.functions.push(SimilarFunction {
-                    name: header.name.clone(), space: space.clone(), path: path.clone(), file: file_index,
-                    open: header.open, end: stats.end, body: count,
-                    line: scan.tokens[header.start].line, column: scan.tokens[header.start].column,
-                    exact: move exact, renamed: move renamed, short: short, regular: regular,
-                    changed: changed, compiler_name: "", compiler_evidence: false,
-                    compiler_ambiguous: false,
-                })
-                i = stats.end
-            }
-        }
-        i += 1
+        if scan.tokens[i].value != "fn" { i += 1; continue }
+        let .Some(header) = source_header(scan.tokens, i) else { i += 1; continue }
+        let stats = source_body(scan.tokens, header.open)
+        if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
+        inv.functions.push(similar_make_function(meta, header, stats.end, scan.tokens, limits))
+        i = stats.end + 1
     }
     inv.files.push(SimilarFile { path: path.clone(), tokens: move scan.tokens })
     ""
@@ -251,8 +263,9 @@ fn similar_inventory_texts(paths: Vec<str>, texts: Vec<str>, floor: u64, short_m
     changed: Set<str>) -> Result<SimilarInventory, str> {
     if paths.len() != texts.len() { return .Err("mismatched source inventory") }
     let inv = SimilarInventory { files: [], functions: [] }
+    let limits = SimilarThresholds { floor: floor, short_max: short_max }
     for i in 0..paths.len() {
-        let problem = similar_scan_source(paths[i].clone(), texts[i].clone(), floor, short_max,
+        let problem = similar_scan_source(paths[i].clone(), texts[i].clone(), limits,
             changed.contains(paths[i]), i, mut inv)
         if !problem.is_empty() { return .Err(problem) }
     }
@@ -313,9 +326,9 @@ fn similar_ambiguous_error(symbol: str, inv: SimilarInventory, ids: Vec<u64>) ->
 
 priv fn similar_symbol_match(f: SimilarFunction, symbol: str, short_query: bool) -> bool {
     let direct = f.name == symbol
-    let short = short_query && similar_short_name(f.name) == symbol
+    let short = short_query && query_short_name(f.name) == symbol
     let full = f.compiler_name == symbol
-    let compiler_short = short_query && !f.compiler_name.is_empty() && similar_short_name(f.compiler_name) == symbol
+    let compiler_short = short_query && !f.compiler_name.is_empty() && query_short_name(f.compiler_name) == symbol
     direct || short || full || compiler_short
 }
 
@@ -409,29 +422,12 @@ fn similar_render_human(report: SimilarReport) -> str {
 }
 
 fn similar_content(opts: Cli, policy: Policy) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
-    let changed: Set<str> = if opts.revision == "" { Set.new() } else {
-        match similar_changed_paths(opts.root, opts.revision) {
-            .Err(problem) => return .Err(problem),
-            .Ok(paths) => paths,
-        }
-    }
-    let defs = match similar_compiler_definitions(opts.root, CompilerMode { read_only_store: opts.read_only_store }) {
-        .Err(problem) => return .Err(problem),
-        .Ok(value) => value,
-    }
-    let inv_result = similar_source_inventory(opts.root, policy, changed)
-    let inv = match inv_result {
-        .Err(problem) => return .Err(problem),
-        .Ok(value) => value,
-    }
+    let changed: Set<str> = if opts.revision == "" { Set.new() } else { similar_changed_paths(opts.root, opts.revision)? }
+    let defs = similar_compiler_definitions(opts.root, CompilerMode { read_only_store: opts.read_only_store })?
+    let inv = similar_source_inventory(opts.root, policy, changed)?
     let compiler = similar_compiler_index(inv, defs)
     similar_attach_compiler(mut inv, compiler)
-    let targets = if opts.revision == "" {
-        match similar_symbol_targets(inv, opts.target) {
-            .Err(problem) => return .Err(problem),
-            .Ok(ids) => ids,
-        }
-    } else { similar_changed_targets(inv) }
+    let targets = if opts.revision == "" { similar_symbol_targets(inv, opts.target)? } else { similar_changed_targets(inv) }
     let target_problem = similar_validate_targets(inv, targets)
     if !target_problem.is_empty() { return .Err(target_problem) }
     let limit = similar_effective_limit(opts)
