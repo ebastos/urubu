@@ -1,9 +1,9 @@
 # Impact query
 
-`urubu impact SYMBOL [PATH] [--format human|json] [--limit N]` answers
-"what calls this symbol?" from compiler evidence. It is a bounded graph query,
-not a findings scan and not a refactoring recommendation. It never runs the
-target application or its tests.
+`urubu impact SYMBOL [PATH] [--kind calls|types|traits|impls|all] [--format human|json] [--limit N]` answers
+"what calls or references this symbol?" from compiler evidence. It is a bounded
+graph query, not a findings scan and not a refactoring recommendation. It never
+runs the target application or its tests.
 
 ## Scope and traversal
 
@@ -15,27 +15,43 @@ target application or its tests.
   so they retain `needs`, `fails`, `ensures`, `requires`, `mut` and `move`
   when present. Empty fields mean unknown; in particular, a test block used
   as the target has no outline signature.
-* Direct callers come from `blood --json show --callers --kind calls`, in
-  batches of up to 64 symbols. Traversal is breadth-first and deterministic:
-  each level is sorted by name, file, kind and line before the next query.
-  Every caller record is validated (`target`, `mode=direct`, `edges=calls`,
-  `count`, depth 1, nonempty identity). A malformed, partial or inconsistent
-  batch fails the query instead of producing a partial report.
-* Function callers are expanded, including functions in test files. Test
-  blocks (`kind=test`) are roots and are reported but not expanded. Calls to
-  an already visited function, including recursion and cycles, do not create
-  duplicates. Other caller kinds are reported but not expanded.
-* Private functions are expanded with the compiler's `<file>:<qualified-name>`
+* Direct callers come from `blood --json show --callers --kind KIND`, in
+  batches of up to 64 symbols. When `--kind` is omitted, function and test
+  targets default to `calls`, while non-function definitions (`struct`, `enum`,
+  `type`, `refined`, `trait`, `effect`, `const`) default to `all`. An explicit
+  `--kind calls|types|traits|impls|all` overrides the first-hop edge kind.
+  Deeper hops (`depth > 1`) expand referencing functions with `calls` edges
+  and, when the target query uses a non-`calls` edge kind, expand non-test
+  non-function referencers (such as `struct`, `enum`, `trait` or `impl`) with
+  that same edge kind so nested type/trait/effect chains trace all the way to
+  functions, entry points and test blocks. Traversal is breadth-first and
+  deterministic: each frontier is sorted by edge kind and operand, batched in
+  homogeneous slices of up to 64 symbols, and every caller list is sorted by
+  name, file, kind and line before admission. Every caller record is validated
+  (`target`, `mode=direct`, `edges` matching the queried kind, `count`, depth 1,
+  nonempty identity). A malformed, partial or inconsistent batch fails the query
+  instead of producing a partial report.
+* Non-test referencers are expanded: function callers use `calls`, and when the
+  query starts with a non-`calls` edge kind, non-function referencers use that
+  same edge kind. Test blocks (`kind=test`) are roots and are reported but not
+  expanded. Already visited definitions (including recursion and mutually
+  recursive types) do not create duplicates or loops. Non-function referencers
+  are not expanded when the query uses `--kind calls`.
+* Private definitions are expanded with the compiler's `<file>:<qualified-name>`
   operand form. This keeps file identity when workspace packages declare the
-  same qualified private name, including private helpers in test files. Such
-  same-name callers remain separate records; a plain private name would be
-  ambiguous to the compiler.
-* Test helpers are discovered from compiler JSON. Test blocks enumerate their
-  files, then `map --outline --kind fn --all --file ...` supplies the functions
-  in those files. Both compiler probes pass `--all`; without it Blood 0.0.26
-  may return a truncated grouped index instead of an array for a large result.
-  A grouped or otherwise malformed inventory is an error, not an empty set.
-  Files that contain no test blocks are not in this inventory, so private
+  same qualified private name, including private functions and non-function
+  definitions in test files. Such same-name callers remain separate records; a
+  plain private name would be ambiguous to the compiler.
+* Test-file definitions are discovered from compiler JSON. Test blocks enumerate
+  their files, then `map --outline --all --file ...` supplies all definitions
+  in those files (functions, structs, enums, traits, effects, constants, etc.),
+  filtering out `kind=test` blocks to avoid colliding with helper definitions.
+  Matched test-file definitions retain their `file`, `kind`, `module` and `sig`
+  so test-only non-functions also default to `--kind all` and use file-qualified
+  operands when private. Both compiler probes pass `--all`; without it Blood
+  0.0.26 may return a truncated grouped index instead of an array for a large
+  result. A grouped or otherwise malformed inventory is an error, not an empty
+  set. Files that contain no test blocks are not in this inventory, so private
   helpers in those files are not specially indexed.
 * Callers are classified as `test_only` when the compiler reports a test
   block or the file is a test file (`tests/`, `_tests.blood`, `_test.blood`,
@@ -116,19 +132,23 @@ not a scan. Example:
     "max_depth": 1,
     "truncated": false,
     "complete": true,
-    "tests_executed": false
+    "tests_executed": false,
+    "edges": "calls"
   }
 }
 ```
 
 A zero line means unknown. `depth` starts at 1 for direct callers and
-increases by one for each expanded caller level. `complete` is the negation
-of `truncated` for the requested caller limit; it does not claim that every
-workspace manifest or external consumer is known. Impact exits 0 for a
-completed query and 2 for usage, compiler or validation failures. It has no
-findings gate, so `--fail-on` does not change a successful query's status.
+increases by one for each expanded caller level. `scope.edges` records the
+first-hop edge kind used for the target (`calls`, `types`, `traits`, `impls`
+or `all`). `complete` is the negation of `truncated` for the requested caller
+limit; it does not claim that every workspace manifest or external consumer is
+known. Impact exits 0 for a completed query and 2 for usage, compiler or
+validation failures. It has no findings gate, so `--fail-on` does not change
+a successful query's status.
 
-Human output is the default. `--output FILE` uses the same exclusive-create
-rule as other reports, and `--quiet` suppresses stdout. Other formats,
-`--select`, `--ignore`, `--severity`, `--baseline`, `--changed-since` and
-`--compare` are not impact options; scans remain the way to use them.
+Human output is the default. `--kind` applies only to `impact`. `--output FILE`
+uses the same exclusive-create rule as other reports, and `--quiet` suppresses
+stdout. Other formats, `--select`, `--ignore`, `--severity`, `--baseline`,
+`--changed-since` and `--compare` are not impact options; scans remain the way
+to use them.

@@ -100,7 +100,7 @@ regressions, flag any gaps in coverage and leave the files unchanged.”
 | `review [PATH] [--base REV]` | Grouped regressions against HEAD or REV. Use `--staged` for the index. |
 | `review [PATH] --save FILE` | Record the working-tree review for later verification. |
 | `verify FILE [PATH]` | Check which findings improved, worsened, appeared, disappeared or stayed the same. |
-| `impact SYMBOL [PATH]` | Trace callers, entry points and tests. |
+| `impact SYMBOL [PATH]` | Trace callers and references (`--kind calls\|types\|traits\|impls\|all`), entry points and tests. |
 | `similar SYMBOL [PATH]` | Find related implementations. Use `--changed-since REV` in place of SYMBOL to inspect changed files. |
 | `baseline create [PATH]` | Record current findings, normally in PATH/urubu-baseline.json. |
 | `report [PATH]` | Deprecated alias for `check`, retained for transition. |
@@ -377,13 +377,17 @@ configuration comparisons and limitations.
 
 ## Impact queries
 
-`urubu impact SYMBOL [PATH] [--format json] [--limit N]` reports bounded,
-deterministic callers from validated compiler JSON. It accepts qualified or
-unambiguous short names, identifies production/test callers, modules, entry
-points and signatures, and never runs the target application or tests. The
-default caller limit is 200 (maximum 1000); `scope.truncated` and
-`scope.complete` describe coverage, and `scope.tests_executed` is always false.
-See [docs/impact.md](docs/impact.md) for traversal, JSON and failure behavior.
+`urubu impact SYMBOL [PATH] [--kind calls|types|traits|impls|all] [--format json] [--limit N]`
+reports bounded, deterministic callers and references from validated compiler
+JSON. It accepts qualified or unambiguous short names, identifies
+production/test callers, modules, entry points and signatures, and never runs
+the target application or tests. When `--kind` is omitted, function targets
+default to `calls` and non-function definitions (`struct`, `enum`, `type`,
+`refined`, `trait`, `effect`, `const`) default to `all`; `scope.edges` records
+the first-hop edge kind used. The default caller limit is 200 (maximum 1000);
+`scope.truncated` and `scope.complete` describe coverage, and
+`scope.tests_executed` is always false. See [docs/impact.md](docs/impact.md)
+for traversal, JSON and failure behavior.
 
 ## Similar queries
 

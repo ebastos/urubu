@@ -10,6 +10,7 @@ fn query_cli_command(mut opts: Cli, words: Vec<str>) -> str {
 
 fn query_cli_problem(opts: Cli) -> str {
     if opts.command == "impact" { return impact_cli_problem(opts) }
+    if opts.kind != "" { return "--kind applies only to impact" }
     if opts.command == "similar" { return similar_cli_options(opts) }
     if !opts.limit_explicit { return "" }
     if opts.format == "grouped" || opts.format == "json-v2" { return "" }

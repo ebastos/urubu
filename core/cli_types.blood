@@ -14,6 +14,7 @@ struct Cli {
     revision: str = "",
     base: str = "",
     target: str = "",
+    kind: str = "",
     limit: u64 = 0,
     save: str = "",
     verify_file: str = "",

@@ -164,14 +164,14 @@ test "impact CLI parses symbol, path, format and limit" {
 
 test "impact direct report validation requires direct call edges and complete records" {
     let expected = [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]
-    let reports = match impact_decode_reports(IMPACT_DIRECT, expected) {
+    let reports = match impact_decode_reports(IMPACT_DIRECT, expected, "calls") {
         .Err(e) => { assert false; return },
         .Ok(v) => v,
     }
     assert reports.len() == 1 && reports[0].callers.len() == 2
     assert reports[0].callers[1].line == 9
     let no_line = IMPACT_DIRECT.replace(",\"line\":9", "")
-    let bare = match impact_decode_reports(no_line, expected) {
+    let bare = match impact_decode_reports(no_line, expected, "calls") {
         .Err(e) => { assert false; return },
         .Ok(v) => v,
     }
@@ -185,7 +185,7 @@ test "impact direct report validation requires direct call edges and complete re
         IMPACT_DIRECT.replace("main.blood\",\"kind\":\"fn\"", "main.blood\",\"kind\":\"\""),
         "{}",
     ] {
-        assert impact_decode_reports(bad, expected).is_err()
+        assert impact_decode_reports(bad, expected, "calls").is_err()
     }
 }
 
@@ -197,18 +197,18 @@ test "impact batch validation rejects partial and mismatched replies" {
         ImpactQuery { operand: "demo.helper", name: "demo.helper" },
         ImpactQuery { operand: "demo.inner", name: "demo.inner" },
     ]
-    let reports = match impact_decode_reports(batch, expected) {
+    let reports = match impact_decode_reports(batch, expected, "calls") {
         .Err(e) => { assert false; return },
         .Ok(v) => v,
     }
     assert reports.len() == 2 && reports[1].target == "demo.inner"
-    assert impact_decode_reports(batch, [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]).is_err()
-    assert impact_decode_reports(batch.replace("true", "false"), expected).is_err()
-    assert impact_decode_reports(batch.replace("\"count\":2", "\"count\":3"), expected).is_err()
+    assert impact_decode_reports(batch, [ImpactQuery { operand: "demo.helper", name: "demo.helper" }], "calls").is_err()
+    assert impact_decode_reports(batch.replace("true", "false"), expected, "calls").is_err()
+    assert impact_decode_reports(batch.replace("\"count\":2", "\"count\":3"), expected, "calls").is_err()
     let missing = batch.replace("]}", "],\"missing\":[\"demo.inner\"]}")
-    assert impact_decode_reports(missing, expected).is_err()
+    assert impact_decode_reports(missing, expected, "calls").is_err()
     let mismatch = batch.replace("demo.inner", "demo.other")
-    assert impact_decode_reports(mismatch, expected).is_err()
+    assert impact_decode_reports(mismatch, expected, "calls").is_err()
 }
 
 test "impact real traversal separates tests, production, modules and entry points" {
@@ -403,11 +403,16 @@ test "impact short targets include compiler-discovered test helpers in ambiguity
 test "impact expansion uses file-qualified private operands and file identity" {
     let def = impact_test_definition("demo.hidden", "main.blood", "priv fn hidden()")
     let direct = impact_query_for(.Some(def), "main.blood", "demo.hidden", "")
-    assert direct.operand == "main.blood:demo.hidden" && direct.name == "demo.hidden"
+    assert direct.operand == "main.blood:demo.hidden" && direct.name == "demo.hidden" && direct.edges == "calls"
     let bound = impact_query_for(.None, "lib.blood", "demo.hidden", "~priv:lib.blood:demo.hidden")
     assert bound.operand == "lib.blood:demo.hidden"
     let plain = impact_query_for(.None, "main.blood", "demo.public", "demo.public")
     assert plain.operand == "demo.public"
+    let priv_struct = Definition {
+        name: "demo.Hidden", file: "demo_tests.blood", module: ".",
+        sig: "priv struct demo.Hidden", kind: "struct", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+    assert impact_query_operand(.Some(priv_struct), "demo_tests.blood", "demo.Hidden", "") == "demo_tests.blood:demo.Hidden"
 
     let state = ImpactState { limit: 10 }
     let next: Vec<ImpactQuery> = []
@@ -434,4 +439,99 @@ test "impact direct admission stops before expanding once the limit is reached" 
     impact_collect_report(ImpactGraph { outline: [], skipped: 0 }, ImpactIndex {}, mut state, report, mut next)
     assert state.truncated && state.callers.len() == 1
     assert next.len() == 1 && next[0].operand == "demo.a"
+}
+
+test "impact CLI parses and validates --kind across commands" {
+    for kind in ["calls", "types", "traits", "impls", "all"] {
+        let .Ok(opts) = parse_cli(["impact", "demo.Type", "--kind", kind.clone()]) else { assert false; return }
+        assert opts.kind == kind
+    }
+    let bad = parse_cli(["impact", "demo.Type", "--kind", "foo"])
+    assert bad is .Err(e) && e.contains("invalid --kind: foo")
+    assert parse_cli(["check", "--kind", "all"]).is_err()
+    assert parse_cli(["review", "--kind", "all"]).is_err()
+    assert parse_cli(["similar", "demo.helper", "--kind", "all"]).is_err()
+    assert parse_cli(["verify", "saved.json", "--kind", "all"]).is_err()
+    let q = query_cli_problem(Cli { command: "similar", target: "demo.helper", kind: "calls" })
+    assert q == "--kind applies only to impact"
+}
+
+priv fn impact_kind_def(kind: str) -> Definition {
+    Definition {
+        name: "demo.T", file: "main.blood", module: ".", sig: "$kind T",
+        kind: kind.clone(), cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false,
+    }
+}
+
+test "impact target edge defaults follow definition kind and explicit override" {
+    assert impact_target_edges("", .Some(impact_kind_def("fn"))) == "calls"
+    assert impact_target_edges("", .Some(impact_kind_def("test"))) == "calls"
+    assert impact_target_edges("", .None) == "calls"
+    for kind in ["struct", "enum", "type", "refined", "trait", "effect", "const"] {
+        assert impact_target_edges("", .Some(impact_kind_def(kind))) == "all"
+    }
+    assert impact_target_edges("types", .Some(impact_kind_def("struct"))) == "types"
+    assert impact_target_edges("impls", .Some(impact_kind_def("fn"))) == "impls"
+    assert impact_expand_edges("fn", "all") == "calls"
+    assert impact_expand_edges("fn", "calls") == "calls"
+    assert impact_expand_edges("struct", "all") == "all"
+    assert impact_expand_edges("enum", "types") == "types"
+    assert impact_expand_edges("struct", "calls") == ""
+    assert impact_expand_edges("test", "all") == ""
+}
+
+test "impact CLI rejects --kind on other commands and malformed forms" {
+    assert parse_cli(["diff", "HEAD", "--kind", "all"]).is_err()
+    assert parse_cli(["stats", "--kind", "all"]).is_err()
+    assert parse_cli(["hotspots", "--kind", "all"]).is_err()
+    assert parse_cli(["rules", "--kind", "all"]).is_err()
+    assert parse_cli(["explain", "C001", "--kind", "all"]).is_err()
+    assert parse_cli(["doctor", "--kind", "all"]).is_err()
+    assert parse_cli(["init", "--kind", "all"]).is_err()
+    assert parse_cli(["baseline", "create", "--kind", "all"]).is_err()
+    assert parse_cli(["impact", "demo.Type", "--kind", "CALLS"]).is_err()
+    assert parse_cli(["impact", "demo.Type", "--kind=foo"]).is_err()
+    assert parse_cli(["impact", "demo.Type", "--kind="]).is_err()
+    assert parse_cli(["impact", "demo.Type", "--kind"]).is_err()
+}
+
+test "impact filters test blocks, resolves test structs and batches by edge kind" {
+    let raw = [
+        ImpactNamedDefinition { name: "demo.helper test", file: "demo_tests.blood", sig: "test demo.helper test", kind: "test" },
+        ImpactNamedDefinition { name: "demo.TestOnly", file: "tests/t.blood", sig: "priv struct demo.TestOnly", kind: "struct" },
+    ]
+    let kept = impact_non_test_defs(raw)
+    assert kept.len() == 1 && kept[0].name == "demo.TestOnly"
+    let resolved = impact_resolve(ImpactGraph { outline: [], skipped: 0 }, kept, "demo.TestOnly")
+    assert resolved is .Ok((name, .Some(d))) && name == "demo.TestOnly" && d.kind == "struct" && d.module == "tests"
+    assert impact_target_edges("", .Some(impact_named_to_def(kept[0]))) == "all"
+    assert impact_query_operand(.Some(impact_named_to_def(kept[0])), "tests/t.blood", "demo.TestOnly", "") == "tests/t.blood:demo.TestOnly"
+
+    let frontier = [
+        ImpactQuery { operand: "demo.a", name: "demo.a", edges: "all" },
+        ImpactQuery { operand: "demo.b", name: "demo.b", edges: "all" },
+        ImpactQuery { operand: "demo.c", name: "demo.c", edges: "calls" },
+    ]
+    assert impact_batch_end(frontier, 0) == 2
+    assert impact_batch_end(frontier, 2) == 3
+}
+
+test "impact decode validates requested non-call edge kinds" {
+    let expected = [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]
+    let types_json = IMPACT_DIRECT.replace("\"edges\":\"calls\"", "\"edges\":\"types\"")
+    let all_json = IMPACT_DIRECT.replace("\"edges\":\"calls\"", "\"edges\":\"all\"")
+    assert impact_decode_reports(types_json, expected, "types").is_ok()
+    assert impact_decode_reports(all_json, expected, "all").is_ok()
+    assert impact_decode_reports(types_json, expected, "calls").is_err()
+    assert impact_decode_reports(all_json, expected, "types").is_err()
+    assert impact_decode_reports(IMPACT_DIRECT, expected, "all").is_err()
+}
+
+test "impact scope JSON includes edges field" {
+    let scope = ImpactScope { root: ".", edges: "all", limit: 200, complete: true }
+    let encoded = std.json.encode(scope)
+    assert encoded.contains("\"edges\":\"all\"")
+    assert impact_scope_line(scope).contains("edges all")
+    let report = ImpactReport { scope: ImpactScope { root: ".", edges: "types" } }
+    assert std.json.encode(report).contains("\"edges\":\"types\"")
 }

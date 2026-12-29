@@ -35,7 +35,8 @@ untracked sources. Changes to callers can affect unchanged definitions.
 `--staged` evaluates the index in isolation. A working-tree review can
 `--save FILE` for later `verify FILE`. Verification compares stable identities
 against the pinned base and rejects drift in policy, baseline, suppressions
-or source coverage. `impact SYMBOL` traces callers. `similar` finds token
+or source coverage. `impact SYMBOL [--kind calls|types|traits|impls|all]` traces
+callers and references. `similar` finds token
 matches for one symbol or files changed since a revision. Both queries
 report bounds and leave target execution to the caller.
 

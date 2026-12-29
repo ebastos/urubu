@@ -18,8 +18,21 @@ EOF
 cat >"$app/main.blood" <<'EOF'
 namespace demo
 
+pub struct Config {
+    value: i64,
+}
+
+fn make_default_value() -> i64 {
+    let cfg = Config { value: 1 }
+    read_config(cfg)
+}
+
+fn read_config(cfg: Config) -> i64 {
+    cfg.value
+}
+
 pub fn main() -> i64 {
-    helper(1)
+    helper(make_default_value())
 }
 
 fn helper(x: i64) -> i64 {
@@ -70,6 +83,11 @@ test "secret direct" {
     let bytes: Vec<u8> = [65]
     let _ = try secret(move bytes)
 }
+
+test "config direct" {
+    let cfg = Config { value: 2 }
+    assert read_config(cfg) == 2
+}
 EOF
 
 expect() {
@@ -99,6 +117,7 @@ node -e '
     assert.deepEqual([doc.scope.production_callers, doc.scope.test_callers], [2, 4]);
     assert.deepEqual([doc.scope.max_depth, doc.scope.truncated, doc.scope.complete], [2, false, true]);
     assert.equal(doc.scope.tests_executed, false);
+    assert.equal(doc.scope.edges, "calls");
     const main = doc.callers.find(c => c.name === "demo.main");
     assert(main.entry_point && !main.test_only);
     assert(main.signature.includes("pub fn main()"));
@@ -134,7 +153,41 @@ grep -q 'cannot resolve impact symbol' "$tmp/err"
 expect 2 impact helper "$app" --format json
 grep -q 'ambiguous impact symbol' "$tmp/err"
 expect 2 impact demo.helper "$app" --limit 1001
+expect 2 impact demo.Config "$app" --kind bogus
+grep -q 'invalid --kind: bogus' "$tmp/err"
+expect 2 check "$app" --kind all
+grep -q -- '--kind applies only to impact' "$tmp/err"
+expect 2 review "$app" --kind all
+grep -q -- '--kind applies only to impact' "$tmp/err"
+expect 2 similar demo.helper "$app" --kind all
+grep -q -- '--kind applies only to impact' "$tmp/err"
 expect 2 check "$app" --limit 1
+
+expect 0 impact demo.Config "$app" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.name, "demo.Config");
+    assert.equal(doc.target.kind, "struct");
+    assert.equal(doc.scope.edges, "all");
+    assert.deepEqual(doc.scope.entry_points, ["demo.main"]);
+    const makeVal = doc.callers.find(c => c.name === "demo.make_default_value");
+    assert(makeVal && makeVal.depth === 1 && !makeVal.test_only);
+    const readCfg = doc.callers.find(c => c.name === "demo.read_config");
+    assert(readCfg && readCfg.depth === 1 && !readCfg.test_only);
+    const main = doc.callers.find(c => c.name === "demo.main");
+    assert(main && main.depth === 2 && main.entry_point && !main.test_only);
+    const cfgTest = doc.callers.find(c => c.name === "demo.config direct");
+    assert(cfgTest && cfgTest.depth === 1 && cfgTest.test_only);
+' <"$tmp/out"
+
+expect 0 impact demo.Config "$app" --kind types --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.scope.edges, "types");
+    assert(doc.callers.some(c => c.name === "demo.main" && c.depth === 2));
+' <"$tmp/out"
 
 # Workspace packages may give the same qualified name to private functions.
 # Expansion must keep their file identity instead of querying an ambiguous name.
@@ -289,7 +342,7 @@ case "$2" in
                     printf '%s\n' '{"truncated":true,"groups":[]}'
                 fi
                 ;;
-            *" --kind fn "*)
+            *" --file "*)
                 if [ "$all" = true ]; then
                     printf '%s\n' '[]'
                 else
@@ -331,7 +384,7 @@ case "$2" in
                     printf '%s\n' '{"truncated":true,"groups":[]}'
                 fi
                 ;;
-            *" --kind fn "*)
+            *" --file "*)
                 if [ "$all" = true ]; then
                     printf '%s\n' '[]'
                 else
@@ -357,5 +410,245 @@ node -e '
     assert.equal(doc.scope.complete, false);
     assert.equal(doc.count, 2);
 ' <"$tmp/out"
+
+# Non-function target kinds: nested type chains, traits/impls, recursion, const,
+# test-file private structs, and same-name private production structs.
+kinds="$tmp/kinds"
+mkdir -p "$kinds"
+cat >"$kinds/package.blood" <<'EOF'
+Package {
+    name: "kinddemo"
+    src: "."
+    entry: "kinddemo.main"
+}
+EOF
+cat >"$kinds/main.blood" <<'EOF'
+namespace kinddemo
+
+pub struct Inner {
+    n: i64,
+}
+
+pub enum Token {
+    Num { v: Inner },
+}
+
+fn show(t: Token) -> i64 {
+    match t {
+        .Num { v } => v.n,
+    }
+}
+
+fn make_token() -> Token {
+    .Num { v: Inner { n: use_magic() } }
+}
+
+fn run_token() -> i64 {
+    show(make_token())
+}
+
+pub trait Greeter {
+    fn greet(b: Self) -> i64
+}
+
+pub struct Bot {
+    id: i64,
+}
+
+impl Greeter for Bot {
+    fn greet(b: Bot) -> i64 {
+        b.id
+    }
+}
+
+fn use_bot(b: Bot) -> i64 {
+    b.greet()
+}
+
+pub struct Node {
+    next: Option<Box<Node>>,
+}
+
+fn touch_node(n: Node) -> bool {
+    match n.next {
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+pub const MAGIC: i64 = 7
+
+fn use_magic() -> i64 {
+    MAGIC
+}
+
+pub fn main() -> i64 {
+    run_token() + use_bot(Bot { id: 1 })
+}
+EOF
+cat >"$kinds/a.blood" <<'EOF'
+namespace kinddemo
+
+priv struct LocalPriv {
+    x: i64,
+}
+
+pub fn use_local() -> i64 {
+    let s = LocalPriv { x: 1 }
+    s.x
+}
+EOF
+cat >"$kinds/kinddemo_tests.blood" <<'EOF'
+namespace kinddemo
+
+priv struct TestOnly {
+    flag: i64,
+}
+
+fn make_test_only() -> TestOnly {
+    TestOnly { flag: 1 }
+}
+
+test "test only struct" {
+    assert make_test_only().flag == 1
+}
+EOF
+
+# Nested type chain: Inner -> Token (depth 1) -> show (depth 2) -> main (depth 3)
+expect 0 impact kinddemo.Inner "$kinds" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.kind, "struct");
+    assert.equal(doc.scope.edges, "all");
+    const token = doc.callers.find(c => c.name === "kinddemo.Token");
+    assert(token && token.kind === "enum" && token.depth === 1);
+    const show = doc.callers.find(c => c.name === "kinddemo.show");
+    assert(show && show.kind === "fn" && show.depth === 2);
+    const main = doc.callers.find(c => c.name === "kinddemo.main");
+    assert(main && main.entry_point && main.depth === 3);
+    assert(doc.scope.entry_points.includes("kinddemo.main"));
+' <"$tmp/out"
+
+# Trait: default edges=all, explicit --kind traits, and explicit --kind impls
+expect 0 impact kinddemo.Greeter "$kinds" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.kind, "trait");
+    assert.equal(doc.scope.edges, "all");
+    assert(doc.callers.some(c => c.kind === "impl" && c.depth === 1));
+' <"$tmp/out"
+
+expect 0 impact kinddemo.Greeter "$kinds" --kind traits --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.scope.edges, "traits");
+' <"$tmp/out"
+
+expect 0 impact kinddemo.Greeter "$kinds" --kind impls --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.scope.edges, "impls");
+    assert(doc.callers.some(c => c.kind === "impl" && c.depth === 1));
+' <"$tmp/out"
+
+# Recursive struct terminates cleanly
+expect 0 impact kinddemo.Node "$kinds" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.scope.edges, "all");
+    assert(doc.callers.some(c => c.name === "kinddemo.touch_node" && c.depth === 1));
+' <"$tmp/out"
+
+# Const target defaults to all and finds referencing fn + main
+expect 0 impact kinddemo.MAGIC "$kinds" --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.kind, "const");
+    assert.equal(doc.scope.edges, "all");
+    assert(doc.callers.some(c => c.name === "kinddemo.use_magic" && c.depth === 1));
+    assert(doc.callers.some(c => c.name === "kinddemo.main" && c.depth === 4 && c.entry_point));
+' <"$tmp/out"
+
+# Test-file private struct defaults to all, uses file-qualified operand, finds helper + test
+: >"$tmp/testonly-calls"
+PATH="$tmp/wrapbin:$PATH" REAL_BLOOD="$real_blood" IMPACT_LOG="$tmp/testonly-calls" \
+    expect 0 impact kinddemo.TestOnly "$kinds" --format json
+grep -F -- "kinddemo_tests.blood:kinddemo.TestOnly" "$tmp/testonly-calls" >/dev/null
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.kind, "struct");
+    assert.equal(doc.target.file, "kinddemo_tests.blood");
+    assert.equal(doc.scope.edges, "all");
+    assert(doc.callers.some(c => c.name === "kinddemo.make_test_only" && c.depth === 1 && c.test_only));
+    assert(doc.callers.some(c => c.name === "kinddemo.test only struct" && c.depth === 2 && c.test_only));
+' <"$tmp/out"
+
+# Private production struct uses file-qualified operand and defaults to all
+: >"$tmp/localpriv-calls"
+PATH="$tmp/wrapbin:$PATH" REAL_BLOOD="$real_blood" IMPACT_LOG="$tmp/localpriv-calls" \
+    expect 0 impact kinddemo.LocalPriv "$kinds" --format json
+grep -F -- "a.blood:kinddemo.LocalPriv" "$tmp/localpriv-calls" >/dev/null
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.target.kind, "struct");
+    assert.equal(doc.target.file, "a.blood");
+    assert.equal(doc.scope.edges, "all");
+    assert(doc.callers.some(c => c.name === "kinddemo.use_local" && c.depth === 1));
+' <"$tmp/out"
+
+# Same-name private production structs across workspace packages are ambiguous unqualified
+privws="$tmp/privws"
+mkdir -p "$privws/app" "$privws/lib"
+cat >"$privws/workspace.blood" <<'EOF'
+Workspace { members: ["app", "lib"] }
+EOF
+cat >"$privws/app/package.blood" <<'EOF'
+Package {
+    name: "app"
+    src: "."
+    entry: "shared.main"
+}
+EOF
+cat >"$privws/lib/package.blood" <<'EOF'
+Package {
+    name: "lib"
+    src: "."
+    deps: [Dep { name: "app" }]
+}
+EOF
+cat >"$privws/app/main.blood" <<'EOF'
+namespace shared
+
+priv struct SamePriv {
+    x: i64,
+}
+
+pub fn main() -> i64 {
+    let s = SamePriv { x: 1 }
+    s.x
+}
+EOF
+cat >"$privws/lib/lib.blood" <<'EOF'
+namespace shared
+
+priv struct SamePriv {
+    y: i64,
+}
+
+pub fn use_b() -> i64 {
+    let s = SamePriv { y: 2 }
+    s.y
+}
+EOF
+expect 2 impact shared.SamePriv "$privws" --format json
+grep -q 'ambiguous impact symbol' "$tmp/err"
 
 echo "Urubu impact integration checks passed"

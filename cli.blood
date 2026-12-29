@@ -25,9 +25,17 @@ fn cli_option(mut opts: Cli, key: str, value: str) -> str {
             opts.limit = n
             opts.limit_explicit = true
         },
-        _ => return "unknown option: $key",
+        _ => return cli_extra_option(mut opts, key, value),
     }
     ""
+}
+
+priv fn cli_extra_option(mut opts: Cli, key: str, value: str) -> str {
+    if key == "--kind" {
+        opts.kind = value.clone()
+        return ""
+    }
+    "unknown option: $key"
 }
 
 priv fn protected_path(path: str) -> bool {
@@ -220,6 +228,7 @@ priv fn validate_command_modes(opts: Cli) -> str {
     if problem != "" { return problem }
     if opts.command != "review" && opts.base != "" { return "--base applies only to review" }
     if opts.command != "review" && opts.staged { return "--staged applies only to review" }
+    if opts.command != "impact" && opts.kind != "" { return "--kind applies only to impact" }
     review_mode_problem(opts)
 }
 

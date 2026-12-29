@@ -397,6 +397,7 @@ fn verify_scope_cli_problem(opts: Cli) -> str {
     if opts.base != "" { return "verify uses the base pinned in FILE; --base is not supported" }
     if opts.revision != "" { return "verify uses the base pinned in FILE; --changed-since is not supported" }
     if opts.compare { return "verify always compares the saved review; --compare is not supported" }
+    if opts.kind != "" { return "--kind applies only to impact" }
     ""
 }
 

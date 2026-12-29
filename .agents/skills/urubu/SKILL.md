@@ -21,7 +21,7 @@ For CI reproduce its exact command, policy, baseline and gate.
 | Question | Command |
 | --- | --- |
 | What would the index introduce? | `urubu review --staged --format json-v2` |
-| What calls this symbol, including tests? | `urubu impact SYMBOL --format json` |
+| What calls or references this symbol, including tests? | `urubu impact SYMBOL [--kind calls\|types\|traits\|impls\|all] --format json` |
 | Where is similar logic? | `urubu similar SYMBOL --format json` |
 | Did changed files copy existing code? | `urubu similar --changed-since HEAD --format json` |
 | What else is in changed tracked files? | `urubu diff HEAD --format json` |
