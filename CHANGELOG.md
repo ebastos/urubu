@@ -4,6 +4,13 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.4.1 — 2026-12-29
+
+### Maintainability
+- Deduplicate shared internal helpers (`escape_text`, `finding_severity_rank`, and `query_short_name`) across `core`, `policy`, `history`, `report`, `query`, and `verify`, eliminating all `R003` self-scan findings.
+- Eliminate the repeated parallel-compare fallback call (`R005`), all four `A002` fan-out warnings (`repeated_calls`, `compare_contracts`, `cli_run`, `verify_compare`), `C003` decision nesting in `comparison_bodies`, and `C004` function length in `review_save`.
+- Bundle internal scan, review, and history comparison parameters into dedicated context structs (`CliAnalysis`, `ReviewPlan`, `CompareTarget`, `HistoryCompareRequest`, `StagedPlan`) and simplify high-complexity analyzers (`snapshot_manifest`, `source_body`, `commented_code`, `dependency_findings`, `parse_policy`) and CLI hotspots (`main.blood` peak cyclomatic complexity 15 → 8; `cli.blood` 15 → 10), reducing Urubu's self-scan findings from 232 to 163 with zero public API changes.
+
 ## v0.4.0 — 2026-12-29
 
 ### Toolchain and architecture
