@@ -1081,4 +1081,34 @@ ln -s "$tmp/ext_dir" "$chg/sub/deep"
 expect 2 impact --changed-since HEAD "$chg" --format json
 grep -q 'unsupported working-tree entry' "$tmp/err"
 
+# --read-only-store succeeds against a checked store and sets scope.read_only_store
+ro="$tmp/ro impact"
+mkdir "$ro"
+cat >"$ro/package.blood" <<'EOF'
+Package {
+    name: "rodemo"
+    src: "."
+    entry: "rodemo.main"
+}
+EOF
+cat >"$ro/main.blood" <<'EOF'
+namespace rodemo
+
+pub fn helper(x: i64) -> i64 { x + 1 }
+
+pub fn main() -> i64 { helper(1) }
+EOF
+(cd "$ro" && blood check >/dev/null 2>&1)
+expect 0 impact rodemo.helper "$ro" --read-only-store --format json
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.scope.read_only_store, true);
+' <"$tmp/out"
+expect 0 impact rodemo.helper "$ro" --read-only-store
+grep -q '; read-only store' "$tmp/out"
+printf '\npub fn added() -> i64 { 2 }\n' >>"$ro/main.blood"
+expect 2 impact rodemo.helper "$ro" --read-only-store --format json
+grep -q 'refused --read-only-store' "$tmp/err"
+
 echo "Urubu impact integration checks passed"

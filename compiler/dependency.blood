@@ -287,7 +287,10 @@ priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mode: CompilerM
         if !mode.compare && !mode.previous { args.push("--frozen") }
         for arg in ["pkg", "info", pkg.name.clone()] { args.push(arg.clone()) }
         let out = compiler_query(root, args, mode)?
-        if !(out.status is .Code { code: 0 }) { return "blood pkg info failed for ${pkg.name}" }
+        if !(out.status is .Code { code: 0 }) {
+            if compiler_refusal_message("pkg info", out) is .Some(msg) { return msg }
+            return "blood pkg info failed for ${pkg.name}"
+        }
         match dep_metadata(out.stdout, pkg) {
             .Err(error) => return error,
             .Ok(deps) => cache.insert(pkg.name.clone(), deps),

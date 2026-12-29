@@ -395,5 +395,23 @@ printf '{\n' >"$tmp/bad-review.json"
 expect 2 verify "$tmp/bad-review.json"
 expect 2 review "$verify" --staged --save "$tmp/staged-review.json"
 
+# --read-only-store accepts a checked store and fails closed on stale checkouts.
+ro="$tmp/ro project"
+mkdir "$ro"
+cp tests/package.txt "$ro/package.blood"
+cp tests/main.txt "$ro/main.blood"
+(cd "$ro" && blood check >/dev/null 2>&1)
+expect 0 check "$ro" --read-only-store --format json
+expect 0 check "$ro" --read-only-store --format json-v2
+node -e '
+    const assert = require("node:assert/strict");
+    const doc = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    assert.equal(doc.coverage.read_only_store, true);
+    assert(doc.coverage.notes.includes("read-only Blood store"));
+' <"$tmp/out"
+printf '\npub fn added() -> i64 { 1 }\n' >>"$ro/main.blood"
+expect 2 check "$ro" --read-only-store --format json
+grep -q 'refused --read-only-store' "$tmp/err"
+expect 2 review "$verify" --staged --read-only-store
 
 echo "Urubu integration checks passed"

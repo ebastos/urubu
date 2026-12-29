@@ -1,5 +1,9 @@
 namespace urubu
 
+fn cache_path_key(path: str) -> str {
+    std.path.normalize(path).replace("\\", "/")
+}
+
 // Create a new file exclusively; never truncate or follow an existing path.
 priv fn create_new_file(path: str, content: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .CreateNew)?

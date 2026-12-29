@@ -80,9 +80,13 @@ report is complete.
 
 When traversal stops early, `scope.callers`, `production_callers`,
 `test_callers`, `modules` and `entry_points` describe only included records,
-not the whole project. `tests_executed` is always false. `scope.root` is the
-path argument as supplied. Compiler store updates follow the same rules as
-other Urubu scans; the source tree is not modified.
+not the whole project. `tests_executed` is always false. `scope.read_only_store` is true when
+`--read-only-store` is passed. In read-only-store mode, `impact` forwards
+`--read-only-store` to Blood and checks store freshness with `blood lint
+--dead` before querying `map`/`show`, so both missing and dirty/stale stores
+fail closed with exit 2. `scope.root` is the path argument as supplied.
+Compiler store updates follow the same rules as other Urubu scans; the source
+tree is not modified.
 
 The query is structural. It does not run `blood lint --dead` or typecheck the
 project, and it does not run tests. A package with semantic errors can still

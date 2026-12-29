@@ -49,6 +49,7 @@ priv fn coverage_text(coverage: GroupCoverage) -> str {
     if coverage.git { out.push(", git") }
     if coverage.tracked_only { out.push("; tracked paths only") }
     else { out.push("; untracked files included") }
+    if coverage.read_only_store { out.push("; read-only Blood store") }
     out
 }
 

@@ -28,6 +28,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
+  --read-only-store     Pass --read-only-store to Blood (fail if store is stale)
   --save FILE           Save a working-tree review snapshot for verify (review only)
   --limit N             Grouped result bound (0: all); impact/similar (200/100, max 1000)
   --kind KIND           Impact edges: calls, types, traits, impls or all
@@ -115,18 +116,28 @@ priv fn cli_growth(opts: Cli, policy: Policy) -> bool {
     matches_rule(policy, "H006") || matches_rule(policy, "H007")
 }
 
+priv fn cli_collect_compiler(opts: Cli, policy: Policy, comparisons: Vec<str>,
+    mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let family = cli_family(opts.command)
+    if comparisons.is_empty() && !opts.read_only_store && (family == "D" || family == "A") {
+        return collect_selected(opts.root, policy, family, false, mut raw)
+    }
+    let mode = CompilerMode { compare: !comparisons.is_empty(), read_only_store: opts.read_only_store }
+    collect_selected_mode(opts.root, policy, family, mode, mut raw, mut current_graph)
+}
+
 priv fn cli_analyze(opts: Cli, policy: Policy, tree: str, comparisons: Vec<str>, config_path: str,
     mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let compiler = if comparisons.is_empty() {
-        collect_selected(opts.root, policy, cli_family(opts.command), false, mut raw)
-    } else if comparison_graph_required(comparisons) {
-        collect_selected_graph(opts.root, policy, cli_family(opts.command), true, mut raw, mut current_graph)
-    } else {
-        collect_selected(opts.root, policy, cli_family(opts.command), true, mut raw)
-    }
+    let compiler = cli_collect_compiler(opts, policy, comparisons, mut raw, mut current_graph)
     if compiler != "" { return compiler }
-    let sources = analyze_sources(opts.root, policy, mut raw)
+    let sources = if current_graph.file_texts.is_empty() {
+        analyze_sources(opts.root, policy, mut raw)
+    } else {
+        analyze_sources_cached(opts.root, policy, mut current_graph.file_texts, mut raw)
+    }
+    current_graph.file_texts = Map.new()
     if sources != "" { return sources }
     cli_history(opts, policy, tree, comparisons, config_path, mut raw, mut current_graph)
 }
@@ -232,7 +243,13 @@ fn review_at_tree(opts: Cli, policy: Policy, config_path: str, tree: str, rules:
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
+    let problem = if opts.read_only_store {
+        let mode = CompilerMode { compare: true, read_only_store: true }
+        collect_selected_mode(opts.root, policy, "H", mode, mut raw, mut current_graph)
+    } else {
+        collect_selected_graph(opts.root, policy, "H", true, mut raw, mut current_graph)
+    }
+    current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
     let compared = if config_path == std.path.join(opts.root, "urubu.json") {
         compare_review_graph(opts.root, tree, policy, rules, mut current_graph, mut raw)

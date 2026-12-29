@@ -126,11 +126,11 @@ fn similar_short_name(name: str) -> str {
 
 /// Validate the same map and lint reports as ordinary scans, then retain the
 /// compiler outline for symbol disambiguation. Source bodies remain lexical.
-fn similar_compiler_definitions(root: str) -> Result<Vec<Definition>, str> needs { std.sys.Process } {
+fn similar_compiler_definitions(root: str, mode: CompilerMode) -> Result<Vec<Definition>, str> needs { std.sys.Process } {
     try {
-        let graph = compiler_query(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"], CompilerMode {})?
+        let graph = compiler_query(root, ["map", "--outline", "--deps", "--limit", "$EDGE_LIMIT"], mode)?
         if !(graph.status is .Code { code: 0 }) { return .Err(compiler_error("map", graph)) }
-        let lint = compiler_query(root, ["lint", "--dead"], CompilerMode {})?
+        let lint = compiler_query(root, ["lint", "--dead"], mode)?
         if !lint_usable(lint) { return .Err(compiler_error("lint", lint)) }
         match validated_reports(graph.stdout, lint.stdout) {
             .Err(problem) => .Err(problem),
@@ -415,7 +415,7 @@ fn similar_content(opts: Cli, policy: Policy) -> Result<str, str> needs { std.sy
             .Ok(paths) => paths,
         }
     }
-    let defs = match similar_compiler_definitions(opts.root) {
+    let defs = match similar_compiler_definitions(opts.root, CompilerMode { read_only_store: opts.read_only_store }) {
         .Err(problem) => return .Err(problem),
         .Ok(value) => value,
     }

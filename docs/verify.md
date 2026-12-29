@@ -74,7 +74,7 @@ measurements; `unchanged` means the same identity and measurement.
 
 ## Unsupported combinations and failures
 
-`verify` rejects `--staged`, `--save`, `--base`, `--changed-since`, `--compare`,
+`verify` rejects `--staged`, `--read-only-store`, `--save`, `--base`, `--changed-since`, `--compare`,
 `--select`, `--ignore`, `--severity`, `--config`, `--baseline`, an explicit
 `--fail-on`, and formats other than human and JSON. The saved snapshot already
 pins those inputs.

@@ -88,8 +88,11 @@ build output, vendor directories and symlinks from ordinary lexical indexing.
 Manifest exclusion is only an indexing limitation: H017 reads package
 manifests directly, including the staged snapshot for `review --staged`.
 `review --staged` is otherwise limited to the stage-zero index, so unstaged
-and untracked files are excluded. Coverage notes are limitations, not proof
-that the change is safe.
+and untracked files are excluded. When `--read-only-store` is passed on a
+live scan, `coverage.read_only_store` is `true`, `coverage.notes` includes
+`"read-only Blood store"`, and the grouped human header notes
+`; read-only Blood store`. Coverage notes are limitations, not proof that the
+change is safe.
 
 ## Changes and related locations
 

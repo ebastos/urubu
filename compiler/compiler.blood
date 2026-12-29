@@ -46,18 +46,27 @@ priv struct LintReport {
     dead: Reachability,
 }
 
-fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+fn run_blood_mode(root: str, args: [str], read_only_store: bool) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("blood")
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
+    if read_only_store { std.sys.arg(mut cmd, "--read-only-store") }
     for arg in args { std.sys.arg(mut cmd, arg) }
     std.sys.Process.run_status(cmd)?
+}
+
+fn run_blood(root: str, args: [str]) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    run_blood_mode(root, args, false)?
 }
 
 fn compiler_compare_command(root: str, args: [str], mode: CompilerMode) -> std.sys.Command {
     let cmd = std.sys.command(mode.executable)
     std.sys.in_dir(mut cmd, root)
     std.sys.arg(mut cmd, "--json")
+    if mode.read_only_store && !mode.previous && !mode.isolated {
+        std.sys.arg(mut cmd, "--read-only-store")
+    }
     cmd.env = .Some(["PATH=${mode.search_path}", "BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN=local", "BLOOD_TOOLCHAIN_AUTO=0"])
     std.sys.arg(mut cmd, "--frozen")
     if mode.previous || mode.isolated {
@@ -70,11 +79,45 @@ fn compiler_compare_command(root: str, args: [str], mode: CompilerMode) -> std.s
 }
 
 fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    if !mode.previous && !mode.compare && !mode.isolated { return run_blood(root, args)? }
+    if !mode.previous && !mode.compare && !mode.isolated {
+        if !mode.read_only_store { return run_blood(root, args)? }
+        return run_blood_mode(root, args, true)?
+    }
     std.sys.Process.run_status(compiler_compare_command(root, args, mode))?
 }
 
+@derive(std.Json)
+priv struct CompilerRefusal {
+    @std.Json(default: true) ok: bool,
+    @std.Json(default: true) error: str,
+    @std.Json(default: true) message: str,
+}
+
+priv fn refusal_code(code: str) -> bool {
+    code == "host_refused" || code == "workspace_refused" || code == "no_store"
+}
+
+priv fn decode_refusal(verb: str, stream: str) -> Option<str> {
+    let refusal = (try std.json.decode<CompilerRefusal>(stream)).ok() ?? return .None
+    if !refusal_code(refusal.error) && !refusal.message.contains("--read-only-store") { return .None }
+    let trimmed = refusal.message.trim()
+    let detail = if !trimmed.is_empty() {
+        trimmed
+    } else if !refusal.error.is_empty() {
+        refusal.error
+    } else {
+        "store refused query"
+    }
+    .Some("blood $verb refused --read-only-store: $detail (run 'blood check' first or omit --read-only-store)")
+}
+
+fn compiler_refusal_message(verb: str, out: std.sys.Output) -> Option<str> {
+    if decode_refusal(verb, out.stdout) is .Some(msg) { return .Some(msg) }
+    decode_refusal(verb, out.stderr)
+}
+
 priv fn compiler_error(verb: str, out: std.sys.Output) -> str {
+    if compiler_refusal_message(verb, out) is .Some(msg) { return msg }
     let reason = if out.stderr.trim().len > 0 { out.stderr.trim() } else { out.stdout.trim() }
     "blood $verb failed: $reason"
 }
@@ -85,6 +128,7 @@ struct CompilerMode {
     previous: bool = false,
     compare: bool = false,
     isolated: bool = false,
+    read_only_store: bool = false,
     chains: bool = false,
     dependencies: bool = false,
 }
@@ -123,6 +167,14 @@ pub fn collect_selected_graph(root: str, policy: Policy, family: str, compare: b
     compiler_collect(root, compiler_mode_for(policy, family, compare, false), mut findings, mut evidence)
 }
 
+fn collect_selected_mode(root: str, policy: Policy, family: str, mode: CompilerMode,
+    mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let resolved = compiler_mode_for(policy, family, mode.compare, mode.isolated)
+    resolved.read_only_store = mode.read_only_store
+    compiler_collect(root, resolved, mut findings, mut evidence)
+}
+
 /// Current compiler evidence for an index snapshot. Its store is inside the
 /// snapshot parent, so staged scans cannot touch the live checkout's store.
 pub fn collect_staged_graph(root: str, policy: Policy, family: str,
@@ -133,7 +185,7 @@ pub fn collect_staged_graph(root: str, policy: Policy, family: str,
 
 /// Blood lint exits 1 when it reports findings; that run is usable only
 /// when it still produced a JSON report. Any other status is a failure.
-priv fn lint_usable(lint: std.sys.Output) -> bool {
+fn lint_usable(lint: std.sys.Output) -> bool {
     if lint.status is .Code { code: 0 } { return true }
     lint.status is .Code { code: 1 } && lint.stdout.contains("\"schema_version\"")
 }
@@ -171,11 +223,7 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
             .Ok(pair) => pair,
             .Err(reason) => return reason,
         }
-        if mode.compare || mode.previous || mode.isolated {
-            decode_reports_graph(root, graph, lint, mode, mut findings, mut evidence)
-        } else {
-            decode_reports(root, graph, lint, mode, mut findings)
-        }
+        decode_reports_graph(root, graph, lint, mode, mut findings, mut evidence)
     } catch {
         std.sys.IoError { kind, .. } => "cannot run blood in $root: $kind",
     }
@@ -199,11 +247,6 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
     }
 }
 
-fn decode_reports(root: str, graph: str, lint: str, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
-    let evidence = CompilerGraph {}
-    decode_reports_graph(root, graph, lint, mode, mut findings, mut evidence)
-}
-
 /// Keep only graph data that passed the same report validation as findings.
 fn decode_reports_graph(root: str, graph: str, lint: str, mode: CompilerMode,
     mut findings: Vec<Finding>, mut evidence: CompilerGraph) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -211,7 +254,7 @@ fn decode_reports_graph(root: str, graph: str, lint: str, mode: CompilerMode,
         .Err(problem) => return problem,
         .Ok(reports) => reports,
     }
-    let outline_issue = analyze_outline(root, outline, mut findings)
+    let outline_issue = analyze_outline_cached(root, outline, mut evidence.fn_lines, mut evidence.file_texts, !mode.previous, mut findings)
     if !outline_issue.is_empty() { return outline_issue }
     analyze_reachability(root, dead, mut findings)
     if mode.previous {
@@ -355,8 +398,25 @@ priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>
     effect_findings(d, line, mut findings)
 }
 
+priv fn cached_outline_lines(root: str, file: str, mut line_cache: Map<str, Map<str, u64>>,
+    mut text_cache: Map<str, str>, cache_text: bool) -> Map<str, u64> needs { std.sys.Fs } {
+    let key = cache_path_key(file)
+    if line_cache.get_cloned(key) is .Some(cached) { return cached }
+    let loaded: Option<str> = try std.sys.Fs.read_text("$root/$key")
+    let text = if loaded is .Some(content) {
+        if cache_text { text_cache.insert(key.clone(), content.clone()) }
+        content
+    } else {
+        ""
+    }
+    let lines = scan_fn_lines(text)
+    line_cache.insert(move key, lines.clone())
+    lines
+}
+
 // Outline has signatures but no spans. Index declaration lines once per file.
-priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+priv fn analyze_outline_cached(root: str, graph: Outline, mut line_cache: Map<str, Map<str, u64>>,
+    mut text_cache: Map<str, str>, cache_text: bool, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
     cycle_findings(graph.cycles, mut findings)
     let file: str = ""
     let lines = Map.new<str, u64>()
@@ -364,7 +424,7 @@ priv fn analyze_outline(root: str, graph: Outline, mut findings: Vec<Finding>) -
         if d.kind != "fn" { continue }
         if d.file != file {
             file = d.file.clone()
-            lines = scan_fn_lines(std.sys.Fs.read_text("$root/$file") ?? "")
+            lines = cached_outline_lines(root, file, mut line_cache, mut text_cache, cache_text)
         }
         let names = d.name.split(".")
         let line = lines.lookup(names[names.len() - 1]) ?? 0u64

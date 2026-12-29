@@ -5,7 +5,9 @@ Official homepage: [urubu.f-3.xyz](https://urubu.f-3.xyz)
 Urubu is a local code health checker for Blood. It combines compiler
 reachability and dependency data with token-based source checks and optional
 Git analysis. It never runs the target application or its tests. The Blood
-toolchain can update its own project store during a scan.
+toolchain can update its own project store during a scan. Pass
+`--read-only-store` on scan and query commands to forward Blood's
+`--read-only-store` flag and fail closed if the store is missing or stale.
 
 ## Review a change
 
@@ -423,5 +425,6 @@ pinned base tree, policy, baseline, suppressions and stable finding identities.
 `urubu verify FILE [PATH]` reruns that pinned review and reports `resolved`,
 `improved`, `unchanged`, `introduced` and `worsened` findings in human or JSON
 form. Verify fails closed on policy, baseline, coverage or suppression drift
-and never overwrites the snapshot or changes source. `--save` is not supported
-with `--staged`. See [docs/verify.md](docs/verify.md).
+and never overwrites the snapshot or changes source. `--save` is not supported with `--staged`. `--read-only-store` is not supported
+with `review --staged` (which uses a disposable store) or `verify` (which uses
+the scope recorded in the snapshot). See [docs/verify.md](docs/verify.md).

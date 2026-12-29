@@ -151,7 +151,10 @@ priv fn caller_batch(nodes: [Unused], mut i: u64, mut args: Vec<str>, mut batch:
 // Run one batched caller query and link the reported dead callers.
 priv fn query_callers(root: str, args: [str], mode: CompilerMode, nodes: [Unused], batch: [u64], mut g: DeadGraph) -> str needs { std.sys.Process } {
     let reply = compiler_query(root, args, mode) ?? return "cannot run blood show --callers"
-    if !(reply.status is .Code { code: 0 }) { return "blood show --callers failed for ${args[4]}: ${reply.stderr}" }
+    if !(reply.status is .Code { code: 0 }) {
+        if compiler_refusal_message("show --callers", reply) is .Some(msg) { return msg }
+        return "blood show --callers failed for ${args[4]}: ${reply.stderr}"
+    }
     caller_edges(reply.stdout, nodes, batch, mut g)
 }
 

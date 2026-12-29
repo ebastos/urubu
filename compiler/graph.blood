@@ -17,6 +17,8 @@ pub struct CompilerGraph {
     pub deps: Vec<ModuleEdge> = [],
     pub cycles: Vec<Vec<str>> = [],
     pub definitions: Vec<Definition> = [],
+    fn_lines: Map<str, Map<str, u64>> = Map.new(),
+    file_texts: Map<str, str> = Map.new(),
 }
 
 @derive(Eq, Hash)

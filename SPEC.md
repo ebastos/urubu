@@ -40,7 +40,11 @@ or source coverage. `impact SYMBOL [--kind calls|types|traits|impls|all]` and
 only changed definitions plus new/untracked files, reporting `scope.edges` as
 `"mixed"` when both function and non-function targets changed). `similar` finds token
 matches for one symbol or files changed since a revision. Both queries
-report bounds and leave target execution to the caller.
+report bounds and leave target execution to the caller. `--read-only-store`
+forwards Blood's `--read-only-store` flag on live scan and query commands,
+records the mode in grouped/impact coverage metadata, and fails closed with
+exit 2 if Blood refuses a missing or stale store. It is rejected on
+`review --staged`, `verify` and non-scan/non-query commands.
 
 Exit 0 means the result is below the gate. Exit 1 means the gate was reached.
 Exit 2 indicates invalid usage, invalid configuration or analysis failure.

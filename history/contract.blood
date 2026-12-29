@@ -93,11 +93,12 @@ fn contract_eligible(definitions: Vec<ContractDefinition>, scope: ComparisonScop
 }
 
 fn contract_line(root: str, path: str, name: str, mut cache: Map<str, Map<str, u64>>) -> u64 needs { std.sys.Fs } {
-    if !cache.contains(path) {
+    let key = cache_path_key(path)
+    if !cache.contains(key) {
         let text = std.sys.Fs.read_text(std.path.join(root, path)) ?? ""
-        cache.insert(path.clone(), scan_fn_lines(text))
+        cache.insert(key.clone(), scan_fn_lines(text))
     }
-    let lines = cache.get_view(path) ?? return 0
+    let lines = cache.get_view(key) ?? return 0
     let parts = name.split(".")
     lines.lookup(parts[parts.len() - 1]) ?? 0
 }
@@ -306,7 +307,7 @@ fn compare_contracts(root: str, previous_root: str, scope: ComparisonScope, poli
     }
     let old_eligible = contract_eligible(before.definitions, scope, policy, false)
     let new_eligible = contract_eligible(after.definitions, scope, policy, true)
-    let lines = Map.new<str, Map<str, u64>>()
+    let lines = std.mem.take(mut current_graph.fn_lines)
 
     if rules.contains("H012") {
         let old_public = contract_index(contract_public(old_eligible, true), true)

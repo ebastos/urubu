@@ -20,6 +20,7 @@ struct Cli {
     verify_file: str = "",
     compare: bool = false,
     staged: bool = false,
+    read_only_store: bool = false,
     quiet: bool = false,
     gate_explicit: bool = false,
     root_explicit: bool = false,

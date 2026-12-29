@@ -265,6 +265,7 @@ fn cli_staged_review(opts: Cli, policy: Policy, staged_root: str, index: StagedI
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
     let problem = collect_staged_graph(staged_root, policy, "H", mut raw, mut current_graph)
+    current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
     let config_path = if opts.config != "" { opts.config.clone() } else { std.path.join(staged_root, "urubu.json") }
     let compared = compare_staged(opts.root, staged_root, tree, policy, rules, index,

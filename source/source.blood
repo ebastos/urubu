@@ -25,7 +25,17 @@ fn source_files(root: str, dir: str, policy: Policy, mut paths: Vec<str>) -> str
     ""
 }
 
-pub fn analyze_sources(root: str, policy: Policy, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+priv fn read_source_cached(root: str, path: str, mut text_cache: Map<str, str>) -> Result<str, str>
+    needs { std.sys.Fs } {
+    let key = cache_path_key(path)
+    if text_cache.remove(key) is .Some(cached) { return .Ok(move cached) }
+    let file = std.path.join(root, path)
+    let text = (try std.sys.Fs.read_text(file)).ok() ?? return .Err("cannot read Blood source $file")
+    .Ok(move text)
+}
+
+fn analyze_sources_cached(root: str, policy: Policy, mut text_cache: Map<str, str>,
+    mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
     let paths: Vec<str> = []
     let error = source_files(root, "", policy, mut paths)
     if !error.is_empty() { return error }
@@ -36,12 +46,19 @@ pub fn analyze_sources(root: str, policy: Policy, mut findings: Vec<Finding>) ->
         short_max: std.num.min(49, exact_max),
     }
     for path in paths {
-        let file = std.path.join(root, path)
-        let text = (try std.sys.Fs.read_text(file)).ok() ?? return "cannot read Blood source $file"
+        let text = match read_source_cached(root, path, mut text_cache) {
+            .Ok(content) => content,
+            .Err(problem) => return problem,
+        }
         let issue = source_file(path, text, mut clones, mut findings)
         if !issue.is_empty() { return issue }
     }
     ""
+}
+
+pub fn analyze_sources(root: str, policy: Policy, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let cache: Map<str, str> = Map.new()
+    analyze_sources_cached(root, policy, mut cache, mut findings)
 }
 
 priv fn marker_offset(part: str, marker: str) -> Option<u64> {

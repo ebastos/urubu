@@ -84,6 +84,18 @@ priv fn read_value(mut opts: Cli, args: Vec<str>, mut i: u64) -> str {
     cli_option(mut opts, arg, args[i - 1])
 }
 
+priv fn cli_flag(mut opts: Cli, arg: str) -> bool {
+    match arg {
+        "--quiet" | "-q" => opts.quiet = true,
+        "--compare" => opts.compare = true,
+        "--staged" => opts.staged = true,
+        "--read-only-store" => opts.read_only_store = true,
+        "--no-color" => {},
+        _ => return false,
+    }
+    true
+}
+
 // Options may precede or follow the command. Help and version short-circuit
 // parsing, so later arguments cannot accidentally redirect their output.
 priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
@@ -107,11 +119,8 @@ priv fn cli_tokens(args: Vec<str>, mut opts: Cli) -> Result<Vec<str>, str> {
                 opts = Cli {}
                 return .Ok(["version"])
             },
-            "--quiet" | "-q" => opts.quiet = true,
-            "--compare" => opts.compare = true,
-            "--staged" => opts.staged = true,
-            "--no-color" => {},
             _ => {
+                if cli_flag(mut opts, arg) { continue }
                 let problem = read_value(mut opts, args, mut i)
                 if !problem.is_empty() { return .Err(problem) }
             },
@@ -216,11 +225,24 @@ priv fn command_select_problem(opts: Cli) -> str {
     family_select_problem(opts.command, opts.select)
 }
 
+priv fn read_only_store_problem(opts: Cli) -> str {
+    if !opts.read_only_store { return "" }
+    if opts.command == "review" && opts.staged {
+        return "--read-only-store does not apply to review --staged; staged reviews use a disposable store"
+    }
+    match opts.command {
+        "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
+        "hotspots" | "stats" | "report" | "baseline" | "diff" | "review" |
+        "impact" | "similar" => "",
+        _ => "--read-only-store applies only to scan and query commands",
+    }
+}
+
 priv fn review_mode_problem(opts: Cli) -> str {
     if opts.command == "review" && opts.staged && opts.save != "" {
         return "--save is not supported with --staged"
     }
-    ""
+    read_only_store_problem(opts)
 }
 
 priv fn validate_command_modes(opts: Cli) -> str {

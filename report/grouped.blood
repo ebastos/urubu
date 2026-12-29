@@ -81,6 +81,7 @@ pub struct GroupCoverage {
     pub git: bool,
     pub tracked_only: bool,
     pub untracked_included: bool,
+    pub read_only_store: bool = false,
     pub source_exclusions: Vec<str>,
     pub notes: Vec<str>,
 }
@@ -693,11 +694,13 @@ priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage 
         notes.push("Ordinary lexical indexing skips hidden paths, manifests, build, target, vendor and symlinks.")
     }
     if !git_used { notes.push("Git history was not requested; churn and regression evidence may be absent.") }
+    if opts.read_only_store { notes.push("read-only Blood store") }
     if limit > 0 { notes.push("Output is limited to $limit groups; the gate and totals use all findings.") }
     notes.push("Findings are review evidence, not proof that a change is safe.")
     GroupCoverage {
         compiler: true, lexical: true, git: git_used,
         tracked_only: tracked_only, untracked_included: !tracked_only,
+        read_only_store: opts.read_only_store,
         source_exclusions: ["hidden", "package.blood", "workspace.blood", "build", "target", "vendor", "symlinks"],
         notes: notes,
     }

@@ -216,8 +216,9 @@ test "effects: decode_reports fails closed on malformed fn signatures and omits 
         let empty_sig = "{\"outline\":[{\"name\":\"m.bad\",\"file\":\"m.blood\",\"module\":\"m\",\"kind\":\"fn\",\"sig\":\"\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
         let bad_sig = "{\"outline\":[{\"name\":\"m.bad\",\"file\":\"m.blood\",\"module\":\"m\",\"kind\":\"fn\",\"sig\":\"fn bad() needs { std.sys.Fs\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
         let raw: Vec<Finding> = []
-        assert decode_reports(".", empty_sig, lint, CompilerMode {}, mut raw) != ""
-        assert decode_reports(".", bad_sig, lint, CompilerMode {}, mut raw) != ""
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", empty_sig, lint, CompilerMode {}, mut raw, mut evidence) != ""
+        assert decode_reports_graph(".", bad_sig, lint, CompilerMode {}, mut raw, mut evidence) != ""
         let .Ok(p) = parse_policy(r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#, PolicyOptions {}) else { assert false; return }
         let stats = filter_metrics(p, [a008_candidate("domain/a.blood", "domain", "needs", "std.sys.Fs")])
         assert stats.is_empty()
@@ -230,7 +231,8 @@ test "effects: decode_reports integrates outline needs and fails with effect bou
         let graph = "{\"outline\":[{\"name\":\"domain.load\",\"file\":\"domain/load.blood\",\"module\":\"domain\",\"kind\":\"fn\",\"sig\":\"$sig\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
         let lint = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
         let raw: Vec<Finding> = []
-        assert decode_reports(".", graph, lint, CompilerMode {}, mut raw) == ""
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", graph, lint, CompilerMode {}, mut raw, mut evidence) == ""
         let cfg = r#"{"architecture":{"effect_boundaries":[{"in":"domain","forbid_needs":["std.sys.Fs"]}]}}"#
         let .Ok(p) = parse_policy(cfg, PolicyOptions {}) else { assert false; return }
         let .Ok(checked) = filter_findings(p, raw, "") else { assert false; return }

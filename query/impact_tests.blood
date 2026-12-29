@@ -777,3 +777,24 @@ priv fn dup() -> i64 { 1 }
     let impl_row = impact_test_definition("demo.Runner_for_Config", "main.blood", "impl Runner for Config")
     assert impact_def_changed(impl_row, ["demo"], impl_set)
 }
+
+test "impact reports read_only_store metadata and decodes host_refused errors" {
+    let ro = ImpactScope { root: ".", edges: "calls", limit: 200, complete: true, read_only_store: true }
+    assert std.json.encode(ro).contains("\"read_only_store\":true")
+    assert impact_scope_line(ro).contains("; read-only store")
+    let rw = ImpactScope { root: ".", edges: "calls", limit: 200, complete: true }
+    assert std.json.encode(rw).contains("\"read_only_store\":false")
+    assert !impact_scope_line(rw).contains("read-only store")
+
+    let refused = r#"{"route":"query-v2","ok":false,"error":"host_refused","message":"--read-only-store checkout differs from the accepted head"}"#
+    let out = std.sys.Output { status: .Code { code: 1 }, stdout: refused, stderr: "" }
+    assert impact_compiler_error("map", out).contains("blood map refused --read-only-store:")
+    assert impact_show_error("demo.main", out).contains("blood show --callers refused --read-only-store:")
+    let ws = r#"{"ok":false,"error":"workspace_refused","message":"head moved"}"#
+    let ws_out = std.sys.Output { status: .Code { code: 1 }, stdout: ws, stderr: "" }
+    assert impact_compiler_error("lint", ws_out) == "blood lint refused --read-only-store: head moved (run 'blood check' first or omit --read-only-store)"
+    let stdout_only = std.sys.Output { status: .Code { code: 2 }, stdout: r#"{"ok":false,"error":"parse","message":"bad"}"#, stderr: "" }
+    assert impact_compiler_error("map", stdout_only) == "blood map failed: {\"ok\":false,\"error\":\"parse\",\"message\":\"bad\"}"
+    let empty_out = std.sys.Output { status: .Code { code: 2 }, stdout: "", stderr: "" }
+    assert impact_compiler_error("map", empty_out) == "blood map failed: no compiler diagnostic"
+}

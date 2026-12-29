@@ -607,6 +607,7 @@ priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
     let state = ImpactState {
         limit: impact_effective_limit(opts.limit),
         depth: 1,
+        read_only_store: opts.read_only_store,
         first_edges: scope_edges,
     }
     impact_mark_targets(targets, mut state)

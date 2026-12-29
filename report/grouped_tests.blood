@@ -382,4 +382,11 @@ test "review coverage includes nonignored untracked source and manifest evidence
         Cli { command: "review", root: "project", revision: "HEAD", gate: "warning", staged: true }, [], true)
     assert staged.coverage.notes[0].contains("lexical")
     assert staged.coverage.notes[0].contains("H017")
+    assert !staged.coverage.read_only_store
+
+    let ro_opts = Cli { command: "check", root: "project", read_only_store: true }
+    let ro = build_grouped_report(ro_opts, [], false)
+    assert ro.coverage.read_only_store
+    assert ro.coverage.notes.contains("read-only Blood store")
+    assert render_grouped(ro_opts, [], "grouped", false).contains("; read-only Blood store")
 }

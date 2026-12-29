@@ -254,3 +254,37 @@ test "CLI H015 self-audit planning respects old enablement and CLI filters" {
     let .Ok(explicit_rules) = comparison_rules(all, explicit, false) else { assert false; return }
     assert explicit_rules.contains("H015")
 }
+
+test "CLI accepts --read-only-store on scan and query commands only" {
+    let allowed: Vec<Vec<str>> = [
+        ["check", "--read-only-store"],
+        ["review", "--read-only-store"],
+        ["diff", "HEAD", "--read-only-store"],
+        ["impact", "demo.main", "--read-only-store"],
+        ["similar", "demo.main", "--read-only-store"],
+        ["stats", "--read-only-store"],
+        ["hotspots", "--read-only-store"],
+        ["baseline", "create", "--read-only-store"],
+    ]
+    for argv in allowed {
+        let .Ok(opts) = parse_cli(argv) else { assert false; return }
+        assert opts.read_only_store
+    }
+    let .Ok(default_opts) = parse_cli(["check"]) else { assert false; return }
+    assert !default_opts.read_only_store
+
+    let .Err(staged) = parse_cli(["review", "--staged", "--read-only-store"]) else { assert false; return }
+    assert staged.contains("disposable store")
+    let .Err(verified) = parse_cli(["verify", "saved.json", "--read-only-store"]) else { assert false; return }
+    assert verified.contains("scope recorded in FILE")
+    let rejected: Vec<Vec<str>> = [
+        ["init", "--read-only-store"],
+        ["doctor", "--read-only-store"],
+        ["rules", "--read-only-store"],
+        ["explain", "C001", "--read-only-store"],
+    ]
+    for argv in rejected {
+        let .Err(err) = parse_cli(argv) else { assert false; return }
+        assert err == "--read-only-store applies only to scan and query commands"
+    }
+}

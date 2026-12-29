@@ -6,11 +6,12 @@ const EMPTY_LINT_REPORT: str = "{\"schema_version\":1,\"dead\":{\"dead_count\":0
 test "compiler: malformed, partial and skipped reports never pass cleanly" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
         let out: Vec<Finding> = []
-        assert decode_reports(".", EMPTY_MAP_REPORT, EMPTY_LINT_REPORT, CompilerMode {}, mut out) == ""
-        assert decode_reports(".", "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut out) != ""
-        assert decode_reports(".", EMPTY_MAP_REPORT, "not json", CompilerMode {}, mut out) != ""
-        assert decode_reports(".", "{\"outline\":[],\"cycles\":[],\"skipped\":1,\"deps\":[]}", EMPTY_LINT_REPORT, CompilerMode {}, mut out) != ""
-        assert decode_reports(".", EMPTY_MAP_REPORT, "{\"schema_version\":1,\"dead\":{\"dead_count\":1,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}", CompilerMode {}, mut out) != ""
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", EMPTY_MAP_REPORT, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
+        assert decode_reports_graph(".", "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
+        assert decode_reports_graph(".", EMPTY_MAP_REPORT, "not json", CompilerMode {}, mut out, mut evidence) != ""
+        assert decode_reports_graph(".", "{\"outline\":[],\"cycles\":[],\"skipped\":1,\"deps\":[]}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
+        assert decode_reports_graph(".", EMPTY_MAP_REPORT, "{\"schema_version\":1,\"dead\":{\"dead_count\":1,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}", CompilerMode {}, mut out, mut evidence) != ""
         assert out.len() == 0
     }
 }
@@ -42,7 +43,8 @@ test "compiler: cycles, measured definitions and single-callee wrappers" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
         let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"
         let out: Vec<Finding> = []
-        assert decode_reports(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out) == ""
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
         assert out[0].rule == "A001" && out[0].symbol == "src/a, src/b"
         assert out[1].rule == "C001" && out[1].actual == 11 && out[1].limit == 10
         assert out[1].line == 0
@@ -65,7 +67,8 @@ test "compiler: explicit public signature count excludes default and private def
             defs.push(item.replace("pub const", "priv const"))
             let graph = EMPTY_MAP_REPORT.replace("\"outline\":[]", "\"outline\":[${std.text.join(defs, ",")}]")
             let out: Vec<Finding> = []
-            assert decode_reports(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out) == ""
+            let evidence = CompilerGraph {}
+            assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
             let metric = out[out.len() - 1]
             assert metric.rule == "M004" && metric.symbol == "demo"
             assert metric.actual == n && metric.limit == 50
@@ -77,10 +80,11 @@ test "compiler: library exports and their private helpers are not dead" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
         let lint = "{\"schema_version\":1,\"dead\":{\"dead_count\":3,\"dead\":[{\"name\":\"api\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"api\",\"sharers\":0},{\"name\":\"helper\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:helper\",\"sharers\":1},{\"name\":\"unused\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:unused\",\"sharers\":0}],\"test_only_count\":1,\"test_only\":[{\"name\":\"test_helper\",\"file\":\"sample.blood\",\"line\":7,\"binding\":\"~priv:sample.blood:test_helper\",\"sharers\":0}]}}"
         let out: Vec<Finding> = []
-        assert decode_reports(".", EMPTY_MAP_REPORT, lint, CompilerMode {}, mut out) == ""
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", EMPTY_MAP_REPORT, lint, CompilerMode {}, mut out, mut evidence) == ""
         assert out.len() == 1 && out[0].rule == "D001" && out[0].symbol == "unused"
         std.sys.Fs.write(".//package.blood", std.bytes.of_str("Package { entry: \"sample.main\" }"))?
-        assert decode_reports(".", EMPTY_MAP_REPORT, lint, CompilerMode {}, mut out) == ""
+        assert decode_reports_graph(".", EMPTY_MAP_REPORT, lint, CompilerMode {}, mut out, mut evidence) == ""
         assert out.len() == 5 && out[4].rule == "D002"
     }
 }
@@ -147,4 +151,92 @@ test "compiler: lint output is usable on success or findings with a report" {
     assert !lint_usable(std.sys.Output { status: .Code { code: 2 }, stdout: report.clone(), stderr: "" })
     assert !lint_usable(std.sys.Output { status: .Signal { number: 9 }, stdout: report.clone(), stderr: "" })
     assert !lint_usable(std.sys.Output { status: .Unknown, stdout: report.clone(), stderr: "" })
+    let refused = r#"{"route":"query-v2","ok":false,"error":"host_refused","message":"--read-only-store checkout differs from the accepted head"}"#
+    assert !lint_usable(std.sys.Output { status: .Code { code: 1 }, stdout: refused, stderr: "" })
+}
+
+test "compiler: read-only-store flag never applies to isolated or previous stores" {
+    let live = compiler_compare_command("/repo", ["map"],
+        CompilerMode { executable: "/opt/blood/bin/blood", search_path: "/usr/bin", compare: true, read_only_store: true })
+    assert live.args[0] == "--json" && live.args[1] == "--read-only-store" && live.args[2] == "--frozen"
+    let isolated = compiler_compare_command("/tmp/urubu-staged/source", ["map"],
+        CompilerMode { executable: "/opt/blood/bin/blood", search_path: "/usr/bin", compare: true, isolated: true, read_only_store: true })
+    assert !isolated.args.contains("--read-only-store")
+    let previous = compiler_compare_command("/tmp/urubu-history/source", ["lint"],
+        CompilerMode { executable: "/opt/blood/bin/blood", search_path: "/usr/bin", previous: true, read_only_store: true })
+    assert !previous.args.contains("--read-only-store")
+}
+
+test "compiler: host_refused, workspace_refused and no_store JSON decode to actionable read-only-store error" {
+    let refused = r#"{"route":"query-v2","ok":false,"error":"host_refused","message":"--read-only-store checkout differs from the accepted head"}"#
+    let msg = compiler_error("lint", std.sys.Output { status: .Code { code: 1 }, stdout: refused, stderr: "" })
+    assert msg == "blood lint refused --read-only-store: --read-only-store checkout differs from the accepted head (run 'blood check' first or omit --read-only-store)"
+    let no_store = r#"{"ok":false,"error":"no_store","message":"no workspace store found"}"#
+    let missing = compiler_error("map", std.sys.Output { status: .Code { code: 2 }, stdout: no_store, stderr: "" })
+    assert missing == "blood map refused --read-only-store: no workspace store found (run 'blood check' first or omit --read-only-store)"
+    let ws_refused = r#"{"ok":false,"error":"workspace_refused","message":"workspace head moved"}"#
+    let ws_err = compiler_error("lint", std.sys.Output { status: .Code { code: 1 }, stdout: "", stderr: ws_refused })
+    assert ws_err == "blood lint refused --read-only-store: workspace head moved (run 'blood check' first or omit --read-only-store)"
+    let empty_msg = r#"{"ok":false,"error":"host_refused","message":""}"#
+    assert compiler_error("lint", std.sys.Output { status: .Code { code: 1 }, stdout: empty_msg, stderr: "" }).contains("refused --read-only-store: host_refused")
+    let bad = compiler_error("lint", std.sys.Output { status: .Code { code: 1 }, stdout: "host_refused not json", stderr: "boom" })
+    assert bad == "blood lint failed: boom"
+    let other = compiler_error("lint", std.sys.Output { status: .Code { code: 1 }, stdout: r#"{"ok":false,"error":"parse","message":"bad"}"#, stderr: "syntax" })
+    assert other == "blood lint failed: syntax"
+}
+
+test "compiler: cache_path_key normalizes ./ and backslash paths so caches hit" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/norm")?
+        std.sys.write_text("/norm/a.blood", "fn alpha() -> i64 { 1 }\n")?
+        let lines: Map<str, Map<str, u64>> = Map.new()
+        let texts: Map<str, str> = Map.new()
+        let loaded = cached_outline_lines("/norm", "./a.blood", mut lines, mut texts, true)
+        assert loaded.lookup("alpha") == .Some(1)
+        assert lines.contains("a.blood") && texts.contains("a.blood")
+        let policy = match parse_policy("", PolicyOptions {}) { .Ok(p) => p, .Err(_) => { assert false; return } }
+        let out: Vec<Finding> = []
+        assert analyze_sources_cached("/norm", policy, mut texts, mut out) == ""
+        assert texts.is_empty()
+        assert cache_path_key("sub\\file.blood") == "sub/file.blood"
+        assert cache_path_key("./sub/file.blood") == "sub/file.blood"
+    }
+}
+
+test "compiler: analyze_outline_cached reuses line and text caches and matches uncached output" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proj")?
+        std.sys.write_text("/proj/a.blood", "fn first() -> i64 { 1 }\nfn second() -> i64 { 2 }\n")?
+        std.sys.write_text("/proj/b.blood", "fn middle() -> i64 { 3 }\n")?
+        // Non-contiguous outline rows across a.blood -> b.blood -> a.blood.
+        let outline = Outline {
+            outline: [
+                Definition { name: "p.first", file: "a.blood", module: ".", sig: "fn first()", kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false },
+                Definition { name: "p.middle", file: "b.blood", module: ".", sig: "fn middle()", kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false },
+                Definition { name: "p.second", file: "a.blood", module: ".", sig: "fn second()", kind: "fn", cc: 1, exprs: 1, callers: 0, callees: 0, wrapper: false },
+            ],
+            deps: [],
+            cycles: [],
+            skipped: 0,
+        }
+        let uncached: Vec<Finding> = []
+        let fresh_lines: Map<str, Map<str, u64>> = Map.new()
+        let fresh_texts: Map<str, str> = Map.new()
+        assert analyze_outline_cached("/proj", outline, mut fresh_lines, mut fresh_texts, false, mut uncached) == ""
+        assert fresh_texts.is_empty()
+        let cached: Vec<Finding> = []
+        let line_cache: Map<str, Map<str, u64>> = Map.new()
+        let text_cache: Map<str, str> = Map.new()
+        assert analyze_outline_cached("/proj", outline, mut line_cache, mut text_cache, true, mut cached) == ""
+        assert std.json.encode(cached) == std.json.encode(uncached)
+        assert line_cache.contains("a.blood") && line_cache.contains("b.blood")
+        assert text_cache.contains("a.blood") && text_cache.contains("b.blood")
+        let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+        let src_cached: Vec<Finding> = []
+        let src_uncached: Vec<Finding> = []
+        assert analyze_sources_cached("/proj", policy, mut text_cache, mut src_cached) == ""
+        assert text_cache.is_empty()
+        assert analyze_sources("/proj", policy, mut src_uncached) == ""
+        assert std.json.encode(src_cached) == std.json.encode(src_uncached)
+    }
 }

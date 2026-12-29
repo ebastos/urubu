@@ -393,6 +393,7 @@ fn cli_selected(opts: Cli, policy: Policy, config_path: str, config_text: str, b
 
 fn verify_scope_cli_problem(opts: Cli) -> str {
     if opts.staged { return "verify does not support --staged; the saved review already pins its scope" }
+    if opts.read_only_store { return "verify uses the scope recorded in FILE; --read-only-store is not supported" }
     if opts.save != "" { return "verify does not save snapshots; use review --save FILE" }
     if opts.base != "" { return "verify uses the base pinned in FILE; --base is not supported" }
     if opts.revision != "" { return "verify uses the base pinned in FILE; --changed-since is not supported" }

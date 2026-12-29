@@ -106,7 +106,8 @@ truncated run does not claim to have found every clone.
   unreadable source. Diagnostics go to stderr and stdout stays empty.
 - Compiler `map --outline --deps` and `lint --dead` output must validate exactly
   as they do for ordinary scans. A failed or partial compiler report is not a
-  clean result.
+  clean result. Pass `--read-only-store` to forward Blood's flag and fail
+  closed with exit 2 if the store is missing or stale.
 - A targeted production function must have exactly one compiler definition.
   Functions in test files (`tests/` directories, `*_tests.blood`,
   `*_test.blood`, `*_spec.blood`, or `tests.blood`) are matched lexically
