@@ -4,6 +4,11 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.4.3 — 2026-12-29
+
+### Documentation
+- Update the bundled agent skill (`.agents/skills/urubu/SKILL.md`) for `0.4.x`: document `--read-only-store`, effect-boundary rules (`A008`, `C008`, `H011`, `std.sys.Host` subsumption), non-function `impact` targets and `--changed-since` removals, `v2` cached review snapshots (`--save` working-tree-only note), and post-refactor `urubu review` verification when fixing pre-existing `check`/`hotspots` findings.
+
 ## v0.4.2 — 2026-12-29
 
 ### Bug fixes
