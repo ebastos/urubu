@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.5.0 — 2026-12-30
+
 ### Toolchain
 - Target Blood **0.0.27** in CI, release workflows, documentation and site scan metadata. Urubu's source and compiler JSON adapters need no migration: `blood rewrite --to 0.0.27 --from 0.0.26` reports no changes, and `blood check`, `blood lint`, `blood test` and the integration suites pass on 0.0.27.
 - Document and test that H012 compares both `requires` and `ensures` clauses from compiler signatures.
