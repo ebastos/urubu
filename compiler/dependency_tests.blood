@@ -35,7 +35,7 @@ test "D006: default source includes flat and nested files; explicit src narrows 
     let flat = dep_definition("lib", "helper.number")
     flat.file = "lib/api.blood"
     flat.module = "lib"
-    let graph = Outline { outline: [dep_definition("app", "demo.main"), flat], skipped: 0, cycles: [], deps: [] }
+    let graph = Outline { outline: [dep_definition("app", "demo.main"), flat], skipped: 0, deps_total: 0, cycles: [], deps: [] }
     assert dep_symbols(app, lib, graph).len() == 2
     assert dep_symbols(app, narrow, graph).is_empty()
 }
@@ -59,7 +59,7 @@ priv fn dep_definition(pkg: str, name: str) -> Definition {
 test "D006: per-owner edges, namespace disagreement and missing evidence" {
     let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
     let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
-    let graph = Outline { outline: [dep_definition("app", "demo.main")], skipped: 0, cycles: [], deps: [] }
+    let graph = Outline { outline: [dep_definition("app", "demo.main")], skipped: 0, deps_total: 0, cycles: [], deps: [] }
     assert dep_symbols(app, lib, graph).is_empty()
     graph.outline.push(dep_definition("lib", "helper.number"))
     graph.deps.push(ModuleEdge { from: "other/src", to: "lib/src", count: 1 })
@@ -122,7 +122,7 @@ test "D006: dep_list_match stops on a match or a non-Dep entry and otherwise con
 test "D006: dep_eligible requires an app owner, a disjoint plain library and no module edge" {
     let .Some(lib) = dep_package("lib", DEP_LIB) else { assert false; return }
     let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
-    let graph = Outline { outline: [], skipped: 0, cycles: [], deps: [] }
+    let graph = Outline { outline: [], skipped: 0, deps_total: 0, cycles: [], deps: [] }
     assert dep_eligible(app, lib, graph)
     assert !dep_eligible(lib, lib, graph)
     assert !dep_eligible(app, app, graph)
@@ -206,7 +206,7 @@ test "D006: workspace scan reports one unused member dependency and skips duplic
         assert unused.len() == 1 && unused[0].symbol == "helper"
         assert unused[0].path == "app/package.blood" && unused[0].line == 2
         let graph = Outline { outline: [dep_definition("app", "demo.main"), dep_definition("lib", "helper.number")],
-            skipped: 0, cycles: [], deps: [] }
+            skipped: 0, deps_total: 0, cycles: [], deps: [] }
         let direct: Vec<Finding> = []
         assert dependency_findings(dir.path(), graph, CompilerMode { dependencies: true }, mut direct) == ""
         assert direct.len() == 1 && direct[0].symbol == "helper"

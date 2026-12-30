@@ -1,6 +1,6 @@
 # Urubu 0.4.3 rule guide
 
-`urubu rules` lists the 53 implemented checks. Numeric limits below are
+`urubu rules` lists the 54 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
@@ -34,7 +34,7 @@ rows are measurements, not violations, and never reach the findings gate.
 | D005 | Explicitly public executable function is dead or reached only by tests. | Verify intended callers and contracts. |
 | D006 | No observed use of a direct local workspace dependency. | Review the manifest and potential implicit uses before removal. |
 
-Blood 0.0.26 can report an entire library as test-only because its consumers
+Blood can report an entire library as test-only because its consumers
 are outside the project. Urubu deliberately favors missing an unused export
 over falsely recommending removal. It finds the nearest package manifest
 and checks for an explicit entry. It does not infer external use from a
@@ -140,7 +140,8 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H012 | An explicitly public function signature changed. | Parameters, `mut`/`move` ownership, result, generics and contract clauses; formatting-only edits are ignored. |
 | H013 | A `needs` or `fails` set is a strict superset of its prior set. | Public and private functions, matched by path and qualified name with Git rename mapping. Replacement or narrowing is not widening. |
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
-| H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated. |
+| H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated (H018). |
+| H018 | Effective dependency or grant authority grew. | `Dep.caps` omitted/empty grants none; test authority is `deps` union `test_deps`. Tracks `allow_ffi` and `allow_callbacks` on dependencies and root grants. Removing, narrowing, reordering, source/via-only changes and `Ffi` declarations are not findings. |
 | H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions, boundaries and effect boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
@@ -151,7 +152,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 Use `hotspots` for churn and `diff REV --select H006,H007` for growth
 findings, or enable them in configuration. A normal check does not require
 Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
-H009, H010, H011, H012, H013, H014, H015, H016 or H017 with a revision. H002 measures
+H009, H010, H011, H012, H013, H014, H015, H016, H017 or H018 with a revision. H002 measures
 max(group size minus one, zero), not a count of R001 messages. H001 skips added
 and ambiguous symbols rather than assuming zero prior complexity. H008 requires
 a prior outline definition in an explicit executable and absence from both the
@@ -169,7 +170,7 @@ services), canonicalizes cycle membership and never reports absolute or
 parent-traversing paths. H010 and H016 use the same source inventory as H002; H016 is an
 informational heuristic. H012/H013/H014 reuse the validated compiler
 inventories captured once for the scan and once for the historical tree;
-H017 reads both manifests without requiring compiler evidence. These checks
+H017 and H018 read both manifests without requiring compiler evidence. These checks
 do not infer semantic equivalence. See [contract checks](contracts.md) for
 matching, capability and precondition details.
 
@@ -208,14 +209,14 @@ and an 8 MiB Git listing. H002 alone does not validate historical types.
 H011 retains only graph data from reports that passed the same validation as
 ordinary findings; skipped or malformed reports are an analysis error.
 H012-H014 require valid compiler reports for both revisions and share the
-same validated reports as the scan; H017 requires only the two manifests.
+same validated reports as the scan; H017 and H018 require only the two manifests.
 H012-H014 do not infer semantics from failed or partial evidence. Unsupported
 evidence is an analysis error, not a clean result.
 
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003 and H008-H017 family as `diff --compare`) against one base
+rules (the same H001-H003 and H008-H018 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
@@ -279,7 +280,7 @@ complete result.
 
 Historical findings carry structured `before`/`after` values where meaningful:
 H001/H009 complexity endpoints, H002/H010 redundant-copy counts, H006/H007
-line/export counts, plus state transitions for H003/H008/H016. H012-H017 keep
+line/export counts, plus state transitions for H003/H008/H016. H012-H018 keep
 their identifiers, regression markers, provenance and rule guidance in the
 grouped model. H010 and H016 also expose related clone locations; D003 exposes
 dead-chain member locations and R001-R004 expose clone origins. See

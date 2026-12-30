@@ -1,6 +1,6 @@
 # Historical contract checks
 
-H012, H013, H014 and H017 compare the current tree with one Git revision.
+H012, H013, H014, H017 and H018 compare the current tree with one Git revision.
 They are historical checks: request them with `diff REV --compare`,
 `--changed-since REV --compare`, or an explicit `--select` containing one of
 these IDs. Selecting the `H` family alone does not build a historical tree.
@@ -13,16 +13,18 @@ H001/H003: nonzero compiler failures, skipped definitions, truncated
 dependency graphs, missing fields and inconsistent dead counts fail the
 comparison. These are the same reports captured once for the current scan and
 once for the historical tree, shared with the other compiler-backed checks;
-they are not collected again for contract rules. H017 needs no compiler
-report. A failed contract comparison is exit 2, never a clean result.
+they are not collected again for contract rules. H017 and H018 need no
+compiler report. A failed contract comparison is exit 2, never a clean result.
 
 Historical source comes from the same private Git snapshot and isolated
 compiler store as the other comparison checks. Urubu does not check out the
 revision, run the target, or trust compiler terminal text. H017 reads tracked
-`package.blood` files from both snapshots without requiring a historical
+`package.blood` files and H018 reads tracked `package.blood` and
+`workspace.blood` files from both snapshots without requiring a historical
 compiler. Manifest syntax is checked by a top-level field parser, and by the
-compiler when a compiler report is collected for another rule; nested
-`Dep.caps` and workspace grants are not interpreted.
+compiler when a compiler report is collected for another rule. H017
+interprets only top-level `caps`/`test_caps`; H018 interprets nested
+`Dep`/`Grant` authority.
 
 The v1 Finding shape is unchanged. `actual` is the number of reported
 signature changes, added set entries or added capability groups, and `limit`
@@ -38,7 +40,7 @@ sequences, not raw source text.
 * H012 matches public functions by qualified name across the project, so a
   function that moves to another file is still the same API. It compares
   parameter names, types and `mut`/`move` ownership, result type, generics,
-  and `requires`/contract clauses. `needs`/`fails` belong to H013.
+  and `requires`/`ensures` contract clauses. `needs`/`fails` belong to H013.
 * H013 matches functions by tracked path and qualified name, mapping detected
   Git renames. A move without a detected rename is not guessed to be the same
   function. Public and private functions are covered.
@@ -47,15 +49,20 @@ sequences, not raw source text.
   that becomes private is reported.
 * H017 compares the same manifest path in both revisions. Workspace members
   are discovered from the tracked index, not from a glob guess.
+* H018 matches dependency names within `deps`/`test_deps` and grant targets
+  (the last `via` name) within each manifest path, mapping detected manifest
+  renames. Moving a dependency between production and test lists is compared
+  by effective production and test authority, not as a new dependency.
 
 ## Rules
 
 | Rule | Reports | Deliberately not reported |
 | --- | --- | --- |
-| H012 | A changed explicitly public function signature, including `mut`/`move` ownership and `requires`. | Formatting-only edits, `needs`/`fails` edits (H013), added or removed functions (H014 covers removals), and ambiguous names. |
+| H012 | A changed explicitly public function signature, including `mut`/`move` ownership and `requires`/`ensures`. | Formatting-only edits, `needs`/`fails` edits (H013), added or removed functions (H014 covers removals), and ambiguous names. |
 | H013 | A strict superset of a function's `needs` or `fails` set, for public or private functions. | Replacement or narrowing of a set, reordering, absent versus empty sets, and moved functions without a rename match. |
 | H014 | Removal or demotion of an explicit public `fn`, `struct`, `enum`, `const`, `type`/`refined`, `trait`, or `effect` declaration. | Added API, public fields or enum variants (the outline has no separate rows for them), and ambiguous names. |
-| H017 | Added effective package capabilities from `caps`/`test_caps`, including test-only additions. | `Dep.caps`, workspace grants, `allow_ffi`, `ffi`, and dependency capability changes. |
+| H017 | Added effective package capabilities from `caps`/`test_caps`, including test-only additions. | `Dep.caps`, grants, `allow_ffi`, `ffi`, and dependency capability changes (H018). |
+| H018 | Added dependency or grant authority: `Dep.caps`, `Dep.allow_ffi`, `Dep.allow_callbacks`, `Grant.caps`, `Grant.allow_ffi`, or `Grant.allow_callbacks`, including test-only dependency additions. | Removed, narrowed or reordered authority; source/via changes without authority growth; package `caps`/`test_caps` (H017); new dependencies with no authority; `Ffi` declarations. |
 
 ### Manifest capability semantics
 
@@ -69,13 +76,30 @@ capabilities` because the compiler has no finite list for that transition.
 production access and is reported; moving it the other way does not change
 test authority and is not reported. Repeated entries are a set.
 
+### Dependency and grant authority semantics
+
+`Dep.caps` is a hard grant: omitting it or writing `[]` grants no host
+capabilities (default-deny), unlike package `caps`. Adding a capability to a
+dependency is therefore reported, while removing one is narrowing and is not.
+Production authority comes from `deps`; test authority is the union of `deps`
+and `test_deps`. Moving a capability from `test_deps` to `deps` widens
+production access and is reported; moving it the other way is not. Repeated
+entries are sets.
+
+`allow_ffi` and `allow_callbacks` are tracked alongside caps. A new dependency
+with no caps, FFI or callbacks has no authority delta and is not reported. A
+new `Grant` or dependency with caps/FFI/callbacks is reported. Grants are
+keyed by their target (last name in `via`); changing `via` or `source` without
+adding authority is not a finding. Malformed known fields, duplicate
+dependency names, a dependency in both `deps` and `test_deps`, duplicate grant
+targets, and invalid capability or string lists fail the comparison instead
+of being ignored.
+
 ### Preconditions and postconditions
 
-Blood 0.0.26 emits `requires` in compiler signatures, and H012 includes it.
-`ensures` is rejected as `not_built_yet` by this compiler, so there is no
-reliable postcondition evidence to compare. If a future compiler emits
-`ensures`, the same canonical signature comparison retains it; H012 does not
-attempt to prove logical weakening or strengthening.
+Blood 0.0.27 emits `requires` and `ensures` in compiler signatures, and H012
+includes both in the canonical signature comparison. H012 reports a changed
+postcondition but does not attempt to prove logical weakening or strengthening.
 
 ## Limits
 
@@ -83,7 +107,9 @@ These checks compare declarations, not semantic compatibility or downstream
 call sites. H012 can report a parameter rename even though Blood calls are
 positional; that is intentional signature visibility, not a claim that the
 source is broken. H013 does not infer effects that the compiler omitted.
-H014 cannot see public fields or variants separately, and H017 does not
-evaluate dependency grant chains. As with H001-H003, a comparison refuses
-unsupported historical manifests, symlinks, remote dependencies and
-toolchain overrides; see [comparison limits](rules.md#comparison-limits).
+H014 cannot see public fields or variants separately, H017 does not
+evaluate dependency or grant authority, and H018 does not resolve grant
+chains or prove that declared authority is reachable. As with H001-H003, a
+comparison refuses unsupported historical manifests, symlinks, remote
+dependencies and toolchain overrides; see [comparison
+limits](rules.md#comparison-limits).

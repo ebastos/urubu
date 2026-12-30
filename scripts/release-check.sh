@@ -118,6 +118,7 @@ echo "==> 3/7 Self-health architecture and effect boundary check"
 echo "==> 4/7 Integration test suites"
 bash tests/integration.sh
 bash tests/advanced.sh
+bash tests/authority.sh
 bash tests/impact.sh
 bash tests/similar.sh
 

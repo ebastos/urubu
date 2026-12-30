@@ -50,8 +50,7 @@ refactoring recommendation. It never runs the target application or its tests.
   Matched test-file definitions retain their `file`, `kind`, `module` and `sig`
   so test-only non-functions also default to `--kind all` and use file-qualified
   operands when private. Both compiler probes pass `--all`; without it Blood
-  0.0.26 may return a truncated grouped index instead of an array for a large
-  result. A grouped or otherwise malformed inventory is an error, not an empty
+  may return a truncated grouped index instead of an array for a large result. A grouped or otherwise malformed inventory is an error, not an empty
   set. Files that contain no test blocks are not in this inventory, so private
   helpers in those files are not specially indexed.
 * Callers are classified as `test_only` when the compiler reports a test

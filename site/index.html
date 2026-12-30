@@ -47,10 +47,10 @@
             Review staged changes or the working tree. Trace callers, find similar code and verify a fix
             against a saved working-tree review. Urubu never runs your app or its tests.
           </p>
-          <p class="note">Urubu 0.4.3 · requires Blood 0.0.26 (and Git 2.45+ for historical comparisons).</p>
+          <p class="note">Urubu 0.4.3 · requires Blood 0.0.27 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
-            <span class="chip">rules <strong>53</strong></span>
+            <span class="chip">rules <strong>54</strong></span>
             <span class="chip">reports <strong>grouped · json-v2 · sarif</strong></span>
           </div>
         </div>
@@ -92,7 +92,7 @@ urubu diff HEAD~1 --compare
 urubu hotspots .
 urubu check ../blood-procnet --select D,C001</code></pre>
         </div>
-        <p>Prefer building from source? Clone the repo with Blood 0.0.26 on PATH.</p>
+        <p>Prefer building from source? Clone the repo with Blood 0.0.27 on PATH.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
@@ -166,7 +166,7 @@ blood build -o urubu
         <h2>graphs from real scans</h2>
         <p>
           Urubu measured 39 functions in <code>blood-procnet</code> at commit <code>0c95691</code>
-          and 945 in its own codebase at commit <code>efe4a90</code>. Click any bar to inspect the underlying functions.
+          and 982 in its own codebase at commit <code>c4a4e43</code>. Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
@@ -187,7 +187,7 @@ blood build -o urubu
               <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
               <tbody>
                 <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-                <tr><td>urubu, 945 functions</td><td class="num">639</td><td class="num">294</td><td class="num">10</td><td class="num">2</td><td class="num">0</td><td class="num">0</td></tr>
+                <tr><td>urubu, 982 functions</td><td class="num">661</td><td class="num">308</td><td class="num">11</td><td class="num">2</td><td class="num">0</td><td class="num">0</td></tr>
               </tbody>
             </table>
           </div>
@@ -195,25 +195,25 @@ blood build -o urubu
 
         <h3>findings by family</h3>
         <p>
-          Urubu reported 163 warnings in its own code.
-          Complexity rules accounted for 163 of the 163 findings.
+          Urubu reported 170 warnings in its own code.
+          Complexity rules accounted for 170 of the 170 findings.
         </p>
         <div class="tabs" role="tablist" aria-label="Finding scan source">
           <button type="button" role="tab" data-family-scan="urubu" aria-selected="true">urubu itself</button>
           <button type="button" role="tab" data-family-scan="procnet" aria-selected="false">blood-procnet</button>
         </div>
         <div class="chart" id="family-chart"></div>
-        <p class="readout" id="family-readout">163 findings from urubu check. Select a family.</p>
+        <p class="readout" id="family-readout">170 findings from urubu check. Select a family.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
           <table>
-            <caption>urubu check . on 29 December 2026</caption>
+            <caption>urubu check . on 30 December 2026</caption>
             <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
             <tbody>
-              <tr><td>C006 expression count</td><td class="num">82</td></tr>
-              <tr><td>C007 branch count</td><td class="num">45</td></tr>
-              <tr><td>C002 cognitive complexity</td><td class="num">13</td></tr>
-              <tr><td>C001 cyclomatic complexity</td><td class="num">12</td></tr>
-              <tr><td>C005 parameter count</td><td class="num">10</td></tr>
+              <tr><td>C006 expression count</td><td class="num">87</td></tr>
+              <tr><td>C007 branch count</td><td class="num">47</td></tr>
+              <tr><td>C001 cyclomatic complexity</td><td class="num">13</td></tr>
+              <tr><td>C002 cognitive complexity</td><td class="num">11</td></tr>
+              <tr><td>C005 parameter count</td><td class="num">11</td></tr>
               <tr><td>C004 function length</td><td class="num">1</td></tr>
             </tbody>
           </table>
@@ -381,7 +381,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
       </section>
 
       <section class="section" id="rules">
-        <h2>53 implemented checks</h2>
+        <h2>54 implemented checks</h2>
         <p>
           Every threshold can be tuned or turned off in <code>urubu.json</code>. Equal to the limit passes, and any
           rule or family can be selected or ignored from the CLI. A finding is a review prompt with concrete evidence.
@@ -467,6 +467,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="H"><span class="id">H015</span><p>New reasoned <code>urubu:ignore</code> directive or relaxed policy, exclusion, architecture boundary or effect boundary. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H016</span><p>Previously identical routines diverged while retaining at least 70% five-token Dice similarity. Does not fail warning or error gates. Use <code>--fail-on info</code> to gate it. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H017</span><p>Effective package <code>caps</code> or <code>test_caps</code> authority grew. H017 reads both manifests separately from the source index and needs no compiler evidence. Omitted <code>caps</code> is unrestricted and omitted <code>test_caps</code> adds none. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H018</span><p>Effective dependency or grant authority grew: <code>Dep.caps</code>, <code>Dep.allow_ffi</code>, <code>Dep.allow_callbacks</code>, <code>Grant.caps</code>, <code>Grant.allow_ffi</code> or <code>Grant.allow_callbacks</code>. Reads package and workspace manifests directly without compiler evidence. Omitted <code>Dep.caps</code> grants none. Runs in review and historical comparisons.</p></article>
         </div>
       </section>
 
@@ -621,7 +622,7 @@ urubu diff "$base" --compare</code></pre>
           <li><strong>Reports include local code metadata.</strong> JSON, grouped, SARIF and HTML outputs can contain file paths, symbol names and comment text. Review them before sharing externally.</li>
         </ul>
         <p>
-          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">53-rule guide</a>,
+          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">54-rule guide</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/effects.md">effect boundaries</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/grouped.md">grouped report contract</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/staged.md">staged review scope</a> and
@@ -631,7 +632,7 @@ urubu diff "$base" --compare</code></pre>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.4.3 · scans from commit efe4a90 · 29 December 2026</span>
+      <span>Urubu 0.4.3 · scans from commit c4a4e43 · 30 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·

@@ -1,0 +1,131 @@
+namespace urubu
+
+struct AuthorityDelta {
+    caps: Vec<str> = []
+    allow_ffi: bool = false
+    callbacks: Vec<str> = []
+}
+
+struct DepAuthorityDelta {
+    production: AuthorityDelta = AuthorityDelta {}
+    test_auth: AuthorityDelta = AuthorityDelta {}
+}
+
+priv fn contract_authority_union(left: Authority, right: Authority) -> Authority {
+    let out = Authority {}
+    out.caps = contract_set_union(left.caps, right.caps)
+    out.allow_ffi = left.allow_ffi || right.allow_ffi
+    out.callbacks = contract_set_union(left.callbacks, right.callbacks)
+    out
+}
+
+priv fn contract_authority_delta(old: Authority, new: Authority) -> AuthorityDelta {
+    let delta = AuthorityDelta {}
+    delta.caps = contract_added(old.caps, new.caps)
+    if !old.allow_ffi && new.allow_ffi { delta.allow_ffi = true }
+    delta.callbacks = contract_added(old.callbacks, new.callbacks)
+    delta
+}
+
+priv fn contract_added_excluding(old: Set<str>, new: Set<str>, excluded: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in contract_added(old, new) {
+        if !excluded.contains(entry) { out.push(entry.clone()) }
+    }
+    out
+}
+
+fn contract_authority_dep_delta(old: DepAuthority, new: DepAuthority) -> DepAuthorityDelta {
+    let delta = DepAuthorityDelta {}
+    delta.production = contract_authority_delta(old.production, new.production)
+    let old_test = contract_authority_union(old.production, old.test_auth)
+    let new_test = contract_authority_union(new.production, new.test_auth)
+    delta.test_auth.caps = contract_added_excluding(old_test.caps, new_test.caps, delta.production.caps)
+    delta.test_auth.callbacks = contract_added_excluding(old_test.callbacks, new_test.callbacks,
+        delta.production.callbacks)
+    if !old_test.allow_ffi && new_test.allow_ffi && !delta.production.allow_ffi {
+        delta.test_auth.allow_ffi = true
+    }
+    delta
+}
+
+fn contract_authority_grant_delta(old: GrantAuthority, new: GrantAuthority) -> AuthorityDelta {
+    contract_authority_delta(old.authority, new.authority)
+}
+
+priv fn contract_authority_count(delta: AuthorityDelta) -> u64 {
+    let count = delta.caps.len() + delta.callbacks.len()
+    if delta.allow_ffi { count += 1 }
+    count
+}
+
+fn contract_authority_dep_count(delta: DepAuthorityDelta) -> u64 {
+    contract_authority_count(delta.production) + contract_authority_count(delta.test_auth)
+}
+
+priv fn contract_authority_parts(delta: AuthorityDelta, prefix: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    if !delta.caps.is_empty() { parts.push("${prefix}caps: ${std.text.join(delta.caps, ", ")}") }
+    if delta.allow_ffi { parts.push("${prefix}allow_ffi") }
+    if !delta.callbacks.is_empty() {
+        parts.push("${prefix}allow_callbacks: ${std.text.join(delta.callbacks, ", ")}")
+    }
+    parts
+}
+
+fn contract_authority_dep_message(name: str, delta: DepAuthorityDelta) -> str {
+    let parts = contract_authority_parts(delta.production, "production ")
+    for part in contract_authority_parts(delta.test_auth, "test ") { parts.push(part.clone()) }
+    "Dependency `$name` authority added: ${std.text.join(parts, "; ")}."
+}
+
+fn contract_authority_grant_message(target: str, delta: AuthorityDelta) -> str {
+    let parts = contract_authority_parts(delta, "")
+    "Grant for `$target` authority added: ${std.text.join(parts, "; ")}."
+}
+
+priv fn contract_h018_push(path: str, symbol: str, message: str, count: u64, mut out: Vec<Finding>) {
+    out.push(Finding {
+        rule: "H018",
+        path: path.clone(),
+        line: 0,
+        column: 0,
+        symbol: symbol.clone(),
+        message: message.clone(),
+        severity: "warning",
+        actual: count,
+        limit: 0,
+    })
+}
+
+priv fn contract_authority_names<T>(old: Map<str, T>, new: Map<str, T>) -> Vec<str> {
+    let names = Set.new<str>()
+    for name in old.keys_view() { let _ = names.insert(name.clone()) }
+    for name in new.keys_view() { let _ = names.insert(name.clone()) }
+    let out = names.items()
+    out.sort()
+    out
+}
+
+fn contract_h018(paths: Vec<str>, old: ContractInventory, new: ContractInventory, mut out: Vec<Finding>) {
+    for path in paths {
+        let after = new.manifests.lookup(path) ?? continue
+        let before = old.manifests.lookup(path) ?? ManifestModel {}
+        for name in contract_authority_names(before.deps, after.deps) {
+            let old_dep = before.deps.lookup(name) ?? DepAuthority {}
+            let new_dep = after.deps.lookup(name) ?? DepAuthority {}
+            let delta = contract_authority_dep_delta(old_dep, new_dep)
+            let count = contract_authority_dep_count(delta)
+            if count == 0 { continue }
+            contract_h018_push(path, name, contract_authority_dep_message(name, delta), count, mut out)
+        }
+        for target in contract_authority_names(before.grants, after.grants) {
+            let old_grant = before.grants.lookup(target) ?? GrantAuthority {}
+            let new_grant = after.grants.lookup(target) ?? GrantAuthority {}
+            let delta = contract_authority_grant_delta(old_grant, new_grant)
+            let count = contract_authority_count(delta)
+            if count == 0 { continue }
+            contract_h018_push(path, target, contract_authority_grant_message(target, delta), count, mut out)
+        }
+    }
+}

@@ -131,7 +131,7 @@ priv fn regression_rule(rule: str) -> bool {
     match rule {
         "H001" | "H002" | "H003" |
         "H008" | "H009" | "H010" | "H011" | "H012" | "H013" |
-        "H014" | "H015" | "H016" | "H017" => true,
+        "H014" | "H015" | "H016" | "H017" | "H018" => true,
         _ => false,
     }
 }
@@ -408,8 +408,8 @@ priv fn rule_provenance(rule: str) -> Vec<str> {
     // Rule-specific evidence precedes the compiler-backed historical default.
     if rule == "H011" { return ["compiler", "git", "config"] }
     if rule == "H015" { return ["lexical", "git", "config"] }
-    if rule == "H017" { return ["lexical", "git"] }
-    // H001-H003 and H008-H017 are historical regressions. Future rules in
+    if rule == "H017" || rule == "H018" { return ["lexical", "git"] }
+    // H001-H003 and H008-H018 are historical regressions. Future rules in
     // that range must not silently lose Git provenance.
     if rule.starts_with("H") { return ["compiler", "git"] }
     if rule == "A005" || rule == "A008" { return ["compiler", "config"] }
@@ -685,9 +685,9 @@ priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage 
     let tracked_only = report_tracked_only(opts)
     let notes: Vec<str> = []
     if opts.command == "review" && opts.staged {
-        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded. Manifests are excluded only from ordinary lexical indexing; H017 reads them directly.")
+        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded. Manifests are excluded only from ordinary lexical indexing; H017/H018 read them directly.")
     } else if opts.command == "review" {
-        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded from ordinary lexical indexing. H017 reads package manifests directly.")
+        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded from ordinary lexical indexing. H017/H018 read package and workspace manifests directly.")
     } else if tracked_only {
         notes.push("Git scope is limited to tracked paths; untracked files and shallow history may be absent.")
     } else {

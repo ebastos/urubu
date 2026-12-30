@@ -31,7 +31,7 @@ fn dead_graph(nodes: [Unused]) -> DeadGraph {
 }
 
 // Blood returns one bare report for a singleton, an envelope otherwise.
-// In v0.0.26 items follow request order; reply bindings omit private paths.
+// Items follow request order; reply bindings omit private paths.
 priv fn caller_reports(text: str, n: u64, mut items: Vec<CallerReport>) -> str {
     try {
         if n == 1 {

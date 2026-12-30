@@ -94,6 +94,14 @@ test "contract signature: requires clauses participate in H012" {
     assert positive.canonical != nonnegative.canonical
 }
 
+test "contract signature: ensures clauses participate in H012" {
+    let positive = contract_test_signature("pub fn f(x: i64) -> i64 ensures { r => r > 0 }")
+    let stricter = contract_test_signature("pub fn f(x: i64) -> i64 ensures { r => r > 1 }")
+    let formatted = contract_test_signature("pub fn f(x: i64) -> i64 ensures { r=>r>0 }")
+    assert positive.canonical == formatted.canonical
+    assert positive.canonical != stricter.canonical
+}
+
 test "contract H012: formatting only is clean, ownership is a finding" {
   provide { std.sys.MemFs } {
     let old = contract_index([contract_test_definition("a.blood", "demo.f", "fn", "pub fn f(x:i64)->i64")], true)
@@ -192,23 +200,25 @@ test "contract H014: duplicate public identities are ambiguous" {
     assert out.is_empty()
 }
 
-test "contract manifest: top-level caps and test_caps, nested Dep caps ignored" {
+test "contract manifest model separates package caps from dependency authority" {
     let text = r#"Package {
         name: "demo"
         caps: [.Fs, .Stdio] // host caps
         deps: [Dep { name: "other", caps: [.Net] }]
         test_caps: [.Process]
     }"#
-    let .Ok(parsed) = contract_manifest_caps(".", "package.blood", text) else { assert false; return }
+    let .Ok(parsed) = contract_manifest_model("package.blood", text) else { assert false; return }
     assert parsed.name == "demo"
     assert !parsed.caps_all && parsed.caps.len() == 2
     assert parsed.caps.contains(".Fs") && parsed.caps.contains(".Stdio")
     assert parsed.test_caps.len() == 1 && parsed.test_caps.contains(".Process")
+    let .Some(dep) = parsed.deps.lookup("other") else { assert false; return }
+    assert dep.production.caps.len() == 1 && dep.production.caps.contains(".Net")
 }
 
-test "contract manifest: omitted caps is unrestricted, explicit empty is none" {
-    let omitted = contract_manifest_caps(".", "package.blood", r#"Package { name: "demo" }"#)
-    let empty = contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [] }"#)
+test "contract manifest model: omitted caps is unrestricted, explicit empty is none" {
+    let omitted = contract_manifest_model("package.blood", r#"Package { name: "demo" }"#)
+    let empty = contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [] }"#)
     let .Ok(all) = omitted else { assert false; return }
     let .Ok(none) = empty else { assert false; return }
     assert all.caps_all && all.caps.is_empty()
@@ -216,78 +226,12 @@ test "contract manifest: omitted caps is unrestricted, explicit empty is none" {
     assert all.test_caps.is_empty() && none.test_caps.is_empty()
 }
 
-test "contract manifest: malformed lists and duplicate fields are evidence errors" {
-    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs] } trailing"#).is_ok()
-    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs], caps: [.Net] }"#).is_err()
-    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs }"#).is_err()
-    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [Fs] }"#).is_err()
-    assert contract_manifest_caps(".", "package.blood", r#"Package { name: "demo", caps: [.Fs .Net] }"#).is_err()
-}
-
-test "contract H017: added caps and test_caps" {
-    let old = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
-    old.caps.insert(".Fs")
-    old.test_caps.insert(".Net")
-    let new = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
-    new.caps.insert(".Fs")
-    new.caps.insert(".Env")
-    new.test_caps.insert(".Net")
-    new.test_caps.insert(".Process")
-    let delta = contract_manifest_delta(.Some(old), new)
-    assert delta.caps.len() == 1 && delta.caps[0] == ".Env"
-    assert delta.test_caps.len() == 1 && delta.test_caps[0] == ".Process"
-    assert contract_manifest_count(delta) == 2
-    assert contract_manifest_message(delta).contains("caps: .Env")
-    assert contract_manifest_message(delta).contains("test_caps: .Process")
-}
-
-test "contract H017: omitted caps is not a gain, removing the restriction is" {
-    let restricted = ManifestCaps { name: "demo", caps: Set.new() }
-    restricted.caps.insert(".Fs")
-    let unrestricted = ManifestCaps { name: "demo", caps_all: true }
-    let narrowed = ManifestCaps { name: "demo", caps: Set.new() }
-    narrowed.caps.insert(".Fs")
-    let gained = contract_manifest_delta(.Some(restricted), unrestricted)
-    assert gained.caps_all && contract_manifest_count(gained) == 1
-    let lost = contract_manifest_delta(.Some(unrestricted.clone()), narrowed)
-    assert contract_manifest_count(lost) == 0
-    let tests = ManifestCaps { name: "demo", caps_all: true, test_caps: Set.new() }
-    tests.test_caps.insert(".Net")
-    assert contract_manifest_count(contract_manifest_delta(.Some(unrestricted), tests)) == 0
-}
-
-test "contract H017: effective test authority avoids duplicate and false additions" {
-    let old = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
-    old.caps.insert(".Fs")
-    old.test_caps.insert(".Net")
-    let moved = ManifestCaps { name: "demo", caps: Set.new() }
-    moved.caps.insert(".Fs")
-    moved.caps.insert(".Net")
-    let delta = contract_manifest_delta(.Some(old.clone()), moved)
-    assert delta.caps.len() == 1 && delta.caps[0] == ".Net"
-    assert delta.test_caps.is_empty() && contract_manifest_count(delta) == 1
-
-    let added = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
-    added.caps.insert(".Fs")
-    added.caps.insert(".Env")
-    added.test_caps.insert(".Net")
-    let both = contract_manifest_delta(.Some(old), added)
-    assert both.caps.len() == 1 && both.caps[0] == ".Env"
-    assert both.test_caps.is_empty()
-}
-
-test "contract H017: a new package compares against no prior authority" {
-    let new = ManifestCaps { name: "demo", caps: Set.new(), test_caps: Set.new() }
-    new.caps.insert(".Fs")
-    new.test_caps.insert(".Net")
-    let delta = contract_manifest_delta(.None, new)
-    assert delta.caps.len() == 1 && delta.caps[0] == ".Fs"
-    assert delta.test_caps.len() == 1 && delta.test_caps[0] == ".Net"
-    assert contract_manifest_count(delta) == 2
-    let all = ManifestCaps { name: "demo", caps_all: true }
-    let unrestricted = contract_manifest_delta(.None, all)
-    assert unrestricted.caps_all && !unrestricted.test_caps_all
-    assert contract_manifest_count(unrestricted) == 1
+test "contract manifest model: malformed lists and duplicate fields are evidence errors" {
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs] } trailing"#).is_ok()
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs], caps: [.Net] }"#).is_err()
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs }"#).is_err()
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [Fs] }"#).is_err()
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs .Net] }"#).is_err()
 }
 
 test "contract comparison: H012 uses captured graph definitions without a compiler query" {

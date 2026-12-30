@@ -1,0 +1,252 @@
+namespace urubu
+
+test "manifest model: parses deps, test_deps and grants; skips source" {
+    let text = r#"Package {
+        name: "demo"
+        deps: [Dep {
+            name: "http"
+            source: .Git { url: "https://example.test/http", path: "pkg/http" }
+            caps: [.Net, .Fs]
+            allow_ffi: true
+            allow_callbacks: ["on_tick"]
+        }]
+        test_deps: [Dep { name: "verify", caps: [.Process] }]
+        grants: [Grant {
+            via: ["http", "tls"]
+            source: .Blood
+            caps: [.Fs]
+            allow_ffi: true
+            allow_callbacks: ["tls_cb"]
+        }]
+    }"#
+    let .Ok(model) = contract_manifest_model("package.blood", text) else { assert false; return }
+    assert model.name == "demo"
+    let .Some(http) = model.deps.lookup("http") else { assert false; return }
+    assert http.production.caps.len() == 2 && http.production.caps.contains(".Net") && http.production.allow_ffi
+    assert http.production.callbacks.len() == 1 && http.production.callbacks.contains("on_tick")
+    let .Some(verify) = model.deps.lookup("verify") else { assert false; return }
+    assert verify.test_auth.caps.len() == 1 && verify.test_auth.caps.contains(".Process")
+    let .Some(tls) = model.grants.lookup("tls") else { assert false; return }
+    assert tls.authority.caps.contains(".Fs") && tls.authority.allow_ffi
+    assert tls.authority.callbacks.contains("tls_cb")
+}
+
+test "manifest model: workspace grants and malformed inputs" {
+    let workspace = r#"Workspace {
+        members: ["app"]
+        grants: [Grant { via: ["mid", "leaf"], source: .Git { url: "https://example.test/leaf" }, caps: [.Fs] }]
+    }"#
+    let .Ok(parsed) = contract_manifest_model("workspace.blood", workspace) else { assert false; return }
+    assert parsed.grants.contains("leaf")
+    let bad = [
+        r#"Package { name: "demo", deps: [Dep { name: "a" }, Dep { name: "a" }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a" }], test_deps: [Dep { name: "a" }] }"#,
+        r#"Package { name: "demo", deps: [Dep { caps: [.Fs] }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a", caps: [Fs] }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a", allow_ffi: maybe }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a", allow_callbacks: ["a" "b"] }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a", allow_callbacks: ["cb"] }] }"#,
+        r#"Package { name: "demo", deps: [Dep { name: "a", via: ["a", "b"] }] }"#,
+        r#"Package { name: "demo", grants: [Grant { source: .Blood, caps: [.Fs] }] }"#,
+        r#"Package { name: "demo", grants: [Grant { via: ["a", "b"], caps: [.Fs] }] }"#,
+        r#"Package { name: "demo", grants: [Grant { via: ["a", "b"], source: .Blood }] }"#,
+        r#"Package { name: "demo", grants: [Grant { via: ["a", "a"], source: .Blood, caps: [.Fs] }] }"#,
+        r#"Package { name: "demo", grants: [Grant { via: ["a", "b"], source: .Blood, allow_callbacks: ["cb"] }] }"#,
+        r#"Package { name: "demo", grants: [Grant { via: ["a", "b"], caps: [.Fs] }, Grant { via: ["c", "b"], caps: [.Net] }] }"#,
+        r#"Other { name: "demo" }"#,
+    ]
+    for text in bad { assert contract_manifest_model("package.blood", text).is_err() }
+    assert contract_manifest_model("package.blood", r#"Workspace { members: ["app"] }"#).is_err()
+    assert contract_manifest_model("not-a-manifest.blood", r#"Package { name: "demo" }"#).is_err()
+}
+
+test "manifest model: rejects duplicate top-level fields" {
+    assert contract_manifest_model("package.blood",
+        r#"Package { name: "demo", deps: [], deps: [] }"#).is_err()
+    assert contract_manifest_model("workspace.blood",
+        r#"Workspace { grants: [], grants: [] }"#).is_err()
+}
+
+test "H018: dependency caps, ffi and callback growth" {
+    let old_http = DepAuthority {}
+    old_http.production.caps.insert(".Net")
+    let old_verify = DepAuthority {}
+    old_verify.test_auth.caps.insert(".Fs")
+    let old_wide = DepAuthority {}
+    old_wide.production.caps.insert(".Fs")
+    old_wide.production.caps.insert(".Net")
+    let old_move = DepAuthority {}
+    old_move.test_auth.caps.insert(".Fs")
+
+    let new_http = DepAuthority {}
+    new_http.production.caps.insert(".Net")
+    new_http.production.caps.insert(".Env")
+    new_http.production.allow_ffi = true
+    new_http.production.callbacks.insert("on_tick")
+    let new_verify = DepAuthority {}
+    new_verify.test_auth.caps.insert(".Fs")
+    new_verify.test_auth.caps.insert(".Process")
+    let narrow = DepAuthority {}
+    narrow.production.caps.insert(".Fs")
+    let promoted = DepAuthority {}
+    promoted.production.caps.insert(".Fs")
+    let added = DepAuthority {}
+    added.production.caps.insert(".Fs")
+    let added_test = DepAuthority {}
+    added_test.test_auth.caps.insert(".Clock")
+
+    let http = contract_authority_dep_delta(old_http, new_http)
+    assert http.production.caps.len() == 1 && http.production.caps[0] == ".Env"
+    assert http.production.allow_ffi && http.production.callbacks.len() == 1
+    assert contract_authority_dep_count(http) == 3
+    assert contract_authority_dep_message("http", http).contains("production caps: .Env")
+    let verify = contract_authority_dep_delta(old_verify, new_verify)
+    assert verify.production.caps.is_empty() && verify.test_auth.caps.len() == 1
+    assert verify.test_auth.caps[0] == ".Process" && contract_authority_dep_count(verify) == 1
+    assert contract_authority_dep_message("verify", verify).contains("test caps: .Process")
+    assert contract_authority_dep_count(contract_authority_dep_delta(old_wide, narrow)) == 0
+    let promoted_delta = contract_authority_dep_delta(old_move, promoted)
+    assert promoted_delta.production.caps.len() == 1 && promoted_delta.test_auth.caps.is_empty()
+    let tls = contract_authority_dep_delta(DepAuthority {}, added)
+    assert tls.production.caps.len() == 1 && tls.production.caps[0] == ".Fs"
+    let opt = contract_authority_dep_delta(DepAuthority {}, added_test)
+    assert opt.production.caps.is_empty() && opt.test_auth.caps.len() == 1
+}
+
+test "H018: production/test moves compare effective authority" {
+    let test_only = DepAuthority {}
+    test_only.test_auth.allow_ffi = true
+    test_only.test_auth.callbacks.insert("cb")
+    let production = DepAuthority {}
+    production.production.allow_ffi = true
+    production.production.callbacks.insert("cb")
+    let promoted = contract_authority_dep_delta(test_only, production)
+    assert promoted.production.allow_ffi && promoted.production.callbacks.len() == 1
+    assert promoted.test_auth.allow_ffi == false && promoted.test_auth.callbacks.is_empty()
+
+    let prod_only = DepAuthority {}
+    prod_only.production.allow_ffi = true
+    prod_only.production.callbacks.insert("cb")
+    let test_moved = DepAuthority {}
+    test_moved.test_auth.allow_ffi = true
+    test_moved.test_auth.callbacks.insert("cb")
+    let demoted = contract_authority_dep_delta(prod_only, test_moved)
+    assert contract_authority_dep_count(demoted) == 0
+}
+
+test "H018: grant growth, new grants and narrowing" {
+    let old_tls = GrantAuthority {}
+    old_tls.authority.caps.insert(".Fs")
+    let old_wide = GrantAuthority {}
+    old_wide.authority.caps.insert(".Fs")
+    old_wide.authority.caps.insert(".Net")
+
+    let new_tls = GrantAuthority {}
+    new_tls.authority.caps.insert(".Fs")
+    new_tls.authority.caps.insert(".Net")
+    new_tls.authority.allow_ffi = true
+    new_tls.authority.callbacks.insert("cb")
+    let narrow = GrantAuthority {}
+    narrow.authority.caps.insert(".Fs")
+    let leaf = GrantAuthority {}
+    leaf.authority.caps.insert(".Clock")
+
+    let tls = contract_authority_grant_delta(old_tls, new_tls)
+    assert tls.caps.len() == 1 && tls.caps[0] == ".Net" && tls.allow_ffi
+    assert tls.callbacks.len() == 1 && tls.callbacks[0] == "cb"
+    assert contract_authority_count(tls) == 3
+    assert contract_authority_grant_message("tls", tls).contains("allow_callbacks: cb")
+    assert contract_authority_count(contract_authority_grant_delta(old_wide, narrow)) == 0
+    let added = contract_authority_grant_delta(GrantAuthority {}, leaf)
+    assert added.caps.len() == 1 && added.caps[0] == ".Clock"
+}
+
+test "H018 comparison: reads package and workspace manifests without compiler evidence" {
+  provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/old")?
+    std.sys.Fs.make_dir_all("/now")?
+    std.sys.write_text("/old/package.blood", r#"Package {
+        name: "demo"
+        deps: [Dep { name: "http", caps: [.Fs] }]
+        grants: [Grant { via: ["mid", "leaf"], source: .Blood, caps: [.Fs] }]
+    }"#)?
+    std.sys.write_text("/now/package.blood", r#"Package {
+        name: "demo"
+        deps: [Dep { name: "http", caps: [.Fs, .Env] }]
+        grants: [Grant { via: ["mid", "leaf"], source: .Blood, caps: [.Fs, .Net] }]
+    }"#)?
+    std.sys.write_text("/old/workspace.blood", r#"Workspace {
+        grants: [Grant { via: ["mid", "tls"], source: .Blood, caps: [.Fs] }]
+    }"#)?
+    std.sys.write_text("/now/workspace.blood", r#"Workspace {
+        grants: [Grant { via: ["mid", "tls"], source: .Blood, caps: [.Fs, .Random] }]
+    }"#)?
+    let scope = ComparisonScope {}
+    scope.tracked.insert("package.blood")
+    scope.tracked.insert("workspace.blood")
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let out: Vec<Finding> = []
+    let target = CompareTarget {
+        root: "/now", previous_root: "/old", config_path: "", policy: policy,
+        rules: ["H018"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut CompilerGraph {}, mut CompilerGraph {}, mut out)
+    assert problem == ""
+    assert out.len() == 3
+    let seen = Set.new<str>()
+    for f in out {
+        assert f.rule == "H018" && f.severity == "warning" && f.limit == 0
+        assert f.actual == 1 && f.line == 0 && f.column == 0
+        let _ = seen.insert("${f.path}:${f.symbol}")
+    }
+    assert seen.contains("package.blood:http") && seen.contains("package.blood:leaf")
+    assert seen.contains("workspace.blood:tls")
+  }
+}
+
+test "H018 comparison: follows manifest renames and skips removed authority" {
+  provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/old/lib")?
+    std.sys.Fs.make_dir_all("/now/renamed")?
+    std.sys.write_text("/old/lib/package.blood", r#"Package {
+        name: "lib"
+        deps: [Dep { name: "http", caps: [.Fs] }]
+    }"#)?
+    std.sys.write_text("/now/renamed/package.blood", r#"Package {
+        name: "lib"
+        deps: [Dep { name: "http", caps: [.Fs] }]
+    }"#)?
+    let scope = ComparisonScope {}
+    scope.tracked.insert("renamed/package.blood")
+    scope.renames.insert("lib/package.blood", "renamed/package.blood")
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let out: Vec<Finding> = []
+    let target = CompareTarget {
+        root: "/now", previous_root: "/old", config_path: "", policy: policy,
+        rules: ["H018"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut CompilerGraph {}, mut CompilerGraph {}, mut out)
+    assert problem == ""
+    assert out.is_empty()
+  }
+}
+
+test "H018 comparison: fails closed on malformed current manifests" {
+  provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/old")?
+    std.sys.Fs.make_dir_all("/now")?
+    std.sys.write_text("/old/package.blood", "Package { name: \"demo\" }")?
+    std.sys.write_text("/now/package.blood", "Package { name: \"demo\", deps: [Dep { name: \"a\", caps: [Fs] }] }")?
+    let scope = ComparisonScope {}
+    scope.tracked.insert("package.blood")
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let out: Vec<Finding> = []
+    let target = CompareTarget {
+        root: "/now", previous_root: "/old", config_path: "", policy: policy,
+        rules: ["H018"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut CompilerGraph {}, mut CompilerGraph {}, mut out)
+    assert problem.contains("current contract evidence unavailable")
+    assert out.is_empty()
+  }
+}

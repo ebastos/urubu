@@ -312,9 +312,9 @@ test "grouped text is compact, escaped and reports omissions" {
     assert text.contains("line one\\nline two")
 }
 
-test "regression classification covers current and future H008-H017 rules" {
+test "regression classification covers current and future H008-H018 rules" {
     for id in ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
-        "H012", "H013", "H014", "H015", "H016", "H017"] {
+        "H012", "H013", "H014", "H015", "H016", "H017", "H018"] {
         assert regression_rule(id)
     }
     for id in ["H004", "H005", "H006", "H007", "C001", "D001"] {
@@ -322,8 +322,8 @@ test "regression classification covers current and future H008-H017 rules" {
     }
 }
 
-test "H012-H017 keep regression, provenance and guidance metadata" {
-    for id in ["H012", "H013", "H014", "H015", "H016", "H017"] {
+test "H012-H018 keep regression, provenance and guidance metadata" {
+    for id in ["H012", "H013", "H014", "H015", "H016", "H017", "H018"] {
         let finding = grouped_fixture(id, "a.blood", 1, 0, "fixture.api", "warning")
         let report = build_grouped_report(Cli {}, [finding], true)
         assert report.total == 1
@@ -338,6 +338,7 @@ test "H012-H017 keep regression, provenance and guidance metadata" {
     assert rule_provenance("H015") == ["lexical", "git", "config"]
     assert rule_provenance("H016") == ["lexical", "git"]
     assert rule_provenance("H017") == ["lexical", "git"]
+    assert rule_provenance("H018") == ["lexical", "git"]
 }
 
 test "historical provenance includes Git and the actual evidence source" {
@@ -355,6 +356,7 @@ test "historical provenance includes Git and the actual evidence source" {
     assert rule_provenance("H015") == ["lexical", "git", "config"]
     assert rule_provenance("H016") == ["lexical", "git"]
     assert rule_provenance("H017") == ["lexical", "git"]
+    assert rule_provenance("H018") == ["lexical", "git"]
 }
 
 test "review scope compares without changed-only filtering" {
@@ -377,11 +379,13 @@ test "review coverage includes nonignored untracked source and manifest evidence
     assert report.coverage.notes[0].contains("untracked")
     assert report.coverage.notes[0].contains("lexical")
     assert report.coverage.notes[0].contains("H017")
+    assert report.coverage.notes[0].contains("H018")
 
     let staged = build_grouped_report(
         Cli { command: "review", root: "project", revision: "HEAD", gate: "warning", staged: true }, [], true)
     assert staged.coverage.notes[0].contains("lexical")
     assert staged.coverage.notes[0].contains("H017")
+    assert staged.coverage.notes[0].contains("H018")
     assert !staged.coverage.read_only_store
 
     let ro_opts = Cli { command: "check", root: "project", read_only_store: true }

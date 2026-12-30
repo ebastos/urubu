@@ -104,7 +104,7 @@ test "M005 metric vetoes visibility, branching, callees, test files and ambiguou
     d.sig = "priv fn calc(x: u64) -> u64"
     provide { std.sys.MemFs } {
         std.sys.write_text("/demo.blood", "namespace demo\npriv fn calc(x: u64) -> u64 { x + 1 }")?
-        let graph = Outline { outline: [d.clone()], deps: [], cycles: [], skipped: 0 }
+        let graph = Outline { outline: [d.clone()], deps: [], deps_total: 0, cycles: [], skipped: 0 }
         let dead = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
         let out: Vec<Finding> = []
         abstraction_candidates("/", graph, dead, mut out)
@@ -122,12 +122,12 @@ priv fn abstraction_def(file: str, name: str) -> Definition {
 
 test "M005 index keeps eligible definitions and vetoes dead, test-only and duplicates" {
     let none = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
-    let empty = abstraction_index(Outline { outline: [], deps: [], cycles: [], skipped: 0 }, none)
+    let empty = abstraction_index(Outline { outline: [], deps: [], deps_total: 0, cycles: [], skipped: 0 }, none)
     assert empty.files.is_empty() && empty.candidates.len() == 0 && empty.veto.is_empty()
     let big = abstraction_def("b.blood", "demo.big")
     big.exprs = 9
     let graph = Outline { outline: [abstraction_def("a.blood", "demo.calc"), big, abstraction_def("c.blood", "demo.dup"),
-        abstraction_def("c.blood", "demo.dup"), abstraction_def("d.blood", "demo.gone")], deps: [], cycles: [], skipped: 0 }
+        abstraction_def("c.blood", "demo.dup"), abstraction_def("d.blood", "demo.gone")], deps: [], deps_total: 0, cycles: [], skipped: 0 }
     let dead = Reachability { dead: [Unused { name: "demo.gone", binding: "", sharers: 0, file: "d.blood", line: 1 }],
         test_only: [], dead_count: 1, test_only_count: 0 }
     let index = abstraction_index(graph, dead)
@@ -140,7 +140,7 @@ test "M005 index keeps eligible definitions and vetoes dead, test-only and dupli
 }
 
 test "M005 file confirms candidates by namespace and visibility" {
-    let graph = Outline { outline: [abstraction_def("a.blood", "demo.calc")], deps: [], cycles: [], skipped: 0 }
+    let graph = Outline { outline: [abstraction_def("a.blood", "demo.calc")], deps: [], deps_total: 0, cycles: [], skipped: 0 }
     let none = Reachability { dead: [], test_only: [], dead_count: 0, test_only_count: 0 }
     let index = abstraction_index(graph, none)
     let out: Vec<Finding> = []

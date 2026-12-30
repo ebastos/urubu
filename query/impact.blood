@@ -153,7 +153,7 @@ priv fn impact_compiler_error(verb: str, out: std.sys.Output) -> str {
     "blood $verb failed: ${impact_error_reason(out)}"
 }
 
-// Blood 0.0.26 writes a JSON error object for a bad show operand.
+// Blood writes a JSON error object for a bad show operand.
 priv fn impact_show_error(target: str, out: std.sys.Output) -> str {
     if compiler_refusal_message("show --callers", out) is .Some(msg) { return msg }
     let failure = (try std.json.decode<ImpactFailure>(out.stdout)).ok()
@@ -176,7 +176,7 @@ priv fn impact_outline(root: str, mode: CompilerMode) -> Result<ImpactGraph, str
         .Ok(move graph)
     } catch {
         std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected a Blood 0.0.26 map --outline report"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected a Blood 0.0.27 map --outline report"),
     }
 }
 
@@ -212,7 +212,7 @@ priv fn impact_test_definitions(root: str, mode: CompilerMode) -> Result<Vec<Imp
         .Ok(impact_non_test_defs(defs))
     } catch {
         std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.26 test inventory"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.27 test inventory"),
     }
 }
 

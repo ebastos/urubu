@@ -50,7 +50,7 @@ directory. Urubu still needs Blood on PATH. Release archives are also on
 
 ## Build and run
 
-Use Blood **0.0.26** on PATH. Git is needed for history and diff commands.
+Use Blood **0.0.27** on PATH. Git is needed for history and diff commands.
 Use Git 2.45 or newer for historical comparisons and the development tests.
 There are no other runtime dependencies. From this repository:
 
@@ -221,7 +221,7 @@ actually got worse, request historical checks explicitly:
 ```sh
 ./urubu diff HEAD~1 --compare
 ./urubu diff HEAD~1 --select H001,H002,H003,H008,H009,H010,H011,H016 --fail-on warning
-./urubu diff HEAD~1 --select H012,H013,H014,H017 --fail-on warning
+./urubu diff HEAD~1 --select H012,H013,H014,H017,H018 --fail-on warning
 ./urubu check . --changed-since HEAD~1 --select H003 --format json
 ```
 
@@ -230,7 +230,9 @@ reports ordinary findings. Selecting H alone does not reconstruct history.
 H003 and H008 can report an unchanged file if its last production caller was
 removed elsewhere. H012/H013/H014 compare compiler-validated public signatures,
 effect/failure sets and public declarations. H017 compares package `caps` and
-`test_caps` without treating an omitted `caps` field as an empty one. See
+`test_caps` without treating an omitted `caps` field as an empty one. H018
+compares dependency and grant `caps`, `allow_ffi` and `allow_callbacks`,
+treating omitted `Dep.caps` as default-deny. See
 [historical contract checks](docs/contracts.md) for matching, ambiguity and
 capability semantics. Use the same policy for both sides. Stage new files to
 include them. When compiler-backed regressions are requested, the live compiler
@@ -240,8 +242,8 @@ Urubu reads one Git tree into a private temporary directory without
 checking it out or running the target application. H001, H003, H008, H009,
 H011 and H012-H014 share frozen compiler reports captured once for the
 current tree and once for the historical tree, using an isolated historical
-store. H002 alone reads historical tokens without typechecking them. H017
-reads tracked manifests only and does not request a historical compiler.
+store. H002 alone reads historical tokens without typechecking them. H017 and
+H018 read tracked manifests only and do not request a historical compiler.
 Contract checks also validate manifest evidence and skip ambiguous symbols
 instead of guessing. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
@@ -275,8 +277,8 @@ error gates; use `--fail-on info` to gate on it.
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a
 warning gate unless `--fail-on` is explicit. Unlike ordinary `diff`, review
 also analyzes nonignored untracked Blood source files. The ordinary source
-index skips hidden paths, symlinks, manifests and build output. H017 reads
-package manifests separately. Review reports
+index skips hidden paths, symlinks, manifests and build output. H017/H018 read
+package and workspace manifests separately. Review reports
 only historical findings, never ordinary findings or growth metrics, and
 exits 2 when the base cannot be resolved or no historical rule is enabled.
 Project policy, rule selection, inline suppressions and baselines still apply.
@@ -332,6 +334,7 @@ Blood on PATH. They build the local checkout and use disposable projects.
 ```sh
 bash tests/integration.sh
 bash tests/advanced.sh
+bash tests/authority.sh
 bash tests/impact.sh
 bash tests/similar.sh
 node --test tests/evaluation/*.test.mjs

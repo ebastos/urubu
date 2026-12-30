@@ -73,6 +73,10 @@ findings() {
                 assert.match(f.message, /caps: \.Env/);
                 assert.match(f.message, /test_caps: \.Process/);
             }
+            if (f.rule === "H018") {
+                assert.deepEqual([f.path, f.symbol, f.actual, f.limit, f.severity], ["app/package.blood", "lib", 1, 0, "warning"]);
+                assert.match(f.message, /caps: \.Env/);
+            }
         }
     ' "$@" <"$tmp/out"
 }
@@ -834,7 +838,7 @@ EOF
 
     # H015 already disabled in the base is not resurrected by the self-audit.
     local prior="$tmp/policy prior off"
-    local all_h='"H001":"off","H002":"off","H003":"off","H008":"off","H009":"off","H010":"off","H011":"off","H012":"off","H013":"off","H014":"off","H015":"off","H016":"off","H017":"off"'
+    local all_h='"H001":"off","H002":"off","H003":"off","H008":"off","H009":"off","H010":"off","H011":"off","H012":"off","H013":"off","H014":"off","H015":"off","H016":"off","H017":"off","H018":"off"'
     mkdir -p "$prior"
     cp tests/package.txt "$prior/package.blood"
     cp tests/main.txt "$prior/main.blood"

@@ -25,7 +25,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008-H017 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H018 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
   --read-only-store     Pass --read-only-store to Blood (fail if store is stale)

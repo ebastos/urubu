@@ -8,7 +8,7 @@ No composite quality score. Every diagnostic needs an actionable reason.
 ## Data flow
 
 1. Resolve the package or workspace root and read optional `urubu.json`.
-2. Request structured compiler evidence. For Blood 0.0.26 use `blood --json
+2. Request structured compiler evidence. For Blood 0.0.27 use `blood --json
    lint --dead` for reachability and `blood --json map --outline` for definition
    metrics. Ranked hotspots are not a complete inventory. Account for query
    limits, skipped files, incompatible shapes and compiler exit codes.
@@ -94,7 +94,7 @@ and real evidence. A missing fact is not zero.
 | H009 | Identify new functions exceeding the configured C001 complexity limit. |
 | H010, H016 | Find growth in normalized copies beyond exact duplication and divergence among formerly identical functions. |
 | H011 | Report newly forbidden dependencies, newly introduced dependency cycles and newly introduced forbidden effect/failure requirements. |
-| H012–H014, H017 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API and added manifest capabilities; share compiler reports and skip ambiguous identities and non-widening edits. H017 needs manifests only. |
+| H012–H014, H017–H018 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API, added package capabilities and added dependency/grant authority; share compiler reports and skip ambiguous identities and non-widening edits. H017/H018 need manifests only. |
 | H015 | Compare inline suppressions and effective policy (including removed boundaries and effect boundaries) so deliberate weakening is visible even when new exclusions would hide it. |
 
 ## Policy and regression tests

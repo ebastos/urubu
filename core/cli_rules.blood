@@ -55,6 +55,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H015", "New inline suppression or relaxed urubu.json policy since a revision. Review added exceptions, disabled checks, lower severity, raised limits, new exclusions and removed boundaries or effect boundaries. Requires explicit selection and a revision.")
     rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Informational; requires explicit selection and a revision.")
     rules.insert("H017", "Package manifest capabilities were added. Requires explicit selection and a revision.")
+    rules.insert("H018", "Dependency or grant authority was added. Requires explicit selection and a revision.")
     rules
 }
 

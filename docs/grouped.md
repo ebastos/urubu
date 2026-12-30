@@ -31,7 +31,7 @@ remain separate. Compiler-qualified and lexical names both remain visible as
 Groups are ordered by blocker status, then regression status, then severity,
 then path, line, column, symbol and stable ID. Blockers are findings that meet
 the configured gate before any output limit is applied. Regression status
-covers H001-H003 and H008-H017; H004-H007 are historical measurements, not
+covers H001-H003 and H008-H018; H004-H007 are historical measurements, not
 regression markers. `evidence` keeps each contributing rule's severity,
 message, measurements and change metadata.
 
@@ -66,9 +66,9 @@ rule.
 `lexical`, `git` and `config`. Historical rules always include `git`; H004 is
 Git-only. H002/H006/H007/H010/H016 use lexical and Git evidence. H011 combines
 the compiler module graph, Git and architecture `config`; H015 combines lexical
-suppressions, Git and policy `config`; H017 reads lexical package manifests and
-Git, not compiler reports. The remaining compiler-backed historical rules
-include compiler and Git evidence. H008-H017, including the H012-H017 contract
+suppressions, Git and policy `config`; H017/H018 read lexical package and
+workspace manifests and Git, not compiler reports. The remaining compiler-backed historical rules
+include compiler and Git evidence. H008-H018, including the H012-H018 contract
 and policy-history identifiers, retain Git provenance, regression markers and
 rule guidance even before a particular future rule is implemented.
 
@@ -85,8 +85,8 @@ whether the scope is tracked-only, and which source paths are excluded.
 Git-scoped `diff` and `hotspots` are tracked-only; working-tree review includes
 nonignored untracked Blood sources but excludes hidden paths, manifests,
 build output, vendor directories and symlinks from ordinary lexical indexing.
-Manifest exclusion is only an indexing limitation: H017 reads package
-manifests directly, including the staged snapshot for `review --staged`.
+Manifest exclusion is only an indexing limitation: H017/H018 read package and
+workspace manifests directly, including the staged snapshot for `review --staged`.
 `review --staged` is otherwise limited to the stage-zero index, so unstaged
 and untracked files are excluded. When `--read-only-store` is passed on a
 live scan, `coverage.read_only_store` is `true`, `coverage.notes` includes
@@ -103,7 +103,7 @@ declaration counts, and H009 records zero (new definition) to the measured
 complexity. State transitions use `before_state` and `after_state`: H003 is
 `reachable` or `absent` to `unreachable`; H008 is
 `production-reachable` to `test-only`; H009 also records `absent` to `added`;
-H016 records `identical` to `divergent`. H012-H017 retain their rule ID,
+H016 records `identical` to `divergent`. H012-H018 retain their rule ID,
 provenance, guidance and any available numeric measurements in grouped
 evidence; Urubu does not invent state transitions those analyses do not
 measure.

@@ -4,7 +4,7 @@ namespace urubu
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
     let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
-        "H012", "H013", "H014", "H015", "H016", "H017"]
+        "H012", "H013", "H014", "H015", "H016", "H017", "H018"]
     ids
 }
 

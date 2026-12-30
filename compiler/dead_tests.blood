@@ -68,7 +68,7 @@ priv fn dead_unused(name: str, file: str) -> Unused {
 test "dead: dead_fn_row targets dead functions and reports public dead or test-only rows" {
     let rows = Reachability { dead: [dead_unused("gone", "a.blood"), dead_unused("hidden", "a.blood")],
         test_only: [dead_unused("tested", "a.blood")], dead_count: 2, test_only_count: 1 }
-    let graph = Outline { outline: [], skipped: 0, cycles: [], deps: [] }
+    let graph = Outline { outline: [], skipped: 0, deps_total: 0, cycles: [], deps: [] }
     let idx = dead_index(graph, rows)
     let tally = ModuleTally {}
     let out: Vec<Finding> = []
@@ -98,7 +98,7 @@ test "dead: export veto reads each file once and only for dead or test-only func
         std.sys.write_text("./a.blood", "namespace demo\n@export(\"gone\") pub fn gone() -> u8 { 0 }\n")?
         let rows = Reachability { dead: [dead_unused("gone", "a.blood"), dead_unused("other", "a.blood")],
             test_only: [], dead_count: 2, test_only_count: 0 }
-        let idx = dead_index(Outline { outline: [], skipped: 0, cycles: [], deps: [] }, rows)
+        let idx = dead_index(Outline { outline: [], skipped: 0, deps_total: 0, cycles: [], deps: [] }, rows)
         let cache = ExportCache {}
         let live = dead_row("live", "a.blood", "pub fn live()", "fn")
         assert !dead_exported(".", live, dead_key("a.blood", "demo.live"), idx, mut cache)

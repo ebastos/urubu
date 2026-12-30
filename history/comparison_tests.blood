@@ -279,7 +279,7 @@ test "comparison: H002 skips untracked copies and excludes both inventories" {
 test "comparison: only compiler-backed regressions request historical compiler reports" {
     assert !compiler_history_requested([])
     assert !compiler_history_requested(["H002"])
-    assert !compiler_history_requested(["H010", "H015", "H016", "H017"])
+    assert !compiler_history_requested(["H010", "H015", "H016", "H017", "H018"])
     assert compiler_history_requested(["H001"])
     assert compiler_history_requested(["H003"])
     assert compiler_history_requested(["H008"])
@@ -291,7 +291,7 @@ test "comparison: only compiler-backed regressions request historical compiler r
 }
 
 test "comparison: legacy dispatch excludes every rule that needs captured graph evidence" {
-    let legacy: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H015", "H016", "H017"]
+    let legacy: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H015", "H016", "H017", "H018"]
     assert !comparison_graph_required(legacy)
     for rule in ["H011", "H012", "H013", "H014"] {
         assert comparison_graph_required([rule.clone()])

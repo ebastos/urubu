@@ -33,7 +33,7 @@ test "review rejects foreign options, ranges and non-regression selectors" {
 
 test "review shares the canonical historical regression list" {
     let ids = historical_ids()
-    for id in ["H001", "H002", "H003", "H008", "H009", "H010", "H011", "H012", "H013", "H014", "H015", "H016", "H017"] { assert ids.contains(id) }
+    for id in ["H001", "H002", "H003", "H008", "H009", "H010", "H011", "H012", "H013", "H014", "H015", "H016", "H017", "H018"] { assert ids.contains(id) }
     for id in ["H004", "H005", "H006", "H007"] { assert !ids.contains(id) }
 }
 

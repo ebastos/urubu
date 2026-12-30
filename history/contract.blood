@@ -9,7 +9,7 @@ struct ContractDefinition {
 
 struct ContractInventory {
     definitions: Vec<ContractDefinition> = []
-    manifests: Map<str, ManifestCaps> = Map.new()
+    manifests: Map<str, ManifestModel> = Map.new()
 }
 
 struct ContractIndex {
@@ -22,7 +22,7 @@ fn contract_definition_rules_selected(rules: Vec<str>) -> bool {
 }
 
 fn contract_rules_selected(rules: Vec<str>) -> bool {
-    contract_definition_rules_selected(rules) || rules.contains("H017")
+    contract_definition_rules_selected(rules) || rules.contains("H017") || rules.contains("H018")
 }
 
 fn contract_symbol_key(name: str, kind: str) -> str {
@@ -197,10 +197,12 @@ fn contract_h014(old: ContractIndex, new: ContractIndex, scope: ComparisonScope,
     }
 }
 
-fn contract_manifest_paths(scope: ComparisonScope, policy: Policy) -> Vec<str> {
+fn contract_manifest_paths(scope: ComparisonScope, policy: Policy, include_workspace: bool) -> Vec<str> {
     let paths: Vec<str> = []
     for path in scope.tracked.items_view() {
-        if path != "package.blood" && !path.ends_with("/package.blood") { continue }
+        let package = path == "package.blood" || path.ends_with("/package.blood")
+        let workspace = include_workspace && path == "workspace.blood"
+        if !package && !workspace { continue }
         if excluded(policy, path) { continue }
         paths.push(path.clone())
     }
@@ -218,7 +220,7 @@ fn contract_previous_path(scope: ComparisonScope, path: str) -> Result<str, str>
     .Ok(move prior)
 }
 
-fn contract_manifest_inventory(root: str, paths: Vec<str>, scope: ComparisonScope, current: bool,
+priv fn contract_manifest_inventory(root: str, paths: Vec<str>, scope: ComparisonScope, current: bool,
     mut inventory: ContractInventory) -> str needs { std.sys.Fs } {
     for path in paths {
         let prior = if current { path.clone() } else {
@@ -233,10 +235,8 @@ fn contract_manifest_inventory(root: str, paths: Vec<str>, scope: ComparisonScop
             continue
         }
         let text = std.sys.Fs.read_text(std.path.join(root, prior)) ?? return "cannot read manifest: $prior"
-        let parent = std.path.parent(path) ?? "."
-        let dir = if parent.is_empty() { "." } else { parent }
-        match contract_manifest_caps(dir, path, text) {
-            .Ok(caps) => { inventory.manifests.insert(path.clone(), move caps); },
+        match contract_manifest_model(path, text) {
+            .Ok(model) => { inventory.manifests.insert(path.clone(), move model); },
             .Err(reason) => return reason.clone(),
         }
     }
@@ -250,13 +250,13 @@ priv fn contract_graph_definitions(mut graph: CompilerGraph, needed: bool) -> Ve
 
 // Contract evidence comes from the compiler reports already validated by the
 // scan, not a second live or historical compiler invocation.
-priv fn contract_inventory(root: str, move definitions: Vec<Definition>, manifests: bool,
-    manifest_paths: Vec<str>, scope: ComparisonScope, current: bool) -> Result<ContractInventory, str>
-    needs { std.sys.Fs } {
+priv fn contract_inventory(root: str, move definitions: Vec<Definition>, wants_manifests: bool,
+    manifest_paths: Vec<str>, scope: ComparisonScope, current: bool)
+    -> Result<ContractInventory, str> needs { std.sys.Fs } {
     let converted: Vec<ContractDefinition> = []
     for d in definitions { converted.push(contract_definition(d)) }
     let inventory = ContractInventory { definitions: move converted }
-    if !manifests { return .Ok(move inventory) }
+    if !wants_manifests { return .Ok(move inventory) }
     let problem = contract_manifest_inventory(root, manifest_paths, scope, current, mut inventory)
     if !problem.is_empty() { return .Err(move problem) }
     .Ok(move inventory)
@@ -265,6 +265,7 @@ priv fn contract_inventory(root: str, move definitions: Vec<Definition>, manifes
 fn contract_h017(paths: Vec<str>, old: ContractInventory, new: ContractInventory, mut out: Vec<Finding>) {
     for path in paths {
         let after = new.manifests.lookup(path) ?? continue
+        if after.kind != "Package" { continue }
         let before = old.manifests.lookup(path)
         let delta = contract_manifest_delta(before, after)
         let count = contract_manifest_count(delta)
@@ -307,14 +308,18 @@ priv fn contract_compare_definitions(target: CompareTarget, old_defs: Vec<Contra
 }
 
 /// Compare both inventories captured by the validated scans. H012-H014 use
-/// outline definitions; H017 only reads manifests and never needs compiler
-/// evidence. All candidates are matched conservatively: ambiguous keys are
-/// skipped rather than guessed.
+/// outline definitions; H017 and H018 only read manifests and never need
+/// compiler evidence. All candidates are matched conservatively: ambiguous
+/// keys are skipped rather than guessed.
 fn compare_contracts(target: CompareTarget, mut current_graph: CompilerGraph,
     mut previous_graph: CompilerGraph, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
     let wants_definitions = contract_definition_rules_selected(target.rules)
-    let wants_manifests = target.rules.contains("H017")
-    let manifest_paths = if wants_manifests { contract_manifest_paths(target.scope, target.policy) } else { [] }
+    let wants_caps = target.rules.contains("H017")
+    let wants_authority = target.rules.contains("H018")
+    let wants_manifests = wants_caps || wants_authority
+    let manifest_paths = if wants_manifests {
+        contract_manifest_paths(target.scope, target.policy, wants_authority)
+    } else { [] }
     let current_definitions = contract_graph_definitions(mut current_graph, wants_definitions)
     let previous_definitions = contract_graph_definitions(mut previous_graph, wants_definitions)
     let before = match contract_inventory(target.previous_root, move previous_definitions,
@@ -332,6 +337,7 @@ fn compare_contracts(target: CompareTarget, mut current_graph: CompilerGraph,
     let lines = std.mem.take(mut current_graph.fn_lines)
     let problem = contract_compare_definitions(target, old_eligible, new_eligible, mut lines, mut out)
     if !problem.is_empty() { return problem }
-    if wants_manifests { contract_h017(manifest_paths, before, after, mut out) }
+    if wants_caps { contract_h017(manifest_paths, before, after, mut out) }
+    if wants_authority { contract_h018(manifest_paths, before, after, mut out) }
     ""
 }

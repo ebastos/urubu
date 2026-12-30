@@ -4,6 +4,14 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+### Toolchain
+- Target Blood **0.0.27** in CI, release workflows, documentation and site scan metadata. Urubu's source and compiler JSON adapters need no migration: `blood rewrite --to 0.0.27 --from 0.0.26` reports no changes, and `blood check`, `blood lint`, `blood test` and the integration suites pass on 0.0.27.
+- Document and test that H012 compares both `requires` and `ensures` clauses from compiler signatures.
+- Use Blood 0.0.27's `deps_total` map field to detect truncated dependency graphs exactly instead of inferring truncation from the requested limit (with a legacy fallback for reports that omit the field).
+
+### History checks
+- Add **H018** dependency and grant authority growth for package and workspace manifests: tracks `Dep.caps`, `Dep.allow_ffi`, `Dep.allow_callbacks`, `Grant.caps`, `Grant.allow_ffi` and `Grant.allow_callbacks`, compares effective production/test dependency authority, deduplicates test additions, ignores narrowing/removal/source-only changes, and fails closed on malformed manifests. H018 is manifest-only and needs no compiler evidence.
+
 ## v0.4.3 — 2026-12-29
 
 ### Documentation
