@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.5.1 — 2026-12-30
+
 ### Documentation
 - Clarify H018 manifest authority and historical contract checks on the site.
 

@@ -1,7 +1,7 @@
 namespace urubu
 
 priv fn usage_text() -> str {
-    r#"Urubu 0.5.0 | Blood maintainability checks
+    r#"Urubu 0.5.1 | Blood maintainability checks
 
 Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
        urubu dead|complexity|duplicates|architecture|smells|hotspots [PATH]
@@ -509,7 +509,7 @@ priv fn cli_explain_text(rule: str) -> Result<str, str> {
 
 priv fn cli_info_command(opts: Cli) -> Option<Result<str, str>> {
     match opts.command {
-        "version" => .Some(.Ok("urubu 0.5.0\n")),
+        "version" => .Some(.Ok("urubu 0.5.1\n")),
         "help" => .Some(.Ok(usage_text())),
         "rules" => .Some(.Ok(cli_rules_text())),
         "explain" => .Some(cli_explain_text(opts.root)),
