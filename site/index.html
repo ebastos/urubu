@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Urubu 0.4.3 · local code health checker for Blood</title>
+  <title>Urubu 0.5.0 · local code health checker for Blood</title>
   <meta name="description" content="Urubu gives AI coding agents and human reviewers compiler-backed evidence about dead code, complexity, clones, architecture and Git regressions in Blood projects. Review, verify and inspect impact locally.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
 
   <div class="wrap">
     <header class="site-header">
-      <a href="#main">urubu 0.4.3</a>
+      <a href="#main">urubu 0.5.0</a>
       <nav aria-label="Page">
         <a href="#scan">scan</a>
         <a href="#review">review</a>
@@ -47,7 +47,7 @@
             Review staged changes or the working tree. Trace callers, find similar code and verify a fix
             against a saved working-tree review. Urubu never runs your app or its tests.
           </p>
-          <p class="note">Urubu 0.4.3 · requires Blood 0.0.27 (and Git 2.45+ for historical comparisons).</p>
+          <p class="note">Urubu 0.5.0 · requires Blood 0.0.27 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
             <span class="chip">rules <strong>54</strong></span>
@@ -62,7 +62,7 @@
 
       <section class="section" id="scan">
         <h2>install and review</h2>
-        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.4.3</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.4.3">GitHub v0.4.3 release</a>.</p>
+        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.5.0</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.5.0">GitHub v0.5.0 release</a>.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
@@ -166,7 +166,7 @@ blood build -o urubu
         <h2>graphs from real scans</h2>
         <p>
           Urubu measured 39 functions in <code>blood-procnet</code> at commit <code>0c95691</code>
-          and 982 in its own codebase at commit <code>c4a4e43</code>. Click any bar to inspect the underlying functions.
+          and 982 in its own codebase at commit <code>b01d99c</code>. Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
@@ -243,15 +243,15 @@ blood build -o urubu
         <h3>hotspots</h3>
         <p>
           On Urubu, <code>urubu hotspots .</code> reports 5 findings across 3 files.
-          Start with <code>main.blood</code>. It changed 35 times in the last 100 non-merge commits,
+          Start with <code>main.blood</code>. It changed 37 times in the last 100 non-merge commits,
           and its most complex function has a C001 value of 8.
         </p>
         <div class="finding">
           cli.blood: warning [H004] cli.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
           cli.blood: warning [H005] cli.blood: 14 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 140, limit 100)<br>
-          cli_tests.blood: warning [H004] cli_tests.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
-          main.blood: warning [H004] main.blood: Touched in 35 recent non-merge commits; review frequently changing responsibilities. (actual 35, limit 10)<br>
-          main.blood: warning [H005] main.blood: 35 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 280, limit 100)
+          cli_tests.blood: warning [H004] cli_tests.blood: Touched in 12 recent non-merge commits; review frequently changing responsibilities. (actual 12, limit 10)<br>
+          main.blood: warning [H004] main.blood: Touched in 37 recent non-merge commits; review frequently changing responsibilities. (actual 37, limit 10)<br>
+          main.blood: warning [H005] main.blood: 37 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 296, limit 100)
         </div>
         <p>
           H004 counts touches across the last 100 non-merge commits. H005 multiplies those touches by the file's peak C001 complexity.
@@ -632,7 +632,7 @@ urubu diff "$base" --compare</code></pre>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.4.3 · scans from commit c4a4e43 · 30 December 2026</span>
+      <span>Urubu 0.5.0 · scans from commit b01d99c · 30 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
