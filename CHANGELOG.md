@@ -4,6 +4,14 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+### Documentation
+- Clarify H018 manifest authority and historical contract checks on the site.
+
+### Release tooling
+- Make the macOS release leg best-effort (`continue-on-error`) so a macOS runner timeout or build failure does not block publishing the other platforms.
+- Name local `scripts/package.sh` archives `macos-*` instead of `darwin-*` so they match the release workflow and `site/install.sh`.
+- Add `scripts/upload-local-archive.sh` to build or upload a local archive to an existing GitHub release and refresh `SHA256SUMS.txt` across all attached archives.
+
 ## v0.5.0 — 2026-12-30
 
 ### Toolchain

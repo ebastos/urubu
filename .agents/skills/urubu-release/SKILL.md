@@ -108,6 +108,14 @@ git push origin main vX.Y.Z
 
 Pushing `vX.Y.Z` triggers `.github/workflows/release.yml`, which builds native archives for Linux (`x86_64`, `arm64`), macOS (`arm64`), and Windows (`x86_64`) and publishes them with `SHA256SUMS.txt` on GitHub Releases. Monitor with `gh run list --workflow release.yml --limit 3`.
 
+The macOS build is best-effort and may time out without blocking the release. If the published release lacks `urubu-X.Y.Z-macos-arm64.tar.gz`, check out the tag on an Apple silicon Mac and run (with user confirmation, since it publishes):
+
+```sh
+bash scripts/upload-local-archive.sh vX.Y.Z
+```
+
+It builds the archive from the clean tag checkout, uploads it to the existing release, and refreshes `SHA256SUMS.txt` to include every attached archive. Pass an archive path as a second argument to upload a prebuilt one.
+
 To publish the updated `urubu.f-3.xyz` site after the GitHub release is live (requires user confirmation):
 
 ```sh

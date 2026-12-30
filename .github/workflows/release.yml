@@ -27,6 +27,8 @@ jobs:
             os: macos-15
             archive: tar.gz
             sha256: cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
+            # Best-effort platform: a mac build failure should not block the release.
+            continue-on-error: true
           - platform: windows-x86_64
             os: windows-2022
             archive: zip

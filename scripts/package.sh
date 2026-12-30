@@ -16,7 +16,24 @@ if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "expected one numeric x.y.z version in package.blood" >&2
     exit 1
 fi
-name="urubu-$version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
+case "$(uname -s)" in
+    Linux) os=linux ;;
+    Darwin) os=macos ;;
+    *)
+        echo "unsupported operating system: $(uname -s)" >&2
+        exit 1
+        ;;
+esac
+case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *)
+        echo "unsupported architecture: $(uname -m)" >&2
+        exit 1
+        ;;
+esac
+# Match the platform names used by the release workflow and site/install.sh.
+name="urubu-$version-$os-$arch"
 archive="$name.tar.gz"
 for file in "$archive" "$archive.sha256"; do
     if [[ -e "$out/$file" || -L "$out/$file" ]]; then

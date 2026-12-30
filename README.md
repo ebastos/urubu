@@ -349,10 +349,11 @@ and [historical contract checks](docs/contracts.md) for implemented behavior
 and limitations. [SPEC.md](SPEC.md) records the design contract.
 
 From a source checkout, run `scripts/package.sh` to build a native release
-archive and SHA-256 checksum under `dist/`. Pass a new directory to prepare
-a second build of the same version. Nothing is installed or published.
-The archive includes the executable, CLI guides, agent skill, MIT license
-and security policy. Install the Blood compiler separately.
+archive and SHA-256 checksum under `dist/`. Platform names match the release
+workflow and `site/install.sh` (`linux-x86_64`, `linux-arm64`, `macos-arm64`).
+Pass a new directory to prepare a second build of the same version. Nothing is
+installed or published. The archive includes the executable, CLI guides, agent
+skill, MIT license and security policy. Install the Blood compiler separately.
 With Blood on PATH, extract the archive, run `./urubu doctor` in its directory,
 then pass an explicit project root to `./urubu check`.
 
@@ -360,6 +361,13 @@ Pushing a `vX.Y.Z` tag that matches the `package.blood` version runs
 `.github/workflows/release.yml`. It checks and tests the package, then builds
 the same archive layout natively for Linux (x86_64, arm64), macOS (arm64) and
 Windows (x86_64). It publishes them with `SHA256SUMS.txt` as a GitHub release.
+The macOS leg is best-effort and does not block publishing the other platforms
+when it times out or fails. To add a locally built macOS archive to an existing
+release, check out the tag on an Apple silicon Mac and run
+`scripts/upload-local-archive.sh vX.Y.Z`. It builds the archive when none is
+given, requires a clean checkout at the tag commit, uploads the archive, and
+refreshes `SHA256SUMS.txt` from every archive attached to the release. Run it
+after the release workflow has finished.
 
 ## Policy history (H015)
 
