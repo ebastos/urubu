@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.6.2 — 2026-12-31
+
 - Refactor Urubu internals so `urubu check` on this repository reports 3 remaining public C005 warnings, down from 194 findings. Public signatures, rule IDs and report schemas are unchanged.
 - Clear the two H009 complexity regressions in `history/manifest_scan.blood` relative to v0.4.0.
 
