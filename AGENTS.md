@@ -4,7 +4,7 @@ For Blood code reviews, regression checks or triaging Urubu findings, use
 [the Urubu skill](.agents/skills/urubu/SKILL.md).
 
 Urubu is a native Blood application. Use the installed Blood toolchain (initial
-target: 0.0.27). Check `blood -V`, `blood guide`, `blood guide std` and
+target: 0.0.28). Check `blood -V`, `blood guide`, `blood guide std` and
 `blood show NAME` rather than guessing language syntax or effect signatures.
 
 * Keep compiler JSON parsing, source analysis, policy and output separate.

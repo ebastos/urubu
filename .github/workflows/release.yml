@@ -6,7 +6,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: 0.0.27
+  BLOOD_VERSION: 0.0.28
 
 jobs:
   build:
@@ -18,21 +18,21 @@ jobs:
           - platform: linux-x86_64
             os: ubuntu-24.04
             archive: tar.gz
-            sha256: cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+            sha256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
           - platform: linux-arm64
             os: ubuntu-24.04-arm
             archive: tar.gz
-            sha256: ad4bcbe4fe12e65ca046b0d20f3ee0da6071c7149c9a466cf1626da9133971a8
+            sha256: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
           - platform: macos-arm64
             os: macos-15
             archive: tar.gz
-            sha256: cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
+            sha256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
             # Best-effort platform: a mac build failure should not block the release.
             continue-on-error: true
           - platform: windows-x86_64
             os: windows-2022
             archive: zip
-            sha256: 38552892462cdf22eb3e1cf50a91ad9946105e298c2b87b2864ae0acc6eb0051
+            sha256: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -54,7 +54,7 @@ jobs:
           file="blood-${BLOOD_VERSION}-${PLATFORM}.${ARCHIVE}"
           curl -fsSL --retry 3 -o "$file" \
             "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/$file"
-          # Checksums from anomalyco/blood v0.0.27 SHA256SUMS.txt
+          # Checksums from anomalyco/blood v0.0.28 SHA256SUMS.txt
           if command -v sha256sum >/dev/null; then
             echo "$SHA256  $file" | sha256sum -c -
           else

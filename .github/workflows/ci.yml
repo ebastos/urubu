@@ -10,14 +10,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.27
+      - name: Install Blood 0.0.28
         run: |
           mkdir "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP/blood"
-          archive=blood-0.0.27-linux-x86_64.tar.gz
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.27/$archive"
-          # anomalyco/blood v0.0.27 SHA256SUMS.txt, linux-x86_64
-          echo "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  $archive" | sha256sum -c -
+          archive=blood-0.0.28-linux-x86_64.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive"
+          # anomalyco/blood v0.0.28 SHA256SUMS.txt, linux-x86_64
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $archive" | sha256sum -c -
           tar -xzf "$archive"
           chmod +x blood
           echo "$PWD" >> "$GITHUB_PATH"

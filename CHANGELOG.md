@@ -4,6 +4,9 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+### Toolchain
+- Target Blood **0.0.28** in CI, release workflows and documentation. Urubu's source and compiler JSON adapters need no migration: `blood rewrite --to 0.0.28 --from 0.0.27` reports no changes (the removed `crypto.openssl`/`tls.openssl` packages and the changed `ui` symbols do not apply to this std-only project).
+
 ## v0.5.1 — 2026-12-30
 
 ### Documentation
