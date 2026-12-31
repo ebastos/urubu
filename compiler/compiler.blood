@@ -306,7 +306,8 @@ priv fn previous_inventory(root: str, defs: [Definition], mut findings: Vec<Find
     let cache = Map.new<str, bool>()
     for d in defs {
         let app = executable_file(root, d.file, mut cache)
-        findings.push(measure(d, 0, "previous-definition", "info", d.kind, if app { 1 } else { 0 }, 0))
+        findings.push(measure(d, 0, MeasureSpec { rule: "previous-definition", severity: "info",
+            label: d.kind.clone(), actual: if app { 1 } else { 0 }, limit: 0 }))
     }
 }
 
@@ -398,9 +399,17 @@ priv fn analyze_reachability(root: str, dead: Reachability, mut findings: Vec<Fi
     }
 }
 
-priv fn measure(d: Definition, line: u64, rule: str, severity: str, label: str, actual: u64, limit: u64) -> Finding {
-    Finding { rule: rule.clone(), severity: severity.clone(), path: d.file.clone(), symbol: d.name.clone(),
-        line: line, column: 0, message: label.clone(), actual: actual, limit: limit }
+priv struct MeasureSpec {
+    rule: str
+    severity: str
+    label: str
+    actual: u64
+    limit: u64
+}
+
+priv fn measure(d: Definition, line: u64, spec: MeasureSpec) -> Finding {
+    Finding { rule: spec.rule.clone(), severity: spec.severity.clone(), path: d.file.clone(), symbol: d.name.clone(),
+        line: line, column: 0, message: spec.label.clone(), actual: spec.actual, limit: spec.limit }
 }
 
 /// One A001 finding per cycle of two or more modules, in compiler order.
@@ -415,12 +424,12 @@ priv fn cycle_findings(cycles: Vec<Vec<str>>, mut findings: Vec<Finding>) {
 
 /// Per-function measurements in fixed rule order, then a thin-wrapper hint.
 priv fn definition_findings(d: Definition, line: u64, mut findings: Vec<Finding>) -> str {
-    findings.push(measure(d, line, "C001", "warning", "Cyclomatic complexity", d.cc, 10))
-    findings.push(measure(d, line, "C006", "warning", "Expression count", d.exprs, 100))
-    findings.push(measure(d, line, "A002", "warning", "Fan-out (callees)", d.callees, 15))
-    findings.push(measure(d, line, "A003", "info", "Fan-in (callers)", d.callers, 25))
+    findings.push(measure(d, line, MeasureSpec { rule: "C001", severity: "warning", label: "Cyclomatic complexity", actual: d.cc, limit: 10 }))
+    findings.push(measure(d, line, MeasureSpec { rule: "C006", severity: "warning", label: "Expression count", actual: d.exprs, limit: 100 }))
+    findings.push(measure(d, line, MeasureSpec { rule: "A002", severity: "warning", label: "Fan-out (callees)", actual: d.callees, limit: 15 }))
+    findings.push(measure(d, line, MeasureSpec { rule: "A003", severity: "info", label: "Fan-in (callers)", actual: d.callers, limit: 25 }))
     if d.wrapper && d.callees == 1 {
-        findings.push(measure(d, line, "M001", "info", "Possible thin wrapper", 0, 0))
+        findings.push(measure(d, line, MeasureSpec { rule: "M001", severity: "info", label: "Possible thin wrapper", actual: 0, limit: 0 }))
     }
     effect_findings(d, line, mut findings)
 }

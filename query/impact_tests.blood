@@ -64,6 +64,11 @@ test "secret direct" {
 }
 
 priv fn impact_private_workspace(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    impact_private_packages(root)?
+    impact_private_sources(root)?
+}
+
+priv fn impact_private_packages(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("$root/workspace.blood", r#"Workspace { members: ["app", "lib"] }"#)?
     std.sys.Fs.make_dir_all("$root/app")?
     std.sys.Fs.make_dir_all("$root/lib")?
@@ -79,6 +84,9 @@ priv fn impact_private_workspace(root: str) needs { std.sys.Fs } fails { std.sys
     deps: [Dep { name: "app" }]
 }
 "#)?
+}
+
+priv fn impact_private_sources(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("$root/app/main.blood", r#"namespace shared
 
 pub fn main() -> i64 {

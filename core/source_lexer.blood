@@ -18,19 +18,30 @@ priv fn source_word(c: u8) -> bool {
         (c >= '0' && c <= '9') || c == '_' || c >= 128
 }
 
-priv fn source_raw_end(b: [u8], at: u64) -> u64 {
+priv fn source_raw_hashes(b: [u8], at: u64) -> Option<(u64, u64)> {
     let q = at + 1
     while q < b.len && b[q] == '#' { q += 1 }
-    if q == b.len || b[q] != '"' { return at }
-    let hashes = q - at - 1
-    let i = q + 1
+    if q == b.len || b[q] != '"' { return .None }
+    .Some((q - at - 1, q + 1))
+}
+
+priv fn source_raw_close(b: [u8], i: u64, hashes: u64) -> (u64, bool) {
+    let begin = i
+    let cursor = i
+    while cursor < b.len && cursor - begin < hashes && b[cursor] == '#' { cursor += 1 }
+    (cursor, cursor - begin == hashes)
+}
+
+priv fn source_raw_end(b: [u8], at: u64) -> u64 {
+    let opened = source_raw_hashes(b, at) ?? return at
+    let (hashes, start) = opened
+    let i = start
     while i < b.len {
         let hit = std.bytes.find_byte(b, i, b.len, '"')
         if hit == b.len { return b.len }
-        i = hit + 1
-        let begin = i
-        while i < b.len && i - begin < hashes && b[i] == '#' { i += 1 }
-        if i - begin == hashes { return i }
+        let (next, closed) = source_raw_close(b, hit + 1, hashes)
+        if closed { return next }
+        i = next
     }
     i
 }
@@ -55,31 +66,39 @@ priv fn triple_quote(b: [u8], at: u64) -> bool {
     at + 2 < b.len && b[at + 1] == '"' && b[at + 2] == '"'
 }
 
+priv fn source_quote_escape(b: [u8], i: u64) -> Option<u64> {
+    if b[i] == '\\' && i + 1 < b.len { return .Some(i + 2) }
+    .None
+}
+
+priv fn source_quote_interp(b: [u8], i: u64, level: u64, interpolate: bool) -> Option<u64> {
+    if !interpolate || b[i] != '$' || i + 1 >= b.len { return .None }
+    // Consume an escaped dollar as a pair before looking for a hole.
+    let next = b[i + 1]
+    if next == '$' { return .Some(i + 2) }
+    if next == '{' { return .Some(source_hole_end(b, i + 2, level + 1)) }
+    .None
+}
+
+priv fn source_quote_close(b: [u8], i: u64, quote: u8, triple: bool) -> Option<u64> {
+    if b[i] != quote { return .None }
+    if !triple { return .Some(i + 1) }
+    if triple_quote(b, i) { return .Some(i + 3) }
+    .None
+}
+
 priv fn source_quote_end(b: [u8], at: u64, level: u64, interpolate: bool) -> u64 {
     if level > 128 { return b.len }
     let quote = b[at]
     let triple = interpolate && triple_quote(b, at)
-    let i = at + 1
-    if triple { i += 2 }
+    let i = if triple { at + 3 } else { at + 1 }
     while i < b.len {
-        let c = b[i]
-        if c == '\\' && i + 1 < b.len {
-            i += 2
-            continue
-        }
-        if interpolate && c == '$' && i + 1 < b.len {
-            // Consume an escaped dollar as a pair before looking for a hole.
-            let next = b[i + 1]
-            if next == '$' { i += 2; continue }
-            if next == '{' {
-                i = source_hole_end(b, i + 2, level + 1)
-                continue
-            }
-        }
-        if c == quote {
-            if !triple { return i + 1 }
-            if triple_quote(b, i) { return i + 3 }
-        }
+        let escaped = source_quote_escape(b, i)
+        if escaped is .Some(next) { i = next; continue }
+        let hole = source_quote_interp(b, i, level, interpolate)
+        if hole is .Some(next) { i = next; continue }
+        let closed = source_quote_close(b, i, quote, triple)
+        if closed is .Some(end) { return end }
         i += 1
     }
     i
@@ -137,14 +156,19 @@ priv fn source_literal_end(b: [u8], at: u64, next: u8, level: u64) -> u64 {
     }
 }
 
+priv fn source_comment_end(b: [u8], at: u64, next: u8) -> Option<u64> {
+    if b[at] != '/' { return .None }
+    if next == '/' { return .Some(source_line_end(b, at)) }
+    if next == '*' { return .Some(source_block_end(b, at)) }
+    .None
+}
+
 priv fn source_span(b: [u8], at: u64, level: u64) -> (u64, SourceKind) {
     let c = b[at]
     if c <= ' ' { return (at + 1, .Space) }
     let next: u8 = if at + 1 < b.len { b[at + 1] } else { 0 }
-    if c == '/' {
-        if next == '/' { return (source_line_end(b, at), .Comment) }
-        if next == '*' { return (source_block_end(b, at), .Comment) }
-    }
+    let comment = source_comment_end(b, at, next)
+    if comment is .Some(end) { return (end, .Comment) }
     let literal = source_literal_end(b, at, next, level)
     if literal > at { return (literal, .Other) }
     if source_word(c) { return (source_word_end(b, at, next), .Word) }
@@ -161,6 +185,27 @@ priv fn source_advance(b: [u8], start: u64, end: u64, mut line: u64, mut column:
     }
 }
 
+priv fn source_space(c: u8, mut line: u64, mut column: u64) {
+    if c == '\n' { line += 1; column = 1 } else { column += 1 }
+}
+
+@derive(Copy)
+priv struct SourceSpan {
+    start: u64
+    end: u64
+    line: u64
+    column: u64
+    kind: SourceKind
+}
+
+priv fn source_push_token(s: str, span: SourceSpan, mut scan: SourceScan) {
+    let tok = SourceToken {
+        value: s[span.start..span.end].clone(), line: span.line, column: span.column,
+        word: span.kind is .Word,
+    }
+    if span.kind is .Comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }
+}
+
 fn source_scan(s: str) -> SourceScan {
     let b: [u8] = s
     let cap = if b.len == 0 { 0u64 } else { std.num.max(b.len / 3, 4u64) }
@@ -171,13 +216,12 @@ fn source_scan(s: str) -> SourceScan {
     while i < b.len {
         let c = b[i]
         if c <= ' ' {
-            if c == '\n' { line += 1; column = 1 } else { column += 1 }
+            source_space(c, mut line, mut column)
             i += 1
             continue
         }
         let (end, kind) = source_span(b, i, 0)
-        let tok = SourceToken { value: s[i..end].clone(), line: line, column: column, word: kind is .Word }
-        if kind is .Comment { scan.comments.push(move tok) } else { scan.tokens.push(move tok) }
+        source_push_token(s, SourceSpan { start: i, end: end, line: line, column: column, kind: kind }, mut scan)
         source_advance(b, i, end, mut line, mut column)
         i = end
     }
@@ -239,16 +283,22 @@ priv fn decl_after_name(mut st: DeclState, mut result: Map<str, u64>, s: str, to
     }
 }
 
+priv fn decl_phase_three(mut st: DeclState, mut result: Map<str, u64>, s: str, tok: DeclToken, is_fn: bool) {
+    if tok.word {
+        st.name_start = tok.start
+        st.name_end = tok.end
+        st.phase = 2
+        return
+    }
+    record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
+    st.phase = if is_fn { 1 } else { 0 }
+}
+
 priv fn decl_step(mut st: DeclState, mut result: Map<str, u64>, s: str, tok: DeclToken) {
     let b: [u8] = s
     let is_fn = tok.word && is_fn_bytes(b, tok.start, tok.end)
     if st.phase == 2 { decl_after_name(mut st, mut result, s, tok, is_fn); return }
-    if st.phase == 3 {
-        if tok.word { st.name_start = tok.start; st.name_end = tok.end; st.phase = 2; return }
-        record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
-        st.phase = if is_fn { 1 } else { 0 }
-        return
-    }
+    if st.phase == 3 { decl_phase_three(mut st, mut result, s, tok, is_fn); return }
     if st.phase == 1 && tok.word {
         st = DeclState { phase: 2, decl_line: tok.line, name_start: tok.start, name_end: tok.end }
     } else {
@@ -263,6 +313,16 @@ priv fn span_newlines(b: [u8], start: u64, end: u64, kind: SourceKind) -> u64 {
 }
 
 /// Stream `fn` declaration lines without allocating token or comment vectors.
+priv fn scan_fn_token(s: str, b: [u8], i: u64, mut line: u64, mut st: DeclState,
+    mut result: Map<str, u64>) -> u64 {
+    let (end, kind) = source_span(b, i, 0)
+    if !(kind is .Comment) {
+        decl_step(mut st, mut result, s, DeclToken { start: i, end: end, word: kind is .Word, line: line })
+    }
+    line += span_newlines(b, i, end, kind)
+    end
+}
+
 fn scan_fn_lines(s: str) -> Map<str, u64> {
     let result = Map.new<str, u64>()
     let b: [u8] = s
@@ -276,12 +336,7 @@ fn scan_fn_lines(s: str) -> Map<str, u64> {
             i += 1
             continue
         }
-        let (end, kind) = source_span(b, i, 0)
-        if !(kind is .Comment) {
-            decl_step(mut st, mut result, s, DeclToken { start: i, end, word: kind is .Word, line })
-        }
-        line += span_newlines(b, i, end, kind)
-        i = end
+        i = scan_fn_token(s, b, i, mut line, mut st, mut result)
     }
     if st.phase == 2 || st.phase == 3 {
         record_decl_line(mut result, s, st.name_start, st.name_end, st.decl_line)
@@ -328,6 +383,24 @@ struct SourceHeader {
 
 /// Count only parameter-level separators: tuple, generic and array
 /// type punctuation belongs to the parameter, not to the signature.
+priv fn source_param_open(v: str) -> bool {
+    v == "(" || v == "[" || v == "<" || v == "{"
+}
+
+priv fn source_param_close(v: str) -> bool {
+    v == ")" || v == "]" || v == ">" || v == "}"
+}
+
+priv fn source_param_depth(v: str, depth: u64) -> Option<u64> {
+    let next = depth
+    if source_param_open(v) { next += 1 }
+    if source_param_close(v) {
+        if next == 0 { return .None }
+        next -= 1
+    }
+    .Some(next)
+}
+
 priv fn source_params(ts: Vec<SourceToken>, begin: u64) -> Option<(u64, u64)> {
     let depth: u64 = 0
     let count: u64 = 0
@@ -337,11 +410,7 @@ priv fn source_params(ts: Vec<SourceToken>, begin: u64) -> Option<(u64, u64)> {
         if depth == 0 && v == ")" { return .Some((i, count)) }
         if depth == 0 && v == "," { fresh = true; continue }
         if fresh { count += 1; fresh = false }
-        if v == "(" || v == "[" || v == "<" || v == "{" { depth += 1 }
-        if v == ")" || v == "]" || v == ">" || v == "}" {
-            if depth == 0 { return .None }
-            depth -= 1
-        }
+        depth = source_param_depth(v, depth) ?? return .None
     }
     .None
 }

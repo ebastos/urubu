@@ -42,17 +42,21 @@ fn contract_manifest_delta(old: Option<ManifestModel>, new: ManifestModel) -> Ma
     let old_test_all = old_all
     let old_test_set = contract_set_union(old_caps, old_test)
     let new_test_set = contract_set_union(new.caps, new.test_caps)
-    if !old_test_all {
-        if new.caps_all {
-            if !delta.caps_all { delta.test_caps_all = true }
-        } else {
-            let added = contract_added(old_test_set, new_test_set)
-            for entry in added {
-                if !delta.caps.contains(entry) { delta.test_caps.push(entry.clone()) }
-            }
-        }
-    }
+    contract_manifest_test_delta(old_test_all, new, old_test_set, new_test_set, mut delta)
     delta
+}
+
+priv fn contract_manifest_test_delta(old_test_all: bool, new: ManifestModel, old_test_set: Set<str>,
+    new_test_set: Set<str>, mut delta: ManifestDelta) {
+    if old_test_all { return }
+    if new.caps_all {
+        if !delta.caps_all { delta.test_caps_all = true }
+        return
+    }
+    let added = contract_added(old_test_set, new_test_set)
+    for entry in added {
+        if !delta.caps.contains(entry) { delta.test_caps.push(entry.clone()) }
+    }
 }
 
 fn contract_manifest_message(delta: ManifestDelta) -> str {

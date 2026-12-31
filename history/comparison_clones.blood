@@ -17,20 +17,36 @@ priv fn compare_occurrence(mut groups: ComparisonClones, old: bool, body: str, p
     if id == groups.bodies.len() { groups.bodies.insert(body.clone(), id) }
     let location = "$id:${comparison_key(path, name)}"
     let left = groups.remaining.lookup(location) ?? 0u64
-    if old {
-        let count = groups.before.lookup(id) ?? 0u64
-        groups.before.insert(id, count + 1)
-        groups.remaining.insert(move location, left + 1)
+    if old { compare_occurrence_old(mut groups, id, move location, left); return }
+    compare_occurrence_now(mut groups, CompareNow { id: id, location: move location, left: left,
+        path: path.clone(), name: name.clone(), token: token.clone() })
+}
+
+priv fn compare_occurrence_old(mut groups: ComparisonClones, id: u64, move location: str, left: u64) {
+    let count = groups.before.lookup(id) ?? 0u64
+    groups.before.insert(id, count + 1)
+    groups.remaining.insert(move location, left + 1)
+}
+
+priv struct CompareNow {
+    id: u64
+    location: str
+    left: u64
+    path: str
+    name: str
+    token: SourceToken
+}
+
+priv fn compare_occurrence_now(mut groups: ComparisonClones, call: CompareNow) {
+    let count = groups.after.lookup(call.id) ?? 0u64
+    groups.after.insert(call.id, count + 1)
+    if call.left > 0 {
+        groups.remaining.insert(call.location.clone(), call.left - 1)
         return
     }
-    let count = groups.after.lookup(id) ?? 0u64
-    groups.after.insert(id, count + 1)
-    if left > 0 {
-        groups.remaining.insert(move location, left - 1)
-    } else if !groups.anchors.contains(id) {
-        groups.anchors.insert(id, Finding { rule: "H002", path: path.clone(), line: token.line,
-            column: token.column, symbol: name.clone(), severity: "warning", actual: 0, limit: 0, message: "" })
-    }
+    if groups.anchors.contains(call.id) { return }
+    groups.anchors.insert(call.id, Finding { rule: "H002", path: call.path.clone(), line: call.token.line,
+        column: call.token.column, symbol: call.name.clone(), severity: "warning", actual: 0, limit: 0, message: "" })
 }
 
 priv fn comparison_record_body(path: str, old: bool, header: SourceHeader,
@@ -38,11 +54,19 @@ priv fn comparison_record_body(path: str, old: bool, header: SourceHeader,
     let body = exact_body_key(tokens, header.open + 1, end)
     if groups.history.enabled {
         let normalized = renamed_body_key(tokens, header.open + 1, end)
-        clone_history_record(mut groups.history, old, path, header.name,
-            tokens[header.start], tokens, header.open + 1, end,
-            body, normalized)
+        clone_history_record(mut groups.history, CloneHistoryRecord {
+            old: old, path: path.clone(), name: header.name.clone(), at: tokens[header.start].clone(),
+            ts: tokens.clone(), start: header.open + 1, end: end, exact: body.clone(), normalized: normalized,
+        })
     }
     compare_occurrence(mut groups, old, body, path, header.name, tokens[header.start])
+}
+
+priv fn comparison_record_if_long(path: str, old: bool, header: SourceHeader, tokens: Vec<SourceToken>,
+    span: (u64, u64), mut groups: ComparisonClones) {
+    if span.0 - header.open - 1 > span.1 {
+        comparison_record_body(path, old, header, tokens, span.0, mut groups)
+    }
 }
 
 fn comparison_bodies(path: str, text: str, old: bool, floor: u64, mut groups: ComparisonClones) -> str {
@@ -53,9 +77,7 @@ fn comparison_bodies(path: str, text: str, old: bool, floor: u64, mut groups: Co
         let .Some(header) = source_header(scan.tokens, i) else { i += 1; continue }
         let stats = source_body(scan.tokens, header.open)
         if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
-        if stats.end - header.open - 1 > floor {
-            comparison_record_body(path, old, header, scan.tokens, stats.end, mut groups)
-        }
+        comparison_record_if_long(path, old, header, scan.tokens, (stats.end, floor), mut groups)
         i = stats.end + 1
     }
     ""

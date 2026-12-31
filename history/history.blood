@@ -69,11 +69,18 @@ fn history_git(root: str, args: [str], comparing: bool) -> Result<str, str> need
     .Ok(out.stdout.clone())
 }
 
+priv fn history_skipped_part(part: str) -> bool {
+    if part.starts_with(".") { return true }
+    match part {
+        "package.blood" | "workspace.blood" | "vendor" | "dist" | "build" | "target" => true,
+        _ => false,
+    }
+}
+
 fn history_file(path: str) -> bool {
     if !path.ends_with(".blood") || path.starts_with("/") { return false }
     for part in path.split("/") {
-        if part.starts_with(".") || part == "package.blood" || part == "workspace.blood" || part == "vendor" ||
-            part == "dist" || part == "build" || part == "target" { return false }
+        if history_skipped_part(part) { return false }
     }
     true
 }
@@ -135,25 +142,29 @@ priv fn history_exports(scan: SourceScan) -> u64 {
     count
 }
 
+priv fn history_growth_lines(path: str, old_lines: u64, now_lines: u64, mut findings: Vec<Finding>) {
+    if now_lines <= old_lines { return }
+    let finding = history_metric("H006", path, now_lines - old_lines, 100,
+        "File grew from $old_lines to $now_lines lines; consider splitting responsibilities.")
+    finding.before = .Some(old_lines)
+    finding.after = .Some(now_lines)
+    findings.push(move finding)
+}
+
+priv fn history_growth_exports(path: str, prior: u64, current: u64, mut findings: Vec<Finding>) {
+    if current <= prior { return }
+    let finding = history_metric("H007", path, current - prior, 5,
+        "Public declarations grew from $prior to $current; check which need external visibility.")
+    finding.before = .Some(prior)
+    finding.after = .Some(current)
+    findings.push(move finding)
+}
+
 fn history_growth(path: str, before: str, after: str, mut findings: Vec<Finding>) {
     let old = source_scan(before)
     let now = source_scan(after)
-    if now.lines > old.lines {
-        let finding = history_metric("H006", path, now.lines - old.lines, 100,
-            "File grew from ${old.lines} to ${now.lines} lines; consider splitting responsibilities.")
-        finding.before = .Some(old.lines)
-        finding.after = .Some(now.lines)
-        findings.push(move finding)
-    }
-    let prior = history_exports(old)
-    let current = history_exports(now)
-    if current > prior {
-        let finding = history_metric("H007", path, current - prior, 5,
-            "Public declarations grew from $prior to $current; check which need external visibility.")
-        finding.before = .Some(prior)
-        finding.after = .Some(current)
-        findings.push(move finding)
-    }
+    history_growth_lines(path, old.lines, now.lines, mut findings)
+    history_growth_exports(path, history_exports(old), history_exports(now), mut findings)
 }
 
 // One analyzable added, modified or renamed Blood source from git diff --raw.
@@ -248,23 +259,54 @@ priv fn history_batch_feed(mut child: std.sys.IoChild, changes: [RawChange]) -> 
     true
 }
 
-priv fn history_batch_record(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, mut pos: u64, blob: str) -> Result<str, str> {
-    let nl = history_read_line(mut child, mut buf, pos) ?? return .Err("git cat-file failed: incomplete batch header")
-    let header = (try buf.to_str_range(pos, nl)).ok() ?? return .Err("git cat-file failed: invalid UTF-8 header")
+priv fn history_batch_size(header: str, blob: str) -> Result<u64, str> {
     let parts = header.split(" ")
     if parts.len() != 3 || parts[0] != blob || parts[1] != "blob" {
         return .Err("git cat-file failed: missing blob $blob")
     }
     let size = std.num.parse_u64(parts[2]) ?? return .Err("git cat-file failed: invalid blob size")
+    .Ok(size)
+}
+
+priv fn history_batch_advance(mut buf: std.bytes.Bytes, mut pos: u64, end: u64) {
+    pos = end + 1
+    if pos == buf.len() { buf.clear(); pos = 0 }
+    else if pos >= 65536 { buf.consume(pos); pos = 0 }
+}
+
+priv fn history_batch_record(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, mut pos: u64, blob: str) -> Result<str, str> {
+    let nl = history_read_line(mut child, mut buf, pos) ?? return .Err("git cat-file failed: incomplete batch header")
+    let header = (try buf.to_str_range(pos, nl)).ok() ?? return .Err("git cat-file failed: invalid UTF-8 header")
+    let size = history_batch_size(header, blob)?
     let start = nl + 1
     let end = start + size
     if !history_read_bytes(mut child, mut buf, end + 1) || buf.byte(end) != '\n' {
         return .Err("git cat-file failed: truncated blob")
     }
     let text = (try buf.to_str_range(start, end)).ok() ?? return .Err("git cat-file failed: invalid UTF-8 blob")
-    pos = end + 1
-    if pos == buf.len() { buf.clear(); pos = 0 } else if pos >= 65536 { buf.consume(pos); pos = 0 }
+    history_batch_advance(mut buf, mut pos, end)
     .Ok(move text)
+}
+
+priv fn history_batch_one(root: str, change: RawChange, mut child: std.sys.IoChild,
+    mut buf: std.bytes.Bytes, mut pos: u64, mut findings: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let before = if change.status == "A" { "" } else {
+        match history_batch_record(mut child, mut buf, mut pos, change.blob) {
+            .Ok(text) => text,
+            .Err(reason) => return reason,
+        }
+    }
+    let after = std.sys.Fs.read_text(std.path.join(root, change.path)) ?? return "cannot read changed source: ${change.path}"
+    history_growth(change.path, before, after, mut findings)
+    ""
+}
+
+priv fn history_batch_close(move child: std.sys.IoChild, mut buf: std.bytes.Bytes, pos: u64) -> str
+    needs { std.sys.Process } {
+    let extra = pos < buf.len() || ((try child.read_stdout_some(mut buf)).ok() ?? 1) != 0
+    let exit = (try std.sys.IoChild.close_exit(move child)).ok()
+    if extra || !(exit is .Some(.Code { code: 0 })) { return "git cat-file failed" }
+    ""
 }
 
 priv fn history_batch_before(root: str, changes: [RawChange], comparing: bool, mut findings: Vec<Finding>) -> str
@@ -281,21 +323,29 @@ priv fn history_batch_before(root: str, changes: [RawChange], comparing: bool, m
     let buf = std.bytes.Bytes.with_capacity(65536)
     let pos: u64 = 0
     for change in changes {
-        let before = if change.status == "A" { "" } else {
-            match history_batch_record(mut child, mut buf, mut pos, change.blob) {
-                .Ok(text) => text,
-                .Err(reason) => { std.sys.IoChild.abort(move child); return reason },
-            }
-        }
-        let after = std.sys.Fs.read_text(std.path.join(root, change.path)) ?? {
-            std.sys.IoChild.abort(move child)
-            return "cannot read changed source: ${change.path}"
-        }
-        history_growth(change.path, before, after, mut findings)
+        let problem = history_batch_one(root, change, mut child, mut buf, mut pos, mut findings)
+        if !problem.is_empty() { std.sys.IoChild.abort(move child); return problem }
     }
-    let extra = pos < buf.len() || ((try child.read_stdout_some(mut buf)).ok() ?? 1) != 0
-    let exit = (try std.sys.IoChild.close_exit(move child)).ok()
-    if extra || !(exit is .Some(.Code { code: 0 })) { return "git cat-file failed" }
+    history_batch_close(move child, mut buf, pos)
+}
+
+priv fn history_blob_count(changes: Vec<RawChange>) -> u64 {
+    let blobs: u64 = 0
+    for change in changes {
+        if change.status != "A" { blobs += 1 }
+    }
+    blobs
+}
+
+priv fn history_change_one(root: str, change: RawChange, comparing: bool, mut findings: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process } {
+    let before = match history_before(root, change, comparing) {
+        .Ok(text) => text,
+        .Err(reason) => return reason.clone(),
+    }
+    let path = change.path
+    let after = std.sys.Fs.read_text(std.path.join(root, path)) ?? return "cannot read changed source: $path"
+    history_growth(path, before, after, mut findings)
     ""
 }
 
@@ -304,19 +354,10 @@ fn history_changes(root: str, raw: str, comparing: bool, mut findings: Vec<Findi
         .Ok(list) => list,
         .Err(reason) => return reason.clone(),
     }
-    let blobs: u64 = 0
+    if history_blob_count(changes) > 1 { return history_batch_before(root, changes, comparing, mut findings) }
     for change in changes {
-        if change.status != "A" { blobs += 1 }
-    }
-    if blobs > 1 { return history_batch_before(root, changes, comparing, mut findings) }
-    for change in changes {
-        let before = match history_before(root, change, comparing) {
-            .Ok(text) => text,
-            .Err(reason) => return reason.clone(),
-        }
-        let path = change.path
-        let after = std.sys.Fs.read_text(std.path.join(root, path)) ?? return "cannot read changed source: $path"
-        history_growth(path, before, after, mut findings)
+        let problem = history_change_one(root, change, comparing, mut findings)
+        if !problem.is_empty() { return problem }
     }
     ""
 }

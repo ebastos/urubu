@@ -158,6 +158,12 @@ priv fn cli_finish_compare_snap(plan: CliAnalysis, prev_root: str, mut live: Col
     if sources != "" { return sources }
     let prefix = cli_history_prefix(plan.opts, plan.policy, plan.tree, true, mut live.findings)
     if prefix != "" { return prefix }
+    cli_finish_compare_target(plan, prev_root, mut live, move prev, mut raw)
+}
+
+priv fn cli_finish_compare_target(plan: CliAnalysis, prev_root: str, mut live: CollectedCompiler,
+    move prev: CollectedCompiler, mut raw: Vec<Finding>) -> str
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let prepared = match compare_prepare_scope(plan.opts.root, plan.tree, plan.policy, false) {
         .Err(e) => return e,
         .Ok(scope) => scope,
@@ -465,20 +471,34 @@ priv fn cli_baseline(opts: Cli) -> Result<str, str> needs { std.sys.Fs }
     .Ok(baseline)
 }
 
+priv fn cli_scan_policy(opts: Cli, config: str) -> Result<Policy, str> {
+    cli_policy_text(opts, config)
+}
+
+priv fn cli_scan_config(opts: Cli, config_path: str) -> Result<str, str>
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    cli_config_text(opts, config_path)?
+}
+
+priv fn cli_loaded_text(move value: Result<str, str>) -> Result<str, str> {
+    match value {
+        .Err(e) => .Err(e.clone()),
+        .Ok(text) => .Ok(text.clone()),
+    }
+}
+
+priv fn cli_loaded_policy(move value: Result<Policy, str>) -> Result<Policy, str> {
+    match value {
+        .Err(e) => .Err(e.clone()),
+        .Ok(policy) => .Ok(policy.clone()),
+    }
+}
+
 priv fn cli_scan_inputs(opts: Cli, config_path: str) -> Result<(str, Policy, str), str>
     needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let config = match cli_config_text(opts, config_path)? {
-        .Err(e) => return .Err(e),
-        .Ok(text) => text,
-    }
-    let policy = match cli_policy_text(opts, config) {
-        .Err(e) => return .Err(e),
-        .Ok(p) => p,
-    }
-    let baseline = match cli_baseline(opts)? {
-        .Err(e) => return .Err(e),
-        .Ok(text) => text,
-    }
+    let config = cli_loaded_text(move cli_scan_config(opts, config_path)?)?
+    let policy = cli_loaded_policy(move cli_scan_policy(opts, config))?
+    let baseline = cli_loaded_text(move cli_baseline(opts)?)?
     .Ok((move config, move policy, move baseline))
 }
 

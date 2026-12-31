@@ -1,16 +1,42 @@
 namespace urubu
 
+priv fn comparable_package_file(dir: str) -> str {
+    if dir == "." { return "package.blood" }
+    "$dir/package.blood"
+}
+
+priv fn comparable_same_identity(current: LocalPackage, prior: LocalPackage) -> bool {
+    current.name == prior.name && current.src == prior.src && current.entry.is_empty() == prior.entry.is_empty()
+}
+
 priv fn comparable_package(root: str, previous: str, dir: str, scope: ComparisonScope) -> str needs { std.sys.Fs } {
-    let file = if dir == "." { "package.blood" } else { "$dir/package.blood" }
+    let file = comparable_package_file(dir)
     if !scope.tracked.contains(file) { return "comparison requires a tracked $file" }
-    let now = std.sys.Fs.read_text(std.path.join(root, file)) ?? return "cannot read current $file"
-    let old = std.sys.Fs.read_text(std.path.join(previous, file)) ?? return "cannot read historical $file"
-    let current = dep_package(dir, now) ?? return "unsupported current package identity in $file"
-    let prior = dep_package(dir, old) ?? return "unsupported historical package identity in $file"
-    if current.name != prior.name || current.src != prior.src || current.entry.is_empty() != prior.entry.is_empty() {
+    let current = match comparable_load(ComparableLoad { root: root.clone(), file: file.clone(), dir: dir.clone(),
+        label: "current" }) {
+        .Ok(pkg) => pkg, .Err(reason) => return reason
+    }
+    let prior = match comparable_load(ComparableLoad { root: previous.clone(), file: file.clone(), dir: dir.clone(),
+        label: "historical" }) {
+        .Ok(pkg) => pkg, .Err(reason) => return reason
+    }
+    if !comparable_same_identity(current, prior) {
         return "cannot compare $file: package name, source root or executable status changed"
     }
     ""
+}
+
+priv struct ComparableLoad {
+    root: str
+    file: str
+    dir: str
+    label: str
+}
+
+priv fn comparable_load(load: ComparableLoad) -> Result<LocalPackage, str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(std.path.join(load.root, load.file)) ?? return .Err("cannot read ${load.label} ${load.file}")
+    let pkg = dep_package(load.dir, text) ?? return .Err("unsupported ${load.label} package identity in ${load.file}")
+    .Ok(move pkg)
 }
 
 fn comparison_identity(root: str, previous: str, scope: ComparisonScope) -> str needs { std.sys.Fs } {

@@ -90,18 +90,26 @@ priv fn ambiguous_current(current: Vec<Finding>, mut ambiguous: Set<str>) {
 // H008 uses a dedicated ambiguity set so reachability evidence cannot
 // change H001-H003 decisions. Repeated or conflicting current rows are not
 // reliable transition evidence.
-priv fn compare_test_only(root: str, current: Vec<Finding>, scope: ComparisonScope, policy: Policy,
-    prior: PriorDefinitions, rules: Vec<str>, mut cache: Map<str, bool>, mut out: Vec<Finding>)
+priv struct CompareTestOnly {
+    root: str
+    current: Vec<Finding>
+    scope: ComparisonScope
+    policy: Policy
+    prior: PriorDefinitions
+    rules: Vec<str>
+}
+
+priv fn compare_test_only(call: CompareTestOnly, mut cache: Map<str, bool>, mut out: Vec<Finding>)
     needs { std.sys.Fs } {
-    if !rules.contains("H008") { return }
+    if !call.rules.contains("H008") { return }
     let ambiguous = Set.new<str>()
-    ambiguous_test_only(current, mut ambiguous)
-    for f in current {
-        if f.rule != "D002" || !in_comparison_scope(f, scope, policy) { continue }
+    ambiguous_test_only(call.current, mut ambiguous)
+    for f in call.current {
+        if f.rule != "D002" || !in_comparison_scope(f, call.scope, call.policy) { continue }
         let key = comparison_key(f.path, f.symbol)
-        if prior.ambiguous.contains(key) || ambiguous.contains(key) { continue }
-        if !executable_file(root, f.path, mut cache) { continue }
-        newly_test_only(f, key, prior, mut out)
+        if call.prior.ambiguous.contains(key) || ambiguous.contains(key) { continue }
+        if !executable_file(call.root, f.path, mut cache) { continue }
+        newly_test_only(f, key, call.prior, mut out)
     }
 }
 
@@ -120,22 +128,45 @@ priv fn in_comparison_scope(f: Finding, scope: ComparisonScope, policy: Policy) 
 
 // H003 can be caused by an edit in a different file. Restrict both comparisons
 // to tracked paths, but do not require a diff hunk on the definition itself.
-fn compare_definitions(root: str, previous: Vec<Finding>, current: Vec<Finding>, scope: ComparisonScope,
-    policy: Policy, rules: Vec<str>, mut out: Vec<Finding>) needs { std.sys.Fs } {
-    let prior = previous_definitions(previous, scope, policy)
-    ambiguous_current(current, mut prior.ambiguous)
+priv struct CompareDefinitions {
+    root: str
+    previous: Vec<Finding>
+    current: Vec<Finding>
+    scope: ComparisonScope
+    policy: Policy
+    rules: Vec<str>
+}
+
+fn compare_definitions(call: CompareDefinitions, mut out: Vec<Finding>) needs { std.sys.Fs } {
+    let prior = previous_definitions(call.previous, call.scope, call.policy)
+    ambiguous_current(call.current, mut prior.ambiguous)
     let cache = Map.new<str, bool>()
-    compare_test_only(root, current, scope, policy, prior, rules, mut cache, mut out)
-    for f in current {
-        if f.rule != "C001" && f.rule != "D001" { continue }
-        if !in_comparison_scope(f, scope, policy) { continue }
-        let key = comparison_key(f.path, f.symbol)
-        if prior.ambiguous.contains(key) { continue }
-        if f.rule == "C001" && rules.contains("H001") {
-            let old = prior.complexity.lookup(key) ?? continue
-            complexity_growth(f, old, mut out)
-        } else if f.rule == "D001" && rules.contains("H003") && executable_file(root, f.path, mut cache) {
-            newly_dead(f, key, prior, mut out)
-        }
+    let shared = CompareTestOnly { root: call.root.clone(), current: call.current.clone(),
+        scope: call.scope.clone(), policy: call.policy.clone(), prior: prior.clone(), rules: call.rules.clone() }
+    compare_test_only(shared, mut cache, mut out)
+    for f in call.current {
+        compare_one_definition(call.root, f, CompareTestOnly { root: call.root.clone(),
+            current: call.current.clone(), scope: call.scope.clone(), policy: call.policy.clone(),
+            prior: prior.clone(), rules: call.rules.clone() }, mut cache, mut out)
+    }
+}
+
+priv fn compare_one_definition(root: str, f: Finding, call: CompareTestOnly,
+    mut cache: Map<str, bool>, mut out: Vec<Finding>) needs { std.sys.Fs } {
+    let scope = call.scope
+    let policy = call.policy
+    let prior = call.prior
+    let rules = call.rules
+    if f.rule != "C001" && f.rule != "D001" { return }
+    if !in_comparison_scope(f, scope, policy) { return }
+    let key = comparison_key(f.path, f.symbol)
+    if prior.ambiguous.contains(key) { return }
+    if f.rule == "C001" && rules.contains("H001") {
+        let old = prior.complexity.lookup(key) ?? return
+        complexity_growth(f, old, mut out)
+        return
+    }
+    if f.rule == "D001" && rules.contains("H003") && executable_file(root, f.path, mut cache) {
+        newly_dead(f, key, prior, mut out)
     }
 }

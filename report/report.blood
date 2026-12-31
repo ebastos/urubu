@@ -30,16 +30,7 @@ priv fn findings_v1(findings: Vec<Finding>) -> Vec<FindingV1> {
 }
 
 /// A complete report, including the final newline for stdout or a file.
-pub fn render(findings: Vec<Finding>, format: str) -> str {
-    let n = findings.len()
-    if format == "json" {
-        return "{\"schema_version\":1,\"count\":$n,\"findings\":${std.json.encode(findings_v1(findings))}}\n"
-    }
-    if format == "sarif" { return sarif_report(findings) }
-
-    let label = if n == 1 { "finding" } else { "findings" }
-    let title = "Urubu: $n $label"
-    let out = ""
+priv fn render_open(mut out: str, format: str, title: str) {
     if format == "html" {
         out.push("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$title</title>\n")
         out.push("<style>body{font:1rem/1.5 system-ui;margin:4vw;color:#17223b}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.6rem;border-bottom:1px solid #ccd4df;overflow-wrap:anywhere}th{background:#eef3f7}tr:hover{background:#f5f8fa}main{overflow:auto}</style>\n")
@@ -47,14 +38,25 @@ pub fn render(findings: Vec<Finding>, format: str) -> str {
     } else if format == "markdown" {
         out.push("# $title\n\n| Location | Severity | Rule | Symbol | Message | Actual | Limit |\n| --- | --- | --- | --- | --- | ---: | ---: |\n")
     }
-    for i in 0..n {
-        append_finding(mut out, findings[i], format)
+}
+
+priv fn render_close(mut out: str, format: str, title: str) {
+    if format == "html" { out.push("</tbody></table></main></html>\n") }
+    else if format != "markdown" { out.push("$title\n") }
+}
+
+pub fn render(findings: Vec<Finding>, format: str) -> str {
+    let n = findings.len()
+    if format == "json" {
+        return "{\"schema_version\":1,\"count\":$n,\"findings\":${std.json.encode(findings_v1(findings))}}\n"
     }
-    if format == "html" {
-        out.push("</tbody></table></main></html>\n")
-    } else if format != "markdown" {
-        out.push("$title\n")
-    }
+    if format == "sarif" { return sarif_report(findings) }
+    let label = if n == 1 { "finding" } else { "findings" }
+    let title = "Urubu: $n $label"
+    let out = ""
+    render_open(mut out, format, title)
+    for i in 0..n { append_finding(mut out, findings[i], format) }
+    render_close(mut out, format, title)
     out
 }
 
@@ -123,18 +125,25 @@ priv fn sarif_report(findings: Vec<Finding>) -> str {
     out
 }
 
+priv fn sarif_region(mut out: str, f: Finding) {
+    if f.line == 0 { return }
+    out.push(",\"region\":{\"startLine\":${f.line}")
+    if f.column > 0 { out.push(",\"startColumn\":${f.column}") }
+    out.push("}")
+}
+
+priv fn sarif_uri(path: str) -> str {
+    let uri = if path.starts_with("/") { "file://" } else { "" }
+    std.enc.push_percent(mut uri, path, .Path)
+    uri
+}
+
 priv fn append_result(mut out: str, f: Finding) {
     let level = if f.severity == "info" { "note" } else { f.severity.clone() }
-    let uri = if f.path.starts_with("/") { "file://" } else { "" }
-    std.enc.push_percent(mut uri, f.path, .Path)
     out.push("{\"ruleId\":${std.json.encode(f.rule)},\"level\":${std.json.encode(level)},")
     out.push("\"message\":{\"text\":${std.json.encode(f.message)}},\"locations\":[{\"physicalLocation\":{")
-    out.push("\"artifactLocation\":{\"uri\":${std.json.encode(uri)}}")
-    if f.line > 0 {
-        out.push(",\"region\":{\"startLine\":${f.line}")
-        if f.column > 0 { out.push(",\"startColumn\":${f.column}") }
-        out.push("}")
-    }
+    out.push("\"artifactLocation\":{\"uri\":${std.json.encode(sarif_uri(f.path))}}")
+    sarif_region(mut out, f)
     out.push("}}],")
     out.push("\"properties\":{\"symbol\":${std.json.encode(f.symbol)},\"actual\":${f.actual},\"limit\":${f.limit}}}")
 }

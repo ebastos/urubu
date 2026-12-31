@@ -109,7 +109,8 @@ test "comparison: H001 uses matched qualified names, not positions or missing ev
         }
         let out: Vec<Finding> = []
         let rules: Vec<str> = ["H001"]
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: move rules }, mut out)
         assert out.len() == 2 && out[0].actual == 3 && out[0].limit == 3
         let .Ok(kept) = filter_findings(policy, out, "") else { assert false; return }
         assert kept.len() == 1 && kept[0].rule == "H001" && kept[0].actual == 4
@@ -139,12 +140,14 @@ test "comparison: H003 lost caller in unchanged file, new definition, preexistin
         current.push(comparison_fact("D001", "untracked.blood", "demo.ignore", 0))
         let rules: Vec<str> = ["H003"]
         let out: Vec<Finding> = []
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: rules.clone() }, mut out)
         assert out.len() == 2 && out[0].rule == "H003" && out[0].message.contains("callers")
         assert out[1].message.contains("New definition") && out[1].limit == 0
         std.sys.write_text(".//package.blood", r#"Package { name: "lib" }"#)?
         out.clear()
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: move rules }, mut out)
         assert out.is_empty()
     }
 }
@@ -169,7 +172,8 @@ test "comparison: H008 needs prior production reachability in both complete inve
         }
         let rules: Vec<str> = ["H008"]
         let out: Vec<Finding> = []
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: move rules }, mut out)
         assert out.len() == 1 && out[0].rule == "H008" && out[0].path == "same.blood"
         assert out[0].symbol == "demo.live" && out[0].line == 30
         assert out[0].severity == "warning" && out[0].actual == 0 && out[0].limit == 0
@@ -199,11 +203,13 @@ test "comparison: H008 omits ambiguous and library functions" {
         current.push(comparison_fact("D002", "lib/mod.blood", "demo.library", 0))
         let rules: Vec<str> = ["H008"]
         let out: Vec<Finding> = []
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: rules.clone() }, mut out)
         assert out.is_empty()
         std.sys.Fs.make_dir_all("/lib")?
         std.sys.write_text("/lib/package.blood", r#"Package { name: "lib" }"#)?
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: move rules }, mut out)
         assert out.is_empty()
     }
 }
@@ -220,7 +226,8 @@ test "comparison: H008 evidence leaves H003 transition behavior unchanged" {
         let current: Vec<Finding> = [comparison_fact("D001", "same.blood", "demo.tested", 0)]
         let rules: Vec<str> = ["H003"]
         let out: Vec<Finding> = []
-        compare_definitions(".", previous, current, scope, policy, rules, mut out)
+        compare_definitions(CompareDefinitions { root: ".", previous: previous.clone(), current: current.clone(),
+            scope: scope.clone(), policy: policy.clone(), rules: move rules }, mut out)
         assert out.len() == 1 && out[0].rule == "H003"
     }
 }

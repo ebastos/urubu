@@ -14,6 +14,13 @@ struct SimilarityIndex {
     older: SimilarityPage = SimilarityPage {}
 }
 
+priv fn token_gram_hash(t0: u64, t1: u64, t2: u64, t3: u64, t4: u64) -> u64 {
+    let hash = std.hash.mix64(t0 ^ t1)
+    hash = std.hash.mix64(hash ^ t2)
+    hash = std.hash.mix64(hash ^ t3)
+    std.hash.mix64(hash ^ t4)
+}
+
 priv fn token_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
     if end <= start + 4 { return [] }
     let grams: Vec<u64> = Vec.with_capacity(end - start - 4)
@@ -23,10 +30,7 @@ priv fn token_grams(ts: Vec<SourceToken>, start: u64, end: u64) -> Vec<u64> {
     let t3 = std.hash.fnv1a(ts[start + 3].value)
     for i in start + 4..end {
         let t4 = std.hash.fnv1a(ts[i].value)
-        let hash = std.hash.mix64(t0 ^ t1)
-        hash = std.hash.mix64(hash ^ t2)
-        hash = std.hash.mix64(hash ^ t3)
-        hash = std.hash.mix64(hash ^ t4)
+        let hash = token_gram_hash(t0, t1, t2, t3, t4)
         grams.push(hash)
         t0 = t1
         t1 = t2
@@ -98,12 +102,22 @@ fn similar_body(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceTo
     let grams = token_grams(ts, h.open + 1, stats.end)
     let seeds = gram_anchors(grams)
     let (score, origin) = similar_origin(index, grams, seeds)
+    similar_body_report(path, h, ts, score, origin, mut findings)
+    similar_body_store(path, h, ts, move grams, seeds, mut index)
+}
+
+priv fn similar_body_report(path: str, h: SourceHeader, ts: Vec<SourceToken>, score: u64,
+    origin: CloneOrigin, mut findings: Vec<Finding>) {
+    if score < 90 { return }
     let line = ts[h.start].line
-    if score >= 90 {
-        findings.push(Finding { rule: "R004", path: path.clone(), line: line, column: ts[h.start].column,
-            symbol: h.name.clone(), message: "$score% similar five-token sequences to ${clone_origin_text(origin)}",
-            severity: "info", actual: score, limit: 0, related: [clone_origin_location(origin)] })
-    }
+    findings.push(Finding { rule: "R004", path: path.clone(), line: line, column: ts[h.start].column,
+        symbol: h.name.clone(), message: "$score% similar five-token sequences to ${clone_origin_text(origin)}",
+        severity: "info", actual: score, limit: 0, related: [clone_origin_location(origin)] })
+}
+
+priv fn similar_body_store(path: str, h: SourceHeader, ts: Vec<SourceToken>, move grams: Vec<u64>,
+    seeds: Vec<u64>, mut index: SimilarityIndex) {
+    let line = ts[h.start].line
     if index.recent.size + grams.len() > 262144 {
         index.older = std.mem.replace(mut index.recent, SimilarityPage {})
     }

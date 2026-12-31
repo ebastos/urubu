@@ -45,15 +45,23 @@ priv fn success_exit(ts: Vec<SourceToken>, start: u64, end: u64) -> bool {
 
 // Narrow CLI idiom: the discarded try must be immediately followed by
 // a literal successful exit, not a catch, propagation or a helper call.
+priv fn cli_output_prefix() -> Vec<str> {
+    ["let", "_", "=", "try", "std", ".", "sys", ".", "Stdio", ".", "write_out", "("]
+}
+
+priv fn cli_output_match(ts: Vec<SourceToken>, i: u64, end: u64, prefix: Vec<str>) -> bool {
+    if i + prefix.len() >= end || ts[i].value != "let" { return false }
+    for j in 0..prefix.len() {
+        if ts[i + j].value != prefix[j] { return false }
+    }
+    true
+}
+
 fn cli_output_loss(path: str, h: SourceHeader, end: u64, ts: Vec<SourceToken>, mut out: Vec<Finding>) {
     if h.name != "main" { return }
-    let prefix: Vec<str> = ["let", "_", "=", "try", "std", ".", "sys", ".", "Stdio", ".", "write_out", "("]
+    let prefix = cli_output_prefix()
     for i in h.open + 1..end {
-        if i + prefix.len() >= end || ts[i].value != "let" { continue }
-        let matched = for j in 0..prefix.len() {
-            if ts[i + j].value != prefix[j] { break false }
-        } else { true }
-        if !matched { continue }
+        if !cli_output_match(ts, i, end, prefix) { continue }
         let close = manifest_delimited_end(ts.view_of(), i + prefix.len() - 1, "(", ")") ?? continue
         if !success_exit(ts, close + 1, end) { continue }
         out.push(Finding { rule: "M010", path: path.clone(), symbol: h.name.clone(), line: ts[i].line,

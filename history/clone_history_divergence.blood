@@ -15,8 +15,7 @@ struct CloneDivergenceChoice {
 
 /// Choose old exact groups for H016 before the current scan. Bounds keep a
 /// large clone family from causing quadratic matching or unbounded storage.
-fn clone_history_prepare(mut history: CloneHistory) {
-    if !history.enabled { return }
+priv fn clone_history_prepare_groups(history: CloneHistory) -> Vec<Vec<str>> {
     let ids: Map<str, u64> = Map.new()
     let members: Vec<Vec<str>> = []
     for i in 0..history.old.len() {
@@ -29,20 +28,36 @@ fn clone_history_prepare(mut history: CloneHistory) {
         }
         members[id].push(occurrence.identity.clone())
     }
+    members
+}
+
+priv fn clone_history_select_group(mut history: CloneHistory, identities: Vec<str>) {
+    let group = CloneCandidateGroup {}
+    for i in 0..identities.len() {
+        if group.identities.len() >= 8 { break }
+        let identity = identities[i].clone()
+        group.identities.push(identity.clone())
+        let _ = history.similarity_identities.insert(identity)
+    }
+    history.candidates.push(move group)
+}
+
+fn clone_history_prepare(mut history: CloneHistory) {
+    if !history.enabled { return }
+    let members = clone_history_prepare_groups(history)
     let selected: u64 = 0
     for id in 0..members.len() {
         if selected >= 32 { break }
         if members[id].len() < 2 { continue }
-        let group = CloneCandidateGroup {}
-        for i in 0..members[id].len() {
-            if group.identities.len() >= 8 { break }
-            let identity = members[id][i].clone()
-            group.identities.push(identity.clone())
-            let _ = history.similarity_identities.insert(identity)
-        }
-        history.candidates.push(move group)
+        clone_history_select_group(mut history, members[id])
         selected += 1
     }
+}
+
+priv fn clone_history_note_relation(mut choice: CloneDivergenceChoice, b: CloneOccurrence, score: u64) {
+    if choice.related.len() >= 4 { return }
+    choice.related.push("${clone_history_location(b)} $score%")
+    choice.locations.push(clone_history_related(b, "clone-related"))
 }
 
 fn clone_history_relations(history: CloneHistory, members: Vec<u64>, i: u64) -> CloneDivergenceChoice {
@@ -57,10 +72,7 @@ fn clone_history_relations(history: CloneHistory, members: Vec<u64>, i: u64) -> 
         if score < 70 { continue }
         choice.count += 1
         if score > choice.best { choice.best = score }
-        if choice.related.len() < 4 {
-            choice.related.push("${clone_history_location(b)} $score%")
-            choice.locations.push(clone_history_related(b, "clone-related"))
-        }
+        clone_history_note_relation(mut choice, b, score)
     }
     choice
 }
@@ -78,6 +90,13 @@ fn clone_history_best_relation(history: CloneHistory, members: Vec<u64>) -> Clon
         }
     }
     best
+}
+
+priv fn clone_history_divergence_finding(at: CloneOccurrence, move best: CloneDivergenceChoice) -> Finding {
+    let message = "Previously identical copies now differ; ${best.best}% shared five-token logic remains. Related: ${std.text.join(best.related, ", ")}."
+    Finding { rule: "H016", path: at.path.clone(), line: at.line, column: at.column,
+        symbol: at.name.clone(), message: move message, severity: "info", actual: best.best, limit: 0,
+        before_state: "identical", after_state: "divergent", related: move best.locations }
 }
 
 fn clone_history_candidate(history: CloneHistory, candidate: CloneCandidateGroup,
@@ -98,10 +117,7 @@ fn clone_history_candidate(history: CloneHistory, candidate: CloneCandidateGroup
     let best = clone_history_best_relation(history, members)
     if best.count == 0 { return }
     let at = history.current.get_view(best.anchor) ?? return
-    let message = "Previously identical copies now differ; ${best.best}% shared five-token logic remains. Related: ${std.text.join(best.related, ", ")}."
-    out.push(Finding { rule: "H016", path: at.path.clone(), line: at.line, column: at.column,
-        symbol: at.name.clone(), message: move message, severity: "info", actual: best.best, limit: 0,
-        before_state: "identical", after_state: "divergent", related: move best.locations })
+    out.push(clone_history_divergence_finding(at, move best))
 }
 
 /// H016: previously identical routines that now differ but still share

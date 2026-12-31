@@ -161,16 +161,22 @@ priv fn h011_effect_message(module: str, kind: str, entry: str, matched: EffectM
     "Newly introduced forbidden failure $entry in module $module"
 }
 
-priv fn h011_check_effect_entries(d: Definition, kind: str, entries: Set<str>,
-    previous: Set<str>, policy: Policy, mut seen: Set<str>, mut out: Vec<Finding>) {
-    for entry in h011_sorted_entries(entries) {
-        let .Some(matched) = forbidden_effect(policy, d.module, kind, entry) else { continue }
-        let key = h011_key([d.module.clone(), d.name.clone(), kind.clone(), entry.clone()])
-        if previous.contains(key) || !seen.insert(key) { continue }
+priv struct H011EffectCall {
+    kind: str
+    entries: Set<str>
+    previous: Set<str>
+    policy: Policy
+}
+
+priv fn h011_check_effect_entries(d: Definition, call: H011EffectCall, mut seen: Set<str>, mut out: Vec<Finding>) {
+    for entry in h011_sorted_entries(call.entries) {
+        let .Some(matched) = forbidden_effect(call.policy, d.module, call.kind, entry) else { continue }
+        let key = h011_key([d.module.clone(), d.name.clone(), call.kind.clone(), entry.clone()])
+        if call.previous.contains(key) || !seen.insert(key) { continue }
         out.push(Finding {
             rule: "H011", path: d.file.clone(), line: 0, column: 0,
-            symbol: "${d.name} $kind $entry",
-            message: h011_effect_message(d.module, kind, entry, matched),
+            symbol: "${d.name} ${call.kind} $entry",
+            message: h011_effect_message(d.module, call.kind, entry, matched),
             severity: "error", actual: 1, limit: 0,
         })
     }
@@ -186,8 +192,10 @@ priv fn h011_new_effects(current: CompilerGraph, previous: Set<str>, policy: Pol
             .Err(reason) => return reason,
         }
         if !h011_allowed(policy, d.module) || !h011_allowed(policy, d.file) { continue }
-        h011_check_effect_entries(d, "needs", parsed.needs, previous, policy, mut seen, mut out)
-        h011_check_effect_entries(d, "fails", parsed.fails, previous, policy, mut seen, mut out)
+        h011_check_effect_entries(d, H011EffectCall { kind: "needs", entries: parsed.needs,
+            previous: previous.clone(), policy: policy.clone() }, mut seen, mut out)
+        h011_check_effect_entries(d, H011EffectCall { kind: "fails", entries: parsed.fails,
+            previous: previous.clone(), policy: policy.clone() }, mut seen, mut out)
     }
     ""
 }

@@ -33,19 +33,24 @@ fn lint_delta(path: str, old: LintPolicy, now: LintPolicy, mut out: Vec<Finding>
 
 // Check each path component before reading an optional live input. An absent
 // file has defaults; an unreadable or non-regular one is not an empty policy.
+priv fn optional_input_entry(entries: Vec<std.sys.DirEntry>, name: str, last: bool, path: str) -> Result<bool, str> {
+    for e in entries {
+        if e.name != name { continue }
+        if last {
+            if !(e.kind is .File) { return .Err("not a regular review input: $path") }
+        } else if !(e.kind is .Dir) { return .Err("invalid review directory: $path") }
+        return .Ok(true)
+    }
+    .Ok(false)
+}
+
 fn optional_input(root: str, path: str, fallback: str) -> Result<str, str> needs { std.sys.Fs } {
     if !snapshot_path(path) { return .Err("invalid review path: $path") }
     let parts = path.split("/")
     let dir = root.clone()
     for i in 0..parts.len() {
         let entries = std.sys.Fs.list(dir) ?? return .Err("cannot inspect $dir")
-        let found = for e in entries {
-            if e.name != parts[i] { continue }
-            if i + 1 == parts.len() {
-                if !(e.kind is .File) { return .Err("not a regular review input: $path") }
-            } else if !(e.kind is .Dir) { return .Err("invalid review directory: $path") }
-            break true
-        } else { false }
+        let found = optional_input_entry(entries, parts[i], i + 1 == parts.len(), path)?
         if !found { return .Ok(fallback.clone()) }
         dir = std.path.join(dir, parts[i])
     }
@@ -81,18 +86,23 @@ priv fn native_field_valid(ts: [SourceToken], i: u64, close: u64, fields: Map<st
     ts[i].word && i + 2 < close && ts[i + 1].value == ":" && !fields.contains(ts[i].value)
 }
 
+priv fn native_bracket(v: str, mut stack: Vec<str>, key: str) -> str {
+    match v {
+        "[" => { stack.push("]"); "" },
+        "{" => { stack.push("}"); "" },
+        "(" => { stack.push(")"); "" },
+        "]" | "}" | ")" => if (try stack.pop()).ok() != .Some(v.clone()) { "unbalanced Ffi.$key" } else { "" },
+        _ => "",
+    }
+}
+
 priv fn native_value(ts: [SourceToken], at: u64, stop: u64, key: str) -> Result<str, str> {
     let value = ""
     let stack: Vec<str> = []
     for j in at..stop {
         let v = ts[j].value
-        match v {
-            "[" => stack.push("]"),
-            "{" => stack.push("}"),
-            "(" => stack.push(")"),
-            "]" | "}" | ")" => if (try stack.pop()).ok() != .Some(v.clone()) { return .Err("unbalanced Ffi.$key") },
-            _ => {},
-        }
+        let problem = native_bracket(v, mut stack, key)
+        if !problem.is_empty() { return .Err(move problem) }
         if v != "," { value.push("${v.len()}:$v") }
     }
     if !stack.is_empty() || value.is_empty() { return .Err("invalid Ffi.$key") }
@@ -106,17 +116,22 @@ fn native_config(ts: [SourceToken], colon: u64, end: u64, path: str,
     if close >= end { return .Err("unterminated Ffi in $path") }
     let i = colon + 3
     while i < close {
-        if ts[i].value == "," { i += 1; continue }
-        let key = ts[i].value
-        if !native_field_valid(ts, i, close, fields) {
-            return .Err("invalid or duplicate Ffi field in $path")
-        }
-        let next = native_end(ts, i + 1, close, path, key)?
-        let value = native_value(ts, i + 2, next, key)?
-        fields.insert(key.clone(), move value)
-        i = next
+        i = native_config_field(ts, i, close, path, mut fields)?
     }
     .Ok(close + 1)
+}
+
+priv fn native_config_field(ts: [SourceToken], i: u64, close: u64, path: str,
+    mut fields: Map<str, str>) -> Result<u64, str> {
+    if ts[i].value == "," { return .Ok(i + 1) }
+    let key = ts[i].value
+    if !native_field_valid(ts, i, close, fields) {
+        return .Err("invalid or duplicate Ffi field in $path")
+    }
+    let next = native_end(ts, i + 1, close, path, key)?
+    let value = native_value(ts, i + 2, next, key)?
+    fields.insert(key.clone(), move value)
+    .Ok(next)
 }
 
 priv fn native_end(ts: [SourceToken], colon: u64, close: u64, path: str, key: str) -> Result<u64, str> {
@@ -159,28 +174,37 @@ priv fn pin_conflict(root: str, paths: Vec<str>, mut pins: Map<str, str>) -> Res
     .Ok(())
 }
 
+priv fn manifest_input_one(target: CompareTarget, path: str, mut before: Map<str, str>,
+    mut after: Map<str, str>, mut out: Vec<Finding>) -> Result<(), str> needs { std.sys.Fs } {
+    let prior = contract_previous_path(target.scope, path)?
+    let old = input_manifest(target.previous_root, prior, true)?
+    let now = input_manifest(target.root, path, false)?
+    if target.rules.contains("H022") { native_delta(path, old, now, mut out) }
+    before.insert(path.clone(), old.toolchain.clone())
+    after.insert(path.clone(), now.toolchain.clone())
+    .Ok(())
+}
+
+priv fn manifest_pin_findings(paths: Vec<str>, before: Map<str, str>, after: Map<str, str>, mut out: Vec<Finding>) {
+    for path in paths {
+        let conflict = after.lookup(path) ?? continue
+        if conflict != "" && before.lookup(path) != .Some(conflict.clone()) {
+            out.push(input_change("H024", path, ("toolchain", "Conflicting Blood toolchain pins: $conflict")))
+        }
+    }
+}
+
 priv fn manifest_inputs(target: CompareTarget, mut out: Vec<Finding>) -> Result<(), str> needs { std.sys.Fs } {
     let paths = contract_manifest_paths(target.scope, target.policy, true)
     let before = Map.new<str, str>()
     let after = Map.new<str, str>()
     for path in paths {
-        let prior = contract_previous_path(target.scope, path)?
-        let old = input_manifest(target.previous_root, prior, true)?
-        let now = input_manifest(target.root, path, false)?
-        if target.rules.contains("H022") { native_delta(path, old, now, mut out) }
-        before.insert(path.clone(), old.toolchain.clone())
-        after.insert(path.clone(), now.toolchain.clone())
+        manifest_input_one(target, path, mut before, mut after, mut out)?
     }
-    if target.rules.contains("H024") {
-        pin_conflict(target.previous_root, paths, mut before)?
-        pin_conflict(target.root, paths, mut after)?
-        for path in paths {
-            let conflict = after.lookup(path) ?? continue
-            if conflict != "" && before.lookup(path) != .Some(conflict.clone()) {
-                out.push(input_change("H024", path, ("toolchain", "Conflicting Blood toolchain pins: $conflict")))
-            }
-        }
-    }
+    if !target.rules.contains("H024") { return .Ok(()) }
+    pin_conflict(target.previous_root, paths, mut before)?
+    pin_conflict(target.root, paths, mut after)?
+    manifest_pin_findings(paths, before, after, mut out)
     .Ok(())
 }
 

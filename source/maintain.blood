@@ -21,38 +21,56 @@ priv fn fragment_finding(path: str, at: SourceToken, tiny: u64) -> Finding {
 
 /// Require a concentration of small helpers, not just a large file.
 /// Keep below-limit candidates so configured thresholds still apply.
+@derive(Copy)
+priv struct FragmentCounts {
+    total: u64 = 0
+    tiny: u64 = 0
+    first: u64 = 0
+}
+
+priv fn fragment_consider(ts: Vec<SourceToken>, start: u64, mut counts: FragmentCounts) -> u64 {
+    let header = source_header(ts, start) ?? return start + 1
+    let body = source_body(ts, header.open)
+    if body.end == ts.len() { return ts.len() }
+    counts.total += 1
+    if fragment_tiny(ts, start, header, body) {
+        if counts.tiny == 0 { counts.first = start }
+        counts.tiny += 1
+    }
+    body.end + 1
+}
+
 priv fn fragmentation(path: str, ts: Vec<SourceToken>, mut findings: Vec<Finding>) {
-    let total: u64 = 0
-    let tiny: u64 = 0
-    let first: u64 = 0
+    let counts = FragmentCounts {}
     let i: u64 = 0
     while i < ts.len() {
-        let start = i
-        i += 1
-        if ts[start].value != "fn" { continue }
-        let header = source_header(ts, start) ?? continue
-        let body = source_body(ts, header.open)
-        if body.end == ts.len() { break }
-        i = body.end + 1
-        total += 1
-        if !fragment_tiny(ts, start, header, body) { continue }
-        if tiny == 0 { first = start }
-        tiny += 1
+        if ts[i].value != "fn" { i += 1; continue }
+        i = fragment_consider(ts, i, mut counts)
     }
-    if tiny > 0 && tiny * 4 >= total * 3 { findings.push(fragment_finding(path, ts[first], tiny)) }
+    if counts.tiny > 0 && counts.tiny * 4 >= counts.total * 3 {
+        findings.push(fragment_finding(path, ts[counts.first], counts.tiny))
+    }
 }
 
 /// An assignment is required as evidence. Calls and returns alone are
 /// too easily confused with prose or lists of API signatures.
-priv fn assignment(ts: Vec<SourceToken>) -> bool {
-    if ts.len() < 3 || !ts[0].word { return false }
-    if ts[1].value == "=" && ts[2].value != "=" && ts[2].value != ">" { return true }
+priv fn assignment_bare(ts: Vec<SourceToken>) -> bool {
+    ts[1].value == "=" && ts[2].value != "=" && ts[2].value != ">"
+}
+
+priv fn assignment_let(ts: Vec<SourceToken>) -> bool {
     if ts[0].value != "let" || !ts[1].word { return false }
     for i in 2..ts.len() - 1 {
         if ts[i].value == "=" && ts[i + 1].value != "=" { return true }
         if i == 2 && ts[i].value != ":" { return false }
     }
     false
+}
+
+priv fn assignment(ts: Vec<SourceToken>) -> bool {
+    if ts.len() < 3 || !ts[0].word { return false }
+    if assignment_bare(ts) { return true }
+    assignment_let(ts)
 }
 
 priv fn code_statement(ts: Vec<SourceToken>) -> bool {

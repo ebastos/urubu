@@ -1,13 +1,15 @@
 namespace urubu
 
-pub fn cli_rules() -> Map<str, str> {
-    let rules: Map<str, str> = Map.new()
+priv fn cli_rules_dead(mut rules: Map<str, str>) {
     rules.insert("D001", "Unreachable definition. Verify entry points before removing dead code.")
     rules.insert("D002", "Reachable only from tests. Consider moving the helper to test code.")
     rules.insert("D003", "Connected group of unreachable functions. Review their shared entry points together.")
     rules.insert("D004", "All production definitions in a non-entry module are unreachable. Check application wiring.")
     rules.insert("D005", "Explicitly public function in an executable is unreachable or used only by tests. Verify intended callers.")
     rules.insert("D006", "No observed use of a direct local workspace dependency. Check for implicit uses and intended wiring.")
+}
+
+priv fn cli_rules_complexity(mut rules: Map<str, str>) {
     rules.insert("C001", "Cyclomatic complexity > 10. Extract independent decisions.")
     rules.insert("C002", "Cognitive complexity > 15. Simplify nested control flow.")
     rules.insert("C003", "Nesting depth > 4. Prefer guard clauses.")
@@ -16,11 +18,17 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("C006", "Expression count > 100. Split the function into smaller steps.")
     rules.insert("C007", "Branch count > 8. Consider a table or simpler predicates.")
     rules.insert("C008", "Effect and failure surface > 5. Narrow required capabilities or error variants. Opt-in; measurement remains in stats.")
+}
+
+priv fn cli_rules_clones(mut rules: Map<str, str>) {
     rules.insert("R001", "Identical bodies of at least 50 tokens. Consider sharing the implementation.")
     rules.insert("R002", "Identifier-normalized clones of at least 50 tokens. Check for shared logic.")
     rules.insert("R003", "Identical nontrivial bodies of 15 to 49 tokens, capped by the R001 limit. Check whether sharing improves clarity.")
     rules.insert("R004", "Bodies of 80 to 16384 tokens with at least 90% five-token similarity. Check for shared logic.")
     rules.insert("R005", "A call of at least 12 tokens appears > 2 times in one function. Check side effects before extracting.")
+}
+
+priv fn cli_rules_architecture(mut rules: Map<str, str>) {
     rules.insert("A001", "Dependency cycle. Separate shared concerns to break the cycle.")
     rules.insert("A002", "Fan-out > 15 callees. Review mixed responsibilities.")
     rules.insert("A003", "Fan-in > 25 callers. Review change impact before editing.")
@@ -30,6 +38,9 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("A007", "Isolated module in a multi-module application. Check application wiring.")
     rules.insert("A008", "Forbidden effect or failure requirement. Respect configured effect boundaries.")
     rules.insert("A009", "Forbidden explicit provider. Move wiring to an allowed module or inject the service.")
+}
+
+priv fn cli_rules_smells(mut rules: Map<str, str>) {
     rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value. Opt-in.")
     rules.insert("M002", "File length > 500 lines. Split by responsibility. Opt-in; measurement remains in stats.")
     rules.insert("M003", "Module size > 100 definitions. Consider a separate module. Opt-in; measurement remains in stats.")
@@ -40,6 +51,9 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work. Opt-in.")
     rules.insert("M009", "An if contains only another if, without else branches or bindings. Consider combining their conditions.")
     rules.insert("M010", "Discarded stdout write result before successful CLI exit. Propagate output failures. Opt-in.")
+}
+
+priv fn cli_rules_history_core(mut rules: Map<str, str>) {
     rules.insert("H001", "Complexity increased by > 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.")
     rules.insert("H002", "An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.")
     rules.insert("H003", "Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.")
@@ -48,6 +62,9 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H006", "Net growth > 100 lines. Check whether the file should be split. Opt-in; measurement remains in stats.")
     rules.insert("H007", "Net growth > 5 public declarations. Review the expanded API. Opt-in; measurement remains in stats.")
     rules.insert("H008", "Production-reachable definition is now reachable only from tests. Check for a removed production caller. Requires explicit selection and a revision.")
+}
+
+priv fn cli_rules_history_contracts(mut rules: Map<str, str>) {
     rules.insert("H009", "New function cyclomatic complexity exceeds the configured C001 limit. Skip matched names, same-name moves and ambiguous symbols. Requires explicit selection and a revision.")
     rules.insert("H010", "Identifier-normalized clone group gained redundant copies beyond exact H002 growth. Check for shared logic. Requires explicit selection and a revision.")
     rules.insert("H011", "Newly introduced forbidden dependency, dependency cycle or forbidden effect/provider. Compare architecture graphs. Requires explicit selection and a revision.")
@@ -56,6 +73,9 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H014", "Explicitly public API was removed or made non-public. Requires explicit selection and a revision.")
     rules.insert("H015", "New inline suppression or relaxed urubu.json policy since a revision. Review added exceptions, disabled checks, lower severity, raised limits, new exclusions and removed boundaries or effect boundaries. Requires explicit selection and a revision.")
     rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Informational; requires explicit selection and a revision.")
+}
+
+priv fn cli_rules_history_manifests(mut rules: Map<str, str>) {
     rules.insert("H017", "Package manifest capabilities were added. Requires explicit selection and a revision.")
     rules.insert("H018", "Dependency or grant authority was added. Requires explicit selection and a revision.")
     rules.insert("H019", "Public struct or enum contract changed. Check constructors and exhaustive patterns.")
@@ -64,6 +84,18 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H022", "Native FFI configuration changed. Review archive pins, imports and linker settings.")
     rules.insert("H023", "Public trait or service contract changed. Review implementations and consumers.")
     rules.insert("H024", "New conflicting Blood toolchain pins. Align manifest and .blood-version pins. Opt-in.")
+}
+
+pub fn cli_rules() -> Map<str, str> {
+    let rules: Map<str, str> = Map.new()
+    cli_rules_dead(mut rules)
+    cli_rules_complexity(mut rules)
+    cli_rules_clones(mut rules)
+    cli_rules_architecture(mut rules)
+    cli_rules_smells(mut rules)
+    cli_rules_history_core(mut rules)
+    cli_rules_history_contracts(mut rules)
+    cli_rules_history_manifests(mut rules)
     rules
 }
 

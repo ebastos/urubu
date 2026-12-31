@@ -34,6 +34,37 @@ priv fn provider_history_requested(target: CompareTarget) -> bool {
     target.rules.contains("H020") || (target.rules.contains("H011") && !target.policy.providers.is_empty())
 }
 
+priv struct ProviderTexts {
+    old: str
+    text: str
+    base: str
+}
+
+priv fn provider_history_texts(target: CompareTarget, path: str) -> Result<Option<ProviderTexts>, str>
+    needs { std.sys.Fs } {
+    if !target.scope.tracked.contains(path) { return .Ok(.None) }
+    let old = contract_previous_path(target.scope, path)?
+    let text = std.sys.Fs.read_text(std.path.join(target.root, path)) ?? return .Err("cannot inspect providers in $path")
+    if !text.contains("provide") { return .Ok(.None) }
+    let base = policy_history_optional(std.path.join(target.previous_root, old), old)?
+    if base == text && provider_module(old) == provider_module(path) { return .Ok(.None) }
+    .Ok(.Some(ProviderTexts { old: move old, text: move text, base: move base }))
+}
+
+priv fn provider_history_path(target: CompareTarget, path: str, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let loaded = match provider_history_texts(target, path) {
+        .Err(e) => return e,
+        .Ok(value) => value,
+    }
+    let .Some(texts) = loaded else { return "" }
+    let before: Vec<Finding> = []
+    let after: Vec<Finding> = []
+    provider_sites(texts.old, source_scan(texts.base).tokens, mut before)
+    provider_sites(path, source_scan(texts.text).tokens, mut after)
+    provider_delta(before, after, target.policy, target.rules, mut out)
+    ""
+}
+
 fn provider_history(target: CompareTarget, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
     if !provider_history_requested(target) { return "" }
     let paths: Vec<str> = []
@@ -41,19 +72,8 @@ fn provider_history(target: CompareTarget, mut out: Vec<Finding>) -> str needs {
     if issue != "" { return issue }
     paths.sort()
     for path in paths {
-        if !target.scope.tracked.contains(path) { continue }
-        let old = match contract_previous_path(target.scope, path) { .Ok(p) => p, .Err(e) => return e }
-        let text = std.sys.Fs.read_text(std.path.join(target.root, path)) ?? return "cannot inspect providers in $path"
-        if !text.contains("provide") { continue }
-        let base = match policy_history_optional(std.path.join(target.previous_root, old), old) {
-            .Ok(s) => s, .Err(e) => return e,
-        }
-        if base == text && provider_module(old) == provider_module(path) { continue }
-        let before: Vec<Finding> = []
-        let after: Vec<Finding> = []
-        provider_sites(old, source_scan(base).tokens, mut before)
-        provider_sites(path, source_scan(text).tokens, mut after)
-        provider_delta(before, after, target.policy, target.rules, mut out)
+        let problem = provider_history_path(target, path, mut out)
+        if !problem.is_empty() { return problem }
     }
     ""
 }

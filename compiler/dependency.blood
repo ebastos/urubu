@@ -22,12 +22,16 @@ priv fn dep_literal(value: str) -> str {
     value[1..value.len() - 1].clone()
 }
 
+priv fn dep_field_hit(ts: [SourceToken], i: u64, depth: u64, key: str) -> bool {
+    depth == 1 && ts[i].value == key && i + 2 < ts.len() && ts[i + 1].value == ":"
+}
+
 priv fn dep_field(ts: [SourceToken], key: str, fallback: str) -> str {
     let depth = 0u64
     for i in 0..ts.len() {
         if ts[i].value == "{" { depth += 1 }
         if ts[i].value == "}" && depth > 0 { depth -= 1 }
-        if depth == 1 && ts[i].value == key && i + 2 < ts.len() && ts[i + 1].value == ":" {
+        if dep_field_hit(ts, i, depth, key) {
             if key == "src" && ts[i + 2].value == "\"\"" { return "." }
             return dep_literal(ts[i + 2].value)
         }
@@ -40,18 +44,23 @@ priv fn dep_relative(dir: str) -> bool {
         std.path.normalize(dir) == dir
 }
 
+priv fn dep_member_list(ts: Vec<SourceToken>, start: u64) -> Vec<str> {
+    let dirs: Vec<str> = []
+    for j in start..ts.len() {
+        if ts[j].value == "]" { return dirs }
+        if ts[j].value == "," { continue }
+        let dir = dep_literal(ts[j].value)
+        if !dep_relative(dir) || dirs.contains(dir) { return [] }
+        dirs.push(move dir)
+    }
+    []
+}
+
 fn dep_members(text: str) -> Vec<str> {
     let ts = source_scan(text).tokens
-    let dirs: Vec<str> = []
     for i in 2u64..ts.len() {
         if ts[i - 2].value != "members" || ts[i - 1].value != ":" || ts[i].value != "[" { continue }
-        for j in i + 1..ts.len() {
-            if ts[j].value == "]" { return dirs }
-            if ts[j].value == "," { continue }
-            let dir = dep_literal(ts[j].value)
-            if !dep_relative(dir) || dirs.contains(dir) { return [] }
-            dirs.push(move dir)
-        }
+        return dep_member_list(ts, i + 1)
     }
     []
 }
@@ -66,6 +75,34 @@ fn dep_package(dir: str, text: str) -> Option<LocalPackage> {
         entry: dep_field(ts, "entry", ""), manifest: std.path.normalize("$dir/package.blood"), tokens: ts })
 }
 
+@derive(Copy)
+priv enum DepSource { Workspace, Local, Foreign, Invalid }
+
+// Classify a `source:` value at ts[i]. .Workspace continues as local;
+// .Local and .Foreign rewrite the local flag; .Invalid rejects the entry.
+priv fn dep_local_source(ts: [SourceToken], i: u64, dir: str, target: LocalPackage) -> DepSource {
+    if i + 2 >= ts.len() || ts[i + 1].value != "." { return .Invalid }
+    if ts[i + 2].value == "Workspace" { return .Workspace }
+    if ts[i + 2].value != "Path" { return .Invalid }
+    let path = dep_field(ts[i + 2..ts.len()], "path", "")
+    if path != "" && !path.starts_with("/") && std.path.normalize("$dir/$path") == target.dir { return .Local }
+    .Foreign
+}
+
+priv fn dep_local_key(key: str) -> bool {
+    key == "name" || key == "path" || key == "caps" || key == "allow_ffi"
+}
+
+// Apply one `source:` field. .None rejects the declaration; .Some(flag)
+// rewrites the local bit. Workspace leaves the flag unchanged.
+priv fn dep_local_apply_source(ts: [SourceToken], i: u64, dir: str, target: LocalPackage,
+    local: bool) -> Option<bool> {
+    let source = dep_local_source(ts, i, dir, target)
+    if source is .Invalid { return .None }
+    if source is .Workspace { return .Some(local) }
+    .Some(source is .Local)
+}
+
 // A missing source means .Workspace. Never infer a local declaration from
 // a same-named .Git or .Blood import or from an unknown alias field.
 priv fn dep_local(ts: [SourceToken], dir: str, target: LocalPackage) -> bool {
@@ -73,17 +110,12 @@ priv fn dep_local(ts: [SourceToken], dir: str, target: LocalPackage) -> bool {
     let local = true
     for i in 1u64..ts.len() {
         if ts[i].value != ":" { continue }
-        match ts[i - 1].value {
-            "name" | "path" | "caps" | "allow_ffi" => {},
-            "source" => {
-                if i + 2 >= ts.len() || ts[i + 1].value != "." { return false }
-                if ts[i + 2].value == "Workspace" { continue }
-                if ts[i + 2].value != "Path" { return false }
-                let path = dep_field(ts[i + 2..ts.len()], "path", "")
-                local = path != "" && !path.starts_with("/") && std.path.normalize("$dir/$path") == target.dir
-            },
-            _ => return false,
+        let key = ts[i - 1].value
+        if key == "source" {
+            local = dep_local_apply_source(ts, i, dir, target, local) ?? return false
+            continue
         }
+        if !dep_local_key(key) { return false }
     }
     local
 }
@@ -245,17 +277,34 @@ fn dep_mentions(text: str, mut evidence: DepEvidence, library: bool) -> bool {
     false
 }
 
+priv fn dep_observed_file(root: str, path: str, mut evidence: DepEvidence, library: bool)
+    -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    dep_mentions(std.sys.Fs.read_text("$root/$path")?, mut evidence, library)
+}
+
+priv fn dep_source_name(name: str) -> bool {
+    name.ends_with(".blood") && name != "package.blood"
+}
+
+// One directory entry: .Some(true) means the target may be used; .None continues.
+priv fn dep_observed_item(root: str, dir: str, item: std.sys.DirEntry, mut evidence: DepEvidence,
+    library: bool) -> Option<bool> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let path = "$dir/${item.name}"
+    if item.kind is .Symlink { return .Some(true) }
+    if item.name.starts_with(".") { return .None }
+    if item.kind is .Dir {
+        if dep_observed(root, path, mut evidence, library)? { return .Some(true) }
+        return .None
+    }
+    if !dep_source_name(item.name) { return .None }
+    if !(item.kind is .File) || dep_observed_file(root, path, mut evidence, library)? { return .Some(true) }
+    .None
+}
+
 // Walk source roots independently: test-only files need not occur in outline.
 priv fn dep_observed(root: str, dir: str, mut evidence: DepEvidence, library: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for item in std.sys.Fs.list("$root/$dir")? {
-        let path = "$dir/${item.name}"
-        if item.kind is .Symlink { return true }
-        if item.name.starts_with(".") { continue }
-        if item.kind is .Dir {
-            if dep_observed(root, path, mut evidence, library)? { return true }
-        } else if item.name.ends_with(".blood") && item.name != "package.blood" {
-            if !(item.kind is .File) || dep_mentions(std.sys.Fs.read_text("$root/$path")?, mut evidence, library) { return true }
-        }
+        if dep_observed_item(root, dir, item, mut evidence, library)? is .Some(true) { return true }
     }
     false
 }
@@ -281,20 +330,33 @@ fn dep_directories(root: str, text: str) -> Vec<str> needs { std.sys.Fs } fails 
     dirs
 }
 
+priv fn dep_confirm_args(pkg: LocalPackage, mode: CompilerMode) -> Vec<str> {
+    let args: Vec<str> = []
+    if !mode.compare && !mode.previous { args.push("--frozen") }
+    for arg in ["pkg", "info", pkg.name.clone()] { args.push(arg.clone()) }
+    args
+}
+
+priv fn dep_confirm_load(root: str, pkg: LocalPackage, mode: CompilerMode, mut cache: Map<str, Vec<str>>)
+    -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out = compiler_query(root, dep_confirm_args(pkg, mode), mode)?
+    if !(out.status is .Code { code: 0 }) {
+        if compiler_refusal_message("pkg info", out) is .Some(msg) { return msg }
+        return "blood pkg info failed for ${pkg.name}"
+    }
+    match dep_metadata(out.stdout, pkg) {
+        .Err(error) => error,
+        .Ok(deps) => {
+            cache.insert(pkg.name.clone(), deps)
+            ""
+        },
+    }
+}
+
 priv fn dep_confirm(root: str, pkg: LocalPackage, required: str, mode: CompilerMode, mut cache: Map<str, Vec<str>>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     if !cache.contains(pkg.name) {
-        let args: Vec<str> = []
-        if !mode.compare && !mode.previous { args.push("--frozen") }
-        for arg in ["pkg", "info", pkg.name.clone()] { args.push(arg.clone()) }
-        let out = compiler_query(root, args, mode)?
-        if !(out.status is .Code { code: 0 }) {
-            if compiler_refusal_message("pkg info", out) is .Some(msg) { return msg }
-            return "blood pkg info failed for ${pkg.name}"
-        }
-        match dep_metadata(out.stdout, pkg) {
-            .Err(error) => return error,
-            .Ok(deps) => cache.insert(pkg.name.clone(), deps),
-        }
+        let error = dep_confirm_load(root, pkg, mode, mut cache)?
+        if error != "" { return error }
     }
     let deps = cache.get_view(pkg.name) ?? return "missing package metadata"
     if required != "" && !deps.contains(required) { return "incomplete blood pkg info for ${pkg.name}" }
@@ -335,20 +397,33 @@ priv fn dep_confirm_relied(ws: DepWorkspace, owner: LocalPackage, target: LocalP
     ""
 }
 
+priv fn dep_unused_finding(owner: LocalPackage, target: LocalPackage, line: u64) -> Finding {
+    Finding { rule: "D006", severity: "info", path: owner.manifest.clone(), line, column: 0,
+        symbol: target.name.clone(), actual: 0, limit: 0,
+        message: "No observed use of direct workspace dependency ${target.name} in ${owner.name} or its tests" }
+}
+
+priv fn dep_check_target(ws: DepWorkspace, owner: LocalPackage, target: LocalPackage,
+    alternatives: Set<str>, mut cache: Map<str, Vec<str>>, mut findings: Vec<Finding>)
+    -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let line = dep_declaration(owner, target) ?? return ""
+    let symbols = dep_symbols(owner, target, ws.graph)
+    if symbols.is_empty() { return "" }
+    let evidence = DepEvidence { names: symbols, alternatives: alternatives.clone() }
+    if dep_observed(ws.root, owner.src, mut evidence, false)? { return "" }
+    if dep_observed(ws.root, target.src, mut evidence, true)? { return "" }
+    let problem = dep_confirm_relied(ws, owner, target, evidence, mut cache)?
+    if problem != "" { return problem }
+    findings.push(dep_unused_finding(owner, target, line))
+    ""
+}
+
 priv fn dep_check_owner(ws: DepWorkspace, owner: LocalPackage, mut cache: Map<str, Vec<str>>,
     mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let alternatives = dep_alternatives(owner, ws.packages, ws.graph)
     for target in ws.packages {
-        let line = dep_declaration(owner, target) ?? continue
-        let symbols = dep_symbols(owner, target, ws.graph)
-        if symbols.is_empty() { continue }
-        let evidence = DepEvidence { names: symbols, alternatives: alternatives.clone() }
-        if dep_observed(ws.root, owner.src, mut evidence, false)? || dep_observed(ws.root, target.src, mut evidence, true)? { continue }
-        let problem = dep_confirm_relied(ws, owner, target, evidence, mut cache)?
+        let problem = dep_check_target(ws, owner, target, alternatives, mut cache, mut findings)?
         if problem != "" { return problem }
-        findings.push(Finding { rule: "D006", severity: "info", path: owner.manifest.clone(), line, column: 0,
-            symbol: target.name.clone(), actual: 0, limit: 0,
-            message: "No observed use of direct workspace dependency ${target.name} in ${owner.name} or its tests" })
     }
     ""
 }

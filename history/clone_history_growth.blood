@@ -59,44 +59,58 @@ fn clone_history_group_id(mut ids: Map<str, u64>, mut rows: Vec<NormalizedCloneG
     id
 }
 
+priv fn clone_history_exact_total(rows: Vec<NormalizedCloneGroup>, id: u64) -> u64 {
+    let exact_growth: u64 = 0
+    for exact in rows[id].exact_after.keys_view() {
+        exact_growth += clone_history_exact_growth(rows, id, exact)
+    }
+    exact_growth
+}
+
 fn clone_history_growth_row(history: CloneHistory, groups: ComparisonClones,
     rows: Vec<NormalizedCloneGroup>, id: u64, mut out: Vec<Finding>) {
     if rows[id].after <= 1 || rows[id].after <= rows[id].before { return }
     let was = if rows[id].before > 0 { rows[id].before - 1 } else { 0u64 }
     let now = rows[id].after - 1
     let growth = now - was
-    let exact_growth: u64 = 0
-    for exact in rows[id].exact_after.keys_view() {
-        exact_growth += clone_history_exact_growth(rows, id, exact)
-    }
+    let exact_growth = clone_history_exact_total(rows, id)
     if exact_growth >= growth { return }
     let actual = growth - exact_growth
     let anchor = clone_history_anchor(history, groups, rows, id)
     let at = history.current.get_view(anchor) ?? return
+    let (related, locations) = clone_history_growth_related(history, rows[id].current_indices, anchor)
+    out.push(clone_history_growth_finding(at, was, now, actual, related, move locations))
+}
+
+priv fn clone_history_growth_related(history: CloneHistory, indices: Vec<u64>, anchor: u64)
+    -> (Vec<str>, Vec<RelatedLocation>) {
     let related: Vec<str> = []
     let locations: Vec<RelatedLocation> = []
-    for i in rows[id].current_indices {
+    for i in indices {
         if i == anchor { continue }
         if related.len() >= 4 { break }
         let occurrence = history.current.get_view(i) ?? continue
         related.push(clone_history_location(occurrence))
         locations.push(clone_history_related(occurrence, "clone-related"))
     }
+    (move related, move locations)
+}
+
+priv fn clone_history_growth_finding(at: CloneOccurrence, was: u64, now: u64, actual: u64,
+    related: Vec<str>, move locations: Vec<RelatedLocation>) -> Finding {
     let message = "Identifier-normalized redundant copies grew from $was to $now; $actual not already reported by exact H002"
     if !related.is_empty() {
         message.push(". Related: ${std.text.join(related, ", ")}")
     }
     message.push(".")
-    out.push(Finding { rule: "H010", path: at.path.clone(), line: at.line, column: at.column,
+    Finding { rule: "H010", path: at.path.clone(), line: at.line, column: at.column,
         symbol: at.name.clone(), message: move message, severity: "warning", actual: actual, limit: 0,
-        before: .Some(was), after: .Some(now), related: move locations })
+        before: .Some(was), after: .Some(now), related: move locations }
 }
 
 /// H010: normalized clone growth. Exact H002 growth is subtracted so a
 /// group made only of identical bodies remains an H002 concern.
-fn clone_history_growth(history: CloneHistory, groups: ComparisonClones, mut out: Vec<Finding>) {
-    let ids: Map<str, u64> = Map.new()
-    let rows: Vec<NormalizedCloneGroup> = []
+priv fn clone_history_growth_old(history: CloneHistory, mut ids: Map<str, u64>, mut rows: Vec<NormalizedCloneGroup>) {
     for i in 0..history.old.len() {
         let occurrence = history.old.get_view(i) ?? continue
         if !clone_history_usable(history, occurrence.identity) { continue }
@@ -106,6 +120,9 @@ fn clone_history_growth(history: CloneHistory, groups: ComparisonClones, mut out
         rows[id].exact_before.insert(occurrence.exact.clone(), count + 1)
         let _ = rows[id].old_identities.insert(occurrence.identity.clone())
     }
+}
+
+priv fn clone_history_growth_now(history: CloneHistory, mut ids: Map<str, u64>, mut rows: Vec<NormalizedCloneGroup>) {
     for i in 0..history.current.len() {
         let occurrence = history.current.get_view(i) ?? continue
         if !clone_history_usable(history, occurrence.identity) { continue }
@@ -115,6 +132,13 @@ fn clone_history_growth(history: CloneHistory, groups: ComparisonClones, mut out
         rows[id].exact_after.insert(occurrence.exact.clone(), count + 1)
         rows[id].current_indices.push(i)
     }
+}
+
+fn clone_history_growth(history: CloneHistory, groups: ComparisonClones, mut out: Vec<Finding>) {
+    let ids: Map<str, u64> = Map.new()
+    let rows: Vec<NormalizedCloneGroup> = []
+    clone_history_growth_old(history, mut ids, mut rows)
+    clone_history_growth_now(history, mut ids, mut rows)
     for id in 0..rows.len() {
         clone_history_growth_row(history, groups, rows, id, mut out)
     }

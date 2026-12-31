@@ -107,25 +107,39 @@ priv fn contract_authority_names<T>(old: Map<str, T>, new: Map<str, T>) -> Vec<s
     out
 }
 
+priv fn contract_h018_deps(path: str, before: ManifestModel, after: ManifestModel, mut out: Vec<Finding>) {
+    for name in contract_authority_names(before.deps, after.deps) {
+        let old_dep = before.deps.lookup(name) ?? DepAuthority {}
+        let new_dep = after.deps.lookup(name) ?? DepAuthority {}
+        let delta = contract_authority_dep_delta(old_dep, new_dep)
+        let count = contract_authority_dep_count(delta)
+        if count == 0 { continue }
+        contract_h018_push(path, name, contract_authority_dep_message(name, delta), count, mut out)
+    }
+}
+
+priv fn contract_h018_grant_one(path: str, target: str, before: ManifestModel, after: ManifestModel,
+    mut out: Vec<Finding>) {
+    let old_grant = before.grants.lookup(target) ?? GrantAuthority {}
+    let new_grant = after.grants.lookup(target) ?? GrantAuthority {}
+    let delta = contract_authority_grant_delta(old_grant, new_grant)
+    let count = contract_authority_count(delta)
+    if count == 0 { return }
+    contract_h018_push(path, target, contract_authority_grant_message(target, delta), count, mut out)
+}
+
+priv fn contract_h018_grants(path: str, before: ManifestModel, after: ManifestModel, mut out: Vec<Finding>) {
+    let names = contract_authority_names(before.grants, after.grants)
+    for target in names {
+        contract_h018_grant_one(path, target, before, after, mut out)
+    }
+}
+
 fn contract_h018(paths: Vec<str>, old: ContractInventory, new: ContractInventory, mut out: Vec<Finding>) {
     for path in paths {
         let after = new.manifests.lookup(path) ?? continue
         let before = old.manifests.lookup(path) ?? ManifestModel {}
-        for name in contract_authority_names(before.deps, after.deps) {
-            let old_dep = before.deps.lookup(name) ?? DepAuthority {}
-            let new_dep = after.deps.lookup(name) ?? DepAuthority {}
-            let delta = contract_authority_dep_delta(old_dep, new_dep)
-            let count = contract_authority_dep_count(delta)
-            if count == 0 { continue }
-            contract_h018_push(path, name, contract_authority_dep_message(name, delta), count, mut out)
-        }
-        for target in contract_authority_names(before.grants, after.grants) {
-            let old_grant = before.grants.lookup(target) ?? GrantAuthority {}
-            let new_grant = after.grants.lookup(target) ?? GrantAuthority {}
-            let delta = contract_authority_grant_delta(old_grant, new_grant)
-            let count = contract_authority_count(delta)
-            if count == 0 { continue }
-            contract_h018_push(path, target, contract_authority_grant_message(target, delta), count, mut out)
-        }
+        contract_h018_deps(path, before, after, mut out)
+        contract_h018_grants(path, before, after, mut out)
     }
 }

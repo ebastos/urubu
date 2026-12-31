@@ -237,6 +237,20 @@ priv fn similar_make_function(meta: SimilarFileMeta, header: SourceHeader, end: 
     }
 }
 
+priv fn similar_scan_functions(meta: SimilarFileMeta, tokens: Vec<SourceToken>, limits: SimilarThresholds,
+    mut inv: SimilarInventory) -> str {
+    let i: u64 = 0
+    while i < tokens.len() {
+        if tokens[i].value != "fn" { i += 1; continue }
+        let .Some(header) = source_header(tokens, i) else { i += 1; continue }
+        let stats = source_body(tokens, header.open)
+        if stats.end == tokens.len() { return "unclosed function ${header.name} in ${meta.path}" }
+        inv.functions.push(similar_make_function(meta, header, stats.end, tokens, limits))
+        i = stats.end + 1
+    }
+    ""
+}
+
 fn similar_scan_source(path: str, text: str, limits: SimilarThresholds, changed: bool,
     file_index: u64, mut inv: SimilarInventory) -> str {
     let scan = source_scan(text)
@@ -244,15 +258,8 @@ fn similar_scan_source(path: str, text: str, limits: SimilarThresholds, changed:
         path: path.clone(), space: similar_namespace(scan.tokens),
         changed: changed, file_index: file_index,
     }
-    let i: u64 = 0
-    while i < scan.tokens.len() {
-        if scan.tokens[i].value != "fn" { i += 1; continue }
-        let .Some(header) = source_header(scan.tokens, i) else { i += 1; continue }
-        let stats = source_body(scan.tokens, header.open)
-        if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
-        inv.functions.push(similar_make_function(meta, header, stats.end, scan.tokens, limits))
-        i = stats.end + 1
-    }
+    let problem = similar_scan_functions(meta, scan.tokens, limits, mut inv)
+    if problem != "" { return problem }
     inv.files.push(SimilarFile { path: path.clone(), tokens: move scan.tokens })
     ""
 }
@@ -404,34 +411,61 @@ fn similar_render_human(report: SimilarReport) -> str {
     let out = "Urubu similar: ${report.count} $label"
     if report.truncated { out.push(" (truncated at ${report.limit})") }
     out.push("\n")
-    for m in report.matches {
-        let left = similar_location_text(m.left.path, m.left.line, m.left.column)
-        let right = similar_location_text(m.right.path, m.right.line, m.right.column)
-        out.push("${m.kind} ${m.score}% $left ${m.left.symbol} <-> $right ${m.right.symbol}\n")
-        out.push("  evidence: ${m.evidence}\n")
-        if !m.differences.is_empty() {
-            out.push("  differences: ${std.text.join(m.differences, "; ")}\n")
-        }
-        if !m.limitations.is_empty() {
-            out.push("  limitations: ${std.text.join(m.limitations, "; ")}\n")
-        }
-    }
-    out.push("Limitations:\n")
-    for limitation in report.limitations { out.push("  - $limitation\n") }
+    for m in report.matches { similar_render_match(m, mut out) }
+    similar_render_limitations(report.limitations, mut out)
     out
 }
 
-fn similar_content(opts: Cli, policy: Policy) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+priv fn similar_render_match_head(m: SimilarMatch) -> str {
+    let left = similar_location_text(m.left.path, m.left.line, m.left.column)
+    let right = similar_location_text(m.right.path, m.right.line, m.right.column)
+    "${m.kind} ${m.score}% $left ${m.left.symbol} <-> $right ${m.right.symbol}\n"
+}
+
+priv fn similar_render_match_notes(m: SimilarMatch, mut out: str) {
+    out.push("  evidence: ${m.evidence}\n")
+    if !m.differences.is_empty() {
+        out.push("  differences: ${std.text.join(m.differences, "; ")}\n")
+    }
+    if !m.limitations.is_empty() {
+        out.push("  limitations: ${std.text.join(m.limitations, "; ")}\n")
+    }
+}
+
+priv fn similar_render_match(m: SimilarMatch, mut out: str) {
+    out.push(similar_render_match_head(m))
+    similar_render_match_notes(m, mut out)
+}
+
+priv fn similar_render_limitations(limitations: Vec<str>, mut out: str) {
+    out.push("Limitations:\n")
+    for limitation in limitations { out.push("  - $limitation\n") }
+}
+
+fn similar_inventory(opts: Cli, policy: Policy) -> Result<SimilarInventory, str>
+    needs { std.sys.Fs, std.sys.Process } {
     let changed: Set<str> = if opts.revision == "" { Set.new() } else { similar_changed_paths(opts.root, opts.revision)? }
     let defs = similar_compiler_definitions(opts.root, query_mode(opts))?
     let inv = similar_source_inventory(opts.root, policy, changed)?
-    let compiler = similar_compiler_index(inv, defs)
-    similar_attach_compiler(mut inv, compiler)
+    similar_attach_compiler(mut inv, similar_compiler_index(inv, defs))
+    .Ok(move inv)
+}
+
+fn similar_targets(opts: Cli, inv: SimilarInventory) -> Result<Vec<u64>, str> {
     let targets = if opts.revision == "" { similar_symbol_targets(inv, opts.target)? } else { similar_changed_targets(inv) }
     let target_problem = similar_validate_targets(inv, targets)
     if !target_problem.is_empty() { return .Err(target_problem) }
+    .Ok(targets)
+}
+
+fn similar_render(opts: Cli, report: SimilarReport) -> str {
+    if opts.format == "json" { similar_render_json(report) } else { similar_render_human(report) }
+}
+
+fn similar_content(opts: Cli, policy: Policy) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let inv = similar_inventory(opts, policy)?
+    let targets = similar_targets(opts, inv)?
     let limit = similar_effective_limit(opts)
     let result = similar_collect(inv, targets, limit)
-    let report = similar_report(move result.matches, result.truncated, limit)
-    if opts.format == "json" { .Ok(similar_render_json(report)) } else { .Ok(similar_render_human(report)) }
+    .Ok(similar_render(opts, similar_report(move result.matches, result.truncated, limit)))
 }

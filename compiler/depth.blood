@@ -18,23 +18,29 @@ priv fn module_dag(names: [str], edges: [ModuleEdge], cycles: [Vec<str>]) -> Mod
         connected: Vec.filled(names.len(), false),
         cyclic: Vec.filled(names.len(), false),
     }
+    module_dag_cycles(ids, cycles, mut graph)
+    for edge in edges { module_dag_edge(ids, edge, mut graph) }
+    graph
+}
+
+priv fn module_dag_cycles(ids: Map<str, u64>, cycles: [Vec<str>], mut graph: ModuleDag) {
     for group in cycles {
         for name in group {
             let id = ids.lookup(name) ?? continue
             graph.cyclic[id] = true
         }
     }
-    for edge in edges {
-        if edge.count == 0 || edge.from == edge.to { continue }
-        let src = ids.lookup(edge.from) ?? continue
-        graph.connected[src] = true
-        let dst = ids.lookup(edge.to) ?? continue
-        graph.connected[dst] = true
-        if graph.cyclic[src] || graph.cyclic[dst] { continue }
-        graph.incoming[dst].push(src)
-        graph.remaining[src] += 1
-    }
-    graph
+}
+
+priv fn module_dag_edge(ids: Map<str, u64>, edge: ModuleEdge, mut graph: ModuleDag) {
+    if edge.count == 0 || edge.from == edge.to { return }
+    let src = ids.lookup(edge.from) ?? return
+    graph.connected[src] = true
+    let dst = ids.lookup(edge.to) ?? return
+    graph.connected[dst] = true
+    if graph.cyclic[src] || graph.cyclic[dst] { return }
+    graph.incoming[dst].push(src)
+    graph.remaining[src] += 1
 }
 
 // Sink-first Kahn traversal. Depth counts modules (including the origin),

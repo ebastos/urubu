@@ -280,25 +280,33 @@ fn verify_saved_policy_problem(doc: VerifySnapshot) -> str {
     ""
 }
 
+priv fn verify_decode_problem(doc: VerifySnapshot) -> str {
+    let header_problem = verify_validate_header(doc)
+    if header_problem != "" { return header_problem }
+    let baseline_problem = verify_validate_baseline(doc.baseline)
+    if baseline_problem != "" { return baseline_problem }
+    let coverage_problem = verify_validate_coverage(doc.coverage)
+    if coverage_problem != "" { return coverage_problem }
+    let suppression_problem = verify_validate_suppressions(doc.suppressions)
+    if suppression_problem != "" { return suppression_problem }
+    verify_decode_rest(doc)
+}
+
+priv fn verify_decode_rest(doc: VerifySnapshot) -> str {
+    let finding_problem = verify_validate_findings(doc.findings, doc.rules)
+    if finding_problem != "" { return finding_problem }
+    let policy_problem = verify_saved_policy_problem(doc)
+    if policy_problem != "" { return policy_problem }
+    verify_validate_base_cache(doc)
+}
+
 fn verify_decode(text: str) -> Result<VerifySnapshot, str> {
     let doc = match verify_decode_document(text) {
         .Err(e) => return .Err(e),
         .Ok(value) => value,
     }
-    let header_problem = verify_validate_header(doc)
-    if header_problem != "" { return .Err(header_problem) }
-    let baseline_problem = verify_validate_baseline(doc.baseline)
-    if baseline_problem != "" { return .Err(baseline_problem) }
-    let coverage_problem = verify_validate_coverage(doc.coverage)
-    if coverage_problem != "" { return .Err(coverage_problem) }
-    let suppression_problem = verify_validate_suppressions(doc.suppressions)
-    if suppression_problem != "" { return .Err(suppression_problem) }
-    let finding_problem = verify_validate_findings(doc.findings, doc.rules)
-    if finding_problem != "" { return .Err(finding_problem) }
-    let policy_problem = verify_saved_policy_problem(doc)
-    if policy_problem != "" { return .Err(policy_problem) }
-    let cache_problem = verify_validate_base_cache(doc)
-    if cache_problem != "" { return .Err(cache_problem) }
+    let problem = verify_decode_problem(doc)
+    if problem != "" { return .Err(problem) }
     .Ok(doc)
 }
 
@@ -433,6 +441,31 @@ priv fn verify_baseline_snapshot(opts: Cli, baseline_text: str) -> VerifyBaselin
 
 // Resolve the base exactly once, use that immutable tree for the comparison,
 // and only then create the snapshot. The report and snapshot are independent.
+priv struct ReviewSaveParts {
+    tree: str
+    rules: Vec<str>
+    coverage: Vec<str>
+    suppressions: Vec<VerifySuppression>
+    findings: Vec<VerifyFinding>
+}
+
+priv fn review_snapshot_doc(opts: Cli, config_path: str, config_text: str, baseline_text: str,
+    move parts: ReviewSaveParts) -> VerifySnapshot {
+    VerifySnapshot {
+        schema_version: VERIFY_SNAPSHOT_VERSION,
+        kind: "urubu.review",
+        root: opts.root.clone(),
+        base: VerifyBase { revision: opts.revision.clone(), tree: parts.tree.clone() },
+        gate: opts.gate.clone(),
+        rules: parts.rules.clone(),
+        policy: verify_policy_snapshot(opts, config_path, config_text),
+        baseline: verify_baseline_snapshot(opts, baseline_text),
+        coverage: parts.coverage,
+        suppressions: parts.suppressions,
+        findings: parts.findings,
+    }
+}
+
 pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str, baseline_text: str)
     -> Result<Vec<Finding>, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let tree = history_tree(opts.root, opts.revision, true)?
@@ -443,19 +476,9 @@ pub fn review_save(opts: Cli, policy: Policy, config_path: str, config_text: str
     let coverage = verify_coverage(opts.root, tree, policy, rules)?
     let suppressions = verify_suppressions(opts.root, coverage)?
     let findings = verify_snapshot_findings(final)?
-    let snapshot = VerifySnapshot {
-        schema_version: VERIFY_SNAPSHOT_VERSION,
-        kind: "urubu.review",
-        root: opts.root.clone(),
-        base: VerifyBase { revision: opts.revision.clone(), tree: tree },
-        gate: opts.gate.clone(),
-        rules: rules.clone(),
-        policy: verify_policy_snapshot(opts, config_path, config_text),
-        baseline: verify_baseline_snapshot(opts, baseline_text),
-        coverage: coverage,
-        suppressions: suppressions,
-        findings: findings,
-    }
+    let snapshot = review_snapshot_doc(opts, config_path, config_text, baseline_text,
+        move ReviewSaveParts { tree: tree.clone(), rules: rules.clone(), coverage: coverage,
+            suppressions: suppressions, findings: findings })
     let encoded = verify_encode_snapshot(mut snapshot, rules, previous_compiler)?
     if (try create_new_file(opts.save, encoded)).is_err() {
         return .Err("cannot create review snapshot: ${opts.save}")

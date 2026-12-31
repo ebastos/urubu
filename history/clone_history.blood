@@ -35,33 +35,55 @@ fn clone_history_usable(history: CloneHistory, identity: str) -> bool {
     !history.old_ambiguous.contains(identity) && !history.current_ambiguous.contains(identity)
 }
 
-fn clone_history_record(mut history: CloneHistory, old: bool, path: str, name: str,
-    at: SourceToken, ts: Vec<SourceToken>, start: u64, end: u64, exact: str, normalized: str) {
-    if !history.enabled { return }
-    let identity = comparison_key(path, name)
-    let occurrence = CloneOccurrence {
-        identity: identity.clone(), path: path.clone(), name: name.clone(),
-        line: at.line, column: at.column, exact: exact.clone(), normalized: normalized.clone(),
-        tokens: end - start,
+struct CloneHistoryRecord {
+    old: bool
+    path: str
+    name: str
+    at: SourceToken
+    ts: Vec<SourceToken>
+    start: u64
+    end: u64
+    exact: str
+    normalized: str
+}
+
+priv fn clone_history_occurrence(rec: CloneHistoryRecord) -> CloneOccurrence {
+    let identity = comparison_key(rec.path, rec.name)
+    CloneOccurrence {
+        identity: identity.clone(), path: rec.path.clone(), name: rec.name.clone(),
+        line: rec.at.line, column: rec.at.column, exact: rec.exact.clone(), normalized: rec.normalized.clone(),
+        tokens: rec.end - rec.start,
     }
-    if old {
-        if !history.old_identities.insert(identity.clone()) {
-            let _ = history.old_ambiguous.insert(identity)
-        }
-        history.old.push(move occurrence)
-        return
+}
+
+priv fn clone_history_store_old(mut history: CloneHistory, identity: str, move occurrence: CloneOccurrence) {
+    if !history.old_identities.insert(identity.clone()) {
+        let _ = history.old_ambiguous.insert(identity.clone())
     }
+    history.old.push(move occurrence)
+}
+
+priv fn clone_history_store_now(mut history: CloneHistory, rec: CloneHistoryRecord, identity: str,
+    move occurrence: CloneOccurrence) {
     if !history.current_identities.insert(identity.clone()) {
         let _ = history.current_ambiguous.insert(identity.clone())
     }
     if history.similarity_identities.contains(identity) {
-        let grams = clone_grams(ts, start, end)
+        let grams = clone_grams(rec.ts, rec.start, rec.end)
         if grams.len() <= history.gram_budget {
             history.gram_budget -= grams.len()
             occurrence.grams = move grams
         }
     }
     history.current.push(move occurrence)
+}
+
+fn clone_history_record(mut history: CloneHistory, rec: CloneHistoryRecord) {
+    if !history.enabled { return }
+    let identity = comparison_key(rec.path, rec.name)
+    let occurrence = clone_history_occurrence(rec)
+    if rec.old { clone_history_store_old(mut history, identity, move occurrence); return }
+    clone_history_store_now(mut history, rec, identity, move occurrence)
 }
 
 fn clone_history_location(occurrence: CloneOccurrence) -> str {

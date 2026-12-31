@@ -12,16 +12,33 @@ priv fn guard_word(v: str) -> bool {
 
 /// Return zero for unrecognized syntax. A parenthesis may group a boolean
 /// expression, but must not invoke a function, a generic or a result value.
+priv fn guard_paren(ts: Vec<SourceToken>, i: u64) -> u64 {
+    match ts[i - 1].value {
+        "if" | "(" | "!" | "&&" | "||" | "=" | "<" => 1
+        _ => 0
+    }
+}
+
+priv fn guard_compare(ts: Vec<SourceToken>, i: u64, plain: u64) -> u64 {
+    if ts[i + 1].value == "=" { return 2 }
+    plain
+}
+
 priv fn guard_step(ts: Vec<SourceToken>, i: u64) -> u64 {
     let v = ts[i].value
     if ts[i].word { return if guard_word(v) { 1 } else { 0 } }
+    if v == "(" { return guard_paren(ts, i) }
+    if v == "=" { return guard_compare(ts, i, 0) }
+    if guard_relation(v) { return guard_compare(ts, i, 1) }
+    guard_plain(v)
+}
+
+priv fn guard_relation(v: str) -> bool {
+    v == "!" || v == ">" || v == "<"
+}
+
+priv fn guard_plain(v: str) -> u64 {
     match v {
-        "(" => match ts[i - 1].value {
-            "if" | "(" | "!" | "&&" | "||" | "=" | "<" => 1
-            _ => 0
-        }
-        "=" => if ts[i + 1].value == "=" { 2 } else { 0 }
-        "!" | ">" | "<" => if ts[i + 1].value == "=" { 2 } else { 1 }
         "." | ")" | "&&" | "||" => 1
         _ => 0
     }
@@ -52,6 +69,23 @@ priv fn lone_guard(ts: Vec<SourceToken>, outer: DecisionBlock, inner: DecisionBl
 
 /// The inner if must occupy the entire outer block. Pair braces in one
 /// pass so nested loops, literals and sibling statements cannot qualify.
+priv struct NestedScan {
+    path: str
+    name: str
+    end: u64
+    ts: Vec<SourceToken>
+}
+
+priv fn nested_close(scan: NestedScan, i: u64, mut blocks: Vec<DecisionBlock>, mut findings: Vec<Finding>) {
+    let inner = (try blocks.pop()).ok() ?? return
+    if blocks.is_empty() || i + 1 >= scan.end { return }
+    if !lone_guard(scan.ts, blocks[blocks.len() - 1], inner, i) { return }
+    let at = scan.ts[inner.guard]
+    findings.push(Finding { rule: "M009", path: scan.path.clone(), line: at.line, column: at.column,
+        symbol: scan.name.clone(), message: "Nested if is the only statement; consider combining the guards with short-circuit &&",
+        severity: "info", actual: 0, limit: 0 })
+}
+
 fn nested_conditions(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<SourceToken>, mut findings: Vec<Finding>) {
     let blocks: Vec<DecisionBlock> = []
     let next = DecisionBlock {}
@@ -64,13 +98,8 @@ fn nested_conditions(path: str, h: SourceHeader, stats: SourceStats, ts: Vec<Sou
             blocks.push(next)
             next = DecisionBlock {}
         } else if v == "}" {
-            let inner = (try blocks.pop()).ok() ?? continue
-            if blocks.is_empty() || i + 1 >= stats.end { continue }
-            if !lone_guard(ts, blocks[blocks.len() - 1], inner, i) { continue }
-            let at = ts[inner.guard]
-            findings.push(Finding { rule: "M009", path: path.clone(), line: at.line, column: at.column,
-                symbol: h.name.clone(), message: "Nested if is the only statement; consider combining the guards with short-circuit &&",
-                severity: "info", actual: 0, limit: 0 })
+            nested_close(NestedScan { path: path.clone(), name: h.name.clone(), end: stats.end, ts: ts.clone() },
+                i, mut blocks, mut findings)
         }
     }
 }

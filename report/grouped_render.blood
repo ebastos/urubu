@@ -24,18 +24,26 @@ priv fn related_text(location: RelatedLocation) -> str {
     "$at$name (${location.kind})"
 }
 
+priv fn scope_flag(mut out: str, on: bool, text: str) {
+    if on { out.push(text) }
+}
+
+priv fn scope_field(mut out: str, value: str, prefix: str) {
+    if !value.is_empty() { out.push("$prefix$value") }
+}
+
 priv fn scope_text(scope: GroupScope) -> str {
     let out = scope.command.clone()
-    if !scope.root.is_empty() { out.push(" ${scope.root}") }
-    if !scope.revision.is_empty() { out.push(" revision=${scope.revision}") }
-    if scope.compare { out.push(" compare") }
-    if scope.changed_only { out.push(" changed-only") }
-    if !scope.family.is_empty() { out.push(" family=${scope.family}") }
-    if !scope.select.is_empty() { out.push(" select=${scope.select}") }
-    if !scope.ignore.is_empty() { out.push(" ignore=${scope.ignore}") }
-    if !scope.severity.is_empty() { out.push(" severity=${scope.severity}") }
+    scope_field(mut out, scope.root, " ")
+    scope_field(mut out, scope.revision, " revision=")
+    scope_flag(mut out, scope.compare, " compare")
+    scope_flag(mut out, scope.changed_only, " changed-only")
+    scope_field(mut out, scope.family, " family=")
+    scope_field(mut out, scope.select, " select=")
+    scope_field(mut out, scope.ignore, " ignore=")
+    scope_field(mut out, scope.severity, " severity=")
     out.push(" gate=${scope.gate}")
-    if scope.baseline { out.push(" baseline") }
+    scope_flag(mut out, scope.baseline, " baseline")
     out
 }
 
@@ -80,35 +88,56 @@ priv fn append_changes(mut out: str, group: FindingGroup) {
     }
 }
 
-priv fn grouped_header(report: GroupedReport) -> str {
-    let label = if report.total == 1 { "group" } else { "groups" }
-    let findings = if report.total_findings == 1 { "finding" } else { "findings" }
-    let out = "Urubu: ${report.total} $label (${report.total_findings} $findings)"
+priv fn grouped_count_label(n: u64, one: str, many: str) -> str {
+    if n == 1 { return one.clone() }
+    many.clone()
+}
+
+priv fn grouped_header_tail(mut out: str, report: GroupedReport) {
     if report.limit > 0 { out.push(", showing ${report.shown}") }
     if report.omitted > 0 { out.push(", ${report.omitted} omitted") }
     if report.gate_reached { out.push(", gate reached") }
+}
+
+priv fn grouped_header(report: GroupedReport) -> str {
+    let label = grouped_count_label(report.total, "group", "groups")
+    let findings = grouped_count_label(report.total_findings, "finding", "findings")
+    let out = "Urubu: ${report.total} $label (${report.total_findings} $findings)"
+    grouped_header_tail(mut out, report)
     out.push("\n  scope: ${scope_text(report.scope)}\n")
     out.push("  coverage: ${coverage_text(report.coverage)}\n")
     out
 }
 
+priv fn grouped_markers(group: FindingGroup) -> str {
+    let markers = "[${group.severity}]"
+    if group.blocker { markers.push("[blocker]") }
+    if group.regression { markers.push("[regression]") }
+    markers
+}
+
+priv fn grouped_group_line(group: FindingGroup) -> str {
+    let rules = std.text.join(group.rules, ",")
+    let symbol = if group.symbol.is_empty() { "" } else { " ${group.symbol}" }
+    let provenance = std.text.join(group.provenance, "+")
+    let markers = grouped_markers(group)
+    let line = "$markers $rules ${text_location(group.path, group.line, group.column)}$symbol"
+    line.push(" (id ${group.id}; provenance $provenance)${optional_metric(group.actual, group.limit)}\n")
+    line
+}
+
+priv fn grouped_append_group(mut out: str, group: FindingGroup) {
+    out.push(grouped_group_line(group))
+    if !group.message.is_empty() { out.push("  ${escape_text(group.message)}\n") }
+    append_evidence(mut out, group)
+    append_guidance(mut out, group)
+    append_changes(mut out, group)
+    append_related(mut out, group)
+}
+
 priv fn grouped_text(report: GroupedReport) -> str {
     let out = grouped_header(report)
-    for group in report.groups {
-        let markers = "[${group.severity}]"
-        if group.blocker { markers.push("[blocker]") }
-        if group.regression { markers.push("[regression]") }
-        let rules = std.text.join(group.rules, ",")
-        let symbol = if group.symbol.is_empty() { "" } else { " ${group.symbol}" }
-        let provenance = std.text.join(group.provenance, "+")
-        out.push("$markers $rules ${text_location(group.path, group.line, group.column)}$symbol")
-        out.push(" (id ${group.id}; provenance $provenance)${optional_metric(group.actual, group.limit)}\n")
-        if !group.message.is_empty() { out.push("  ${escape_text(group.message)}\n") }
-        append_evidence(mut out, group)
-        append_guidance(mut out, group)
-        append_changes(mut out, group)
-        append_related(mut out, group)
-    }
+    for group in report.groups { grouped_append_group(mut out, group) }
     out
 }
 

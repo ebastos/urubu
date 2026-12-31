@@ -195,8 +195,7 @@ priv fn append_map_item(mut map: Map<str, Vec<Finding>>, key: str, f: Finding) {
     map.insert(key.clone(), move items)
 }
 
-priv fn column_buckets(path: str, line: u64, base: str, short: str,
-    items: Vec<Finding>) -> Vec<LocationBucket> {
+priv fn column_split(items: Vec<Finding>) -> (Map<u64, Vec<Finding>>, Vec<Finding>) {
     let known: Map<u64, Vec<Finding>> = Map.new()
     let wild: Vec<Finding> = []
     for f in items {
@@ -205,23 +204,31 @@ priv fn column_buckets(path: str, line: u64, base: str, short: str,
         cols.push(f.clone())
         known.insert(f.column, move cols)
     }
+    (move known, move wild)
+}
+
+priv fn column_bucket(path: str, line: u64, column: u64, base: str, short: str, move items: Vec<Finding>) -> LocationBucket {
+    LocationBucket { path: path.clone(), line: line, column: column,
+        base: base.clone(), short: short.clone(), items: move items }
+}
+
+priv fn column_buckets(path: str, line: u64, base: str, short: str,
+    items: Vec<Finding>) -> Vec<LocationBucket> {
+    let (known, wild) = column_split(items)
     let out: Vec<LocationBucket> = []
     if known.is_empty() {
-        out.push(LocationBucket { path: path.clone(), line: line, base: base.clone(),
-            short: short.clone(), items: move wild })
+        out.push(column_bucket(path, line, 0, base, short, move wild))
         return out
     }
     let columns = known.keys_view()
     for column in columns {
         let rows = known.get_cloned(column) ?? continue
-        out.push(LocationBucket { path: path.clone(), line: line, column: column,
-            base: base.clone(), short: short.clone(), items: move rows })
+        out.push(column_bucket(path, line, column, base, short, move rows))
     }
     if columns.len() == 1 && !wild.is_empty() {
         for f in wild { out[0].items.push(f.clone()) }
     } else if !wild.is_empty() {
-        out.push(LocationBucket { path: path.clone(), line: line,
-            base: base.clone(), short: short.clone(), items: move wild })
+        out.push(column_bucket(path, line, 0, base, short, move wild))
     }
     out
 }
@@ -308,16 +315,26 @@ priv fn bucket_matches_pair(bucket: LocationBucket, pair: NamePair) -> bool {
     bucket.base == pair.a || bucket.base == pair.b
 }
 
-priv fn merge_suffix_pair(move buckets: Vec<LocationBucket>, pair: NamePair,
-    path: str, line: u64) -> Vec<LocationBucket> {
+priv fn merge_pair_columns(buckets: Vec<LocationBucket>, pair: NamePair) -> Set<u64> {
     let columns: Set<u64> = Set.new()
     for bucket in buckets {
         if bucket_matches_pair(bucket, pair) && bucket.column > 0 {
             let _ = columns.insert(bucket.column)
         }
     }
+    columns
+}
+
+priv fn merge_pair_column(columns: Set<u64>) -> u64 {
+    if columns.is_empty() { return 0 }
+    columns.items_view()[0]
+}
+
+priv fn merge_suffix_pair(move buckets: Vec<LocationBucket>, pair: NamePair,
+    path: str, line: u64) -> Vec<LocationBucket> {
+    let columns = merge_pair_columns(buckets, pair)
     if columns.len() > 1 { return buckets }
-    let column = if columns.is_empty() { 0u64 } else { columns.items_view()[0] }
+    let column = merge_pair_column(columns)
     let merged: Vec<Finding> = []
     let rest: Vec<LocationBucket> = []
     for bucket in buckets {
@@ -383,17 +400,17 @@ priv fn evidence_metrics(evidence: Vec<GroupEvidence>) -> (Option<u64>, Option<u
     if found { (.Some(actual), .Some(limit)) } else { (.None, .None) }
 }
 
+priv fn evidence_number(value: Option<u64>) -> u64 {
+    match value { .Some(v) => v, .None => 0u64 }
+}
+
 priv fn compare_evidence(a: GroupEvidence, b: GroupEvidence) -> Ordering {
-    let a_actual = match a.actual { .Some(v) => v, .None => 0u64 }
-    let b_actual = match b.actual { .Some(v) => v, .None => 0u64 }
-    let a_limit = match a.limit { .Some(v) => v, .None => 0u64 }
-    let b_limit = match b.limit { .Some(v) => v, .None => 0u64 }
     rank_first(severity_rank(a.severity), severity_rank(b.severity))
         .then(true_first(regression_rule(a.rule), regression_rule(b.rule)))
         .then(a.rule.cmp(b.rule))
         .then(a.message.cmp(b.message))
-        .then(a_actual.cmp(b_actual))
-        .then(a_limit.cmp(b_limit))
+        .then(evidence_number(a.actual).cmp(evidence_number(b.actual)))
+        .then(evidence_number(a.limit).cmp(evidence_number(b.limit)))
 }
 
 priv fn lexical_git_rule(rule: str) -> bool {
@@ -403,28 +420,36 @@ priv fn lexical_git_rule(rule: str) -> bool {
     }
 }
 
-priv fn rule_provenance(rule: str) -> Vec<str> {
-    if rule == "H004" { return ["git"] }
-    if lexical_git_rule(rule) { return ["lexical", "git"] }
-    // Rule-specific evidence precedes the compiler-backed historical default.
-    if rule == "H011" { return ["compiler", "git", "config"] }
+priv fn historical_provenance(rule: str) -> Option<Vec<str>> {
+    if rule == "H004" { return .Some(["git"]) }
+    if lexical_git_rule(rule) { return .Some(["lexical", "git"]) }
+    if rule == "H011" { return .Some(["compiler", "git", "config"]) }
     match rule {
-        "H015" | "H021" | "H024" => return ["lexical", "git", "config"],
-        "H019" | "H023" => return ["compiler", "lexical", "git"],
-        "H017" | "H018" | "H020" | "H022" => return ["lexical", "git"],
-        "A009" => return ["lexical", "config"],
-        _ => {},
+        "H015" | "H021" | "H024" => .Some(["lexical", "git", "config"]),
+        "H019" | "H023" => .Some(["compiler", "lexical", "git"]),
+        "H017" | "H018" | "H020" | "H022" => .Some(["lexical", "git"]),
+        _ => .None,
     }
+}
+
+priv fn compiler_rule(rule: str) -> bool {
+    match rule {
+        "D001" | "D002" | "D003" | "D004" | "D005" | "D006" |
+        "C001" | "C006" | "C008" | "A001" | "A002" | "A003" | "A004" | "A006" |
+        "A007" | "M001" | "M003" | "M004" => true,
+        _ => false,
+    }
+}
+
+priv fn rule_provenance(rule: str) -> Vec<str> {
+    if historical_provenance(rule) is .Some(found) { return found }
+    if rule == "A009" { return ["lexical", "config"] }
     // H001-H003 and H008-H024 are historical regressions. Future rules in
     // that range must not silently lose Git provenance.
     if rule.starts_with("H") { return ["compiler", "git"] }
     if rule == "A005" || rule == "A008" { return ["compiler", "config"] }
-    match rule {
-        "D001" | "D002" | "D003" | "D004" | "D005" | "D006" |
-        "C001" | "C006" | "C008" | "A001" | "A002" | "A003" | "A004" | "A006" |
-        "A007" | "M001" | "M003" | "M004" => ["compiler"],
-        _ => ["lexical"],
-    }
+    if compiler_rule(rule) { return ["compiler"] }
+    ["lexical"]
 }
 
 priv fn distinct_strings(values: Vec<str>) -> Vec<str> {
@@ -553,33 +578,42 @@ priv fn canonical_names(items: Vec<Finding>) -> (str, Vec<str>) {
     (symbol, aliases)
 }
 
+priv struct GroupParts {
+    rules: Vec<str> = []
+    evidence: Vec<GroupEvidence> = []
+    severity: str = "info"
+    blocker: bool = false
+    regression: bool = false
+}
+
+priv fn group_collect(items: Vec<Finding>, gate: str) -> GroupParts {
+    let parts = GroupParts {}
+    for f in items {
+        if !parts.rules.contains(f.rule) { parts.rules.push(f.rule.clone()) }
+        if severity_rank(f.severity) > severity_rank(parts.severity) { parts.severity = f.severity.clone() }
+        if finding_blocks(f, gate) { parts.blocker = true }
+        if regression_rule(f.rule) { parts.regression = true }
+        parts.evidence.push(evidence_from(f))
+    }
+    parts.rules.sort()
+    parts.evidence.sort_by { a, b => compare_evidence(a, b) }
+    parts
+}
+
 priv fn group_from_bucket(bucket: LocationBucket, gate: str) -> FindingGroup {
     let (symbol, aliases) = canonical_names(bucket.items)
-    let evidence: Vec<GroupEvidence> = []
-    let rules: Vec<str> = []
-    let severity = "info"
-    let blocker = false
-    let regression = false
-    for f in bucket.items {
-        if !rules.contains(f.rule) { rules.push(f.rule.clone()) }
-        if severity_rank(f.severity) > severity_rank(severity) { severity = f.severity.clone() }
-        if finding_blocks(f, gate) { blocker = true }
-        if regression_rule(f.rule) { regression = true }
-        evidence.push(evidence_from(f))
-    }
-    rules.sort()
-    evidence.sort_by { a, b => compare_evidence(a, b) }
-    let primary = evidence[0].clone()
-    let (actual, limit) = evidence_metrics(evidence)
+    let parts = group_collect(bucket.items, gate)
+    let primary = parts.evidence[0].clone()
+    let (actual, limit) = evidence_metrics(parts.evidence)
     let group = FindingGroup {
-        id: "", rule: primary.rule.clone(), rules: rules.clone(), severity: severity,
-        blocker: blocker, regression: regression, path: bucket.path.clone(),
+        id: "", rule: primary.rule.clone(), rules: parts.rules.clone(), severity: parts.severity.clone(),
+        blocker: parts.blocker, regression: parts.regression, path: bucket.path.clone(),
         line: bucket.line, column: bucket.column, symbol: symbol, aliases: aliases,
         message: primary.message.clone(),
         actual: actual,
         limit: limit,
-        provenance: group_provenance(bucket.items), guidance: group_guidance(rules),
-        related: group_related(bucket.items), evidence: move evidence,
+        provenance: group_provenance(bucket.items), guidance: group_guidance(parts.rules),
+        related: group_related(bucket.items), evidence: move parts.evidence,
     }
     group_change(bucket.items, mut group)
     group
@@ -610,29 +644,20 @@ priv fn sorted_findings(findings: Vec<Finding>) -> Vec<Finding> {
     out
 }
 
-priv fn grouped_unsorted(findings: Vec<Finding>, gate: str) -> Vec<FindingGroup> {
-    let sorted = sorted_findings(findings)
-    let groups: Vec<FindingGroup> = []
-    let i: u64 = 0
-    while i < sorted.len() {
-        let path = sorted[i].path.clone()
-        let line = sorted[i].line
-        if line == 0 {
-            let (base, short) = finding_names(sorted[i])
-            let bucket = LocationBucket { path: path.clone(), line: 0, column: sorted[i].column,
-                base: base, short: short, items: [sorted[i].clone()] }
-            groups.push(group_from_bucket(bucket, gate))
-            i += 1
-            continue
-        }
-        let j = i + 1
-        while j < sorted.len() && sorted[j].path == path && sorted[j].line == line { j += 1 }
-        let rows = sorted.slice(i, j)
-        for bucket in move location_buckets(path, line, rows) {
-            groups.push(group_from_bucket(bucket, gate))
-        }
-        i = j
-    }
+priv fn grouped_line_end(sorted: Vec<Finding>, i: u64, path: str, line: u64) -> u64 {
+    let j = i + 1
+    while j < sorted.len() && sorted[j].path == path && sorted[j].line == line { j += 1 }
+    j
+}
+
+priv fn grouped_unknown_line(finding: Finding, gate: str) -> FindingGroup {
+    let (base, short) = finding_names(finding)
+    let bucket = LocationBucket { path: finding.path.clone(), line: 0, column: finding.column,
+        base: base, short: short, items: [finding.clone()] }
+    group_from_bucket(bucket, gate)
+}
+
+priv fn grouped_sort(mut groups: Vec<FindingGroup>) {
     assign_ids(mut groups)
     groups.sort_by { a, b =>
         true_first(a.blocker, b.blocker)
@@ -644,6 +669,27 @@ priv fn grouped_unsorted(findings: Vec<Finding>, gate: str) -> Vec<FindingGroup>
             .then(a.symbol.cmp(b.symbol))
             .then(a.id.cmp(b.id))
     }
+}
+
+priv fn grouped_unsorted(findings: Vec<Finding>, gate: str) -> Vec<FindingGroup> {
+    let sorted = sorted_findings(findings)
+    let groups: Vec<FindingGroup> = []
+    let i: u64 = 0
+    while i < sorted.len() {
+        if sorted[i].line == 0 {
+            groups.push(grouped_unknown_line(sorted[i], gate))
+            i += 1
+            continue
+        }
+        let path = sorted[i].path.clone()
+        let line = sorted[i].line
+        let j = grouped_line_end(sorted, i, path, line)
+        for bucket in move location_buckets(path, line, sorted.slice(i, j)) {
+            groups.push(group_from_bucket(bucket, gate))
+        }
+        i = j
+    }
+    grouped_sort(mut groups)
     groups
 }
 

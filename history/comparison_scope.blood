@@ -60,25 +60,45 @@ fn comparison_key(path: str, symbol: str) -> str {
 // its own findings.
 fn comparison_untracked(root: str, mut scope: ComparisonScope) -> str
     needs { std.sys.Fs, std.sys.Process } {
+    let names = match comparison_untracked_names(root) {
+        .Ok(s) => s,
+        .Err(reason) => return reason,
+    }
+    let analyzable = match comparison_analyzable(root) {
+        .Ok(paths) => paths,
+        .Err(reason) => return reason,
+    }
+    comparison_add_untracked(names, analyzable, mut scope)
+    ""
+}
+
+priv fn comparison_untracked_names(root: str) -> Result<str, str> needs { std.sys.Process } {
     let names = match history_git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", "."], true) {
         .Ok(s) => s.clone(),
-        .Err(reason) => return reason.clone(),
+        .Err(reason) => return .Err(reason.clone()),
     }
-    if !names.is_empty() && !names.ends_with("\0") { return "incomplete Git untracked paths" }
+    if !names.is_empty() && !names.ends_with("\0") { return .Err("incomplete Git untracked paths") }
+    .Ok(move names)
+}
+
+priv fn comparison_analyzable(root: str) -> Result<Set<str>, str> needs { std.sys.Fs } {
     let policy = match parse_policy("", PolicyOptions {}) {
         .Ok(p) => p,
-        .Err(_) => return "cannot initialize comparison source inventory",
+        .Err(_) => return .Err("cannot initialize comparison source inventory"),
     }
     let sources: Vec<str> = []
     let issue = source_files(root, "", policy, mut sources)
-    if !issue.is_empty() { return issue }
+    if !issue.is_empty() { return .Err(issue) }
     let analyzable = Set.new<str>()
     for path in sources { let _ = analyzable.insert(path.clone()) }
+    .Ok(move analyzable)
+}
+
+priv fn comparison_add_untracked(names: str, analyzable: Set<str>, mut scope: ComparisonScope) {
     for path in names.split("\0") {
         if path.is_empty() || !analyzable.contains(path) { continue }
         let _ = scope.tracked.insert(path.clone())
     }
-    ""
 }
 
 // A rename from an excluded location is not evidence that a definition or

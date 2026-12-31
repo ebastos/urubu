@@ -183,6 +183,26 @@ priv fn impact_outline(root: str, mode: CompilerMode) -> Result<ImpactGraph, str
 // Discover test helpers through compiler JSON: test blocks name their files,
 // then `map --file` returns the functions in those files. Production outline
 // data alone cannot see a test helper sharing a short name with a target.
+priv fn impact_test_file_defs(root: str, mode: CompilerMode, tests: Vec<ImpactNamedDefinition>)
+    -> Result<Vec<ImpactNamedDefinition>, str> needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad } {
+    let files: Vec<str> = []
+    for entry in tests { files.push(entry.file.clone()) }
+    let unique = impact_unique_sorted(files)
+    if unique.is_empty() { return .Ok([]) }
+    let args: Vec<str> = ["map", "--outline", "--all", "--limit", "$IMPACT_TEST_LIMIT"]
+    for file in unique {
+        args.push("--file")
+        args.push(file.clone())
+    }
+    let out = compiler_query(root, args, mode)?
+    if !(out.status is .Code { code: 0 }) { return .Err(impact_compiler_error("map --file", out)) }
+    let defs = std.json.decode<Vec<ImpactNamedDefinition>>(out.stdout)?
+    if defs.len() >= IMPACT_TEST_LIMIT {
+        return .Err("blood map test definition limit reached; impact ambiguity checks may be incomplete")
+    }
+    .Ok(impact_non_test_defs(defs))
+}
+
 priv fn impact_test_definitions(root: str, mode: CompilerMode) -> Result<Vec<ImpactNamedDefinition>, str> needs { std.sys.Process } {
     try {
         let listed = compiler_query(root,
@@ -194,22 +214,7 @@ priv fn impact_test_definitions(root: str, mode: CompilerMode) -> Result<Vec<Imp
         if tests.len() >= IMPACT_TEST_LIMIT {
             return .Err("blood map test inventory limit reached; impact ambiguity checks may be incomplete")
         }
-        let files: Vec<str> = []
-        for entry in tests { files.push(entry.file.clone()) }
-        let unique = impact_unique_sorted(files)
-        if unique.is_empty() { return .Ok([]) }
-        let args: Vec<str> = ["map", "--outline", "--all", "--limit", "$IMPACT_TEST_LIMIT"]
-        for file in unique {
-            args.push("--file")
-            args.push(file.clone())
-        }
-        let out = compiler_query(root, args, mode)?
-        if !(out.status is .Code { code: 0 }) { return .Err(impact_compiler_error("map --file", out)) }
-        let defs = std.json.decode<Vec<ImpactNamedDefinition>>(out.stdout)?
-        if defs.len() >= IMPACT_TEST_LIMIT {
-            return .Err("blood map test definition limit reached; impact ambiguity checks may be incomplete")
-        }
-        .Ok(impact_non_test_defs(defs))
+        return impact_test_file_defs(root, mode, tests)?
     } catch {
         std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
         std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.28 test inventory"),
@@ -389,32 +394,30 @@ priv fn impact_matches(graph: ImpactGraph, target: str, short: bool) -> Vec<u64>
     matches
 }
 
+priv fn impact_unique_hit(graph: ImpactGraph, tests: [ImpactNamedDefinition], hits: Vec<u64>,
+    test_hits: Vec<u64>, target: str) -> Result<Option<(str, Option<Definition>)>, str> {
+    if hits.len() + test_hits.len() > 1 {
+        return .Err(impact_ambiguous_with_tests(graph, hits, tests, test_hits, target))
+    }
+    if hits.len() == 1 {
+        let def = graph.outline[hits[0]].clone()
+        return .Ok(.Some((def.name.clone(), .Some(move def))))
+    }
+    if test_hits.len() == 1 {
+        let named = tests[test_hits[0]]
+        return .Ok(.Some((named.name.clone(), .Some(impact_named_to_def(named)))))
+    }
+    .Ok(.None)
+}
+
 priv fn impact_resolve(graph: ImpactGraph, tests: [ImpactNamedDefinition], target: str)
     -> Result<(str, Option<Definition>), str> {
-    let exact = impact_matches(graph, target, false)
-    let test_exact = impact_test_matches(tests, target, false)
-    if exact.len() + test_exact.len() > 1 {
-        return .Err(impact_ambiguous_with_tests(graph, exact, tests, test_exact, target))
-    }
-    if exact.len() == 1 {
-        let def = graph.outline[exact[0]].clone()
-        return .Ok((def.name.clone(), .Some(move def)))
-    }
-    if test_exact.len() == 1 {
-        return .Ok((tests[test_exact[0]].name.clone(), .Some(impact_named_to_def(tests[test_exact[0]]))))
-    }
-    let short = impact_matches(graph, target, true)
-    let test_short = impact_test_matches(tests, target, true)
-    if short.len() + test_short.len() > 1 {
-        return .Err(impact_ambiguous_with_tests(graph, short, tests, test_short, target))
-    }
-    if short.len() == 1 {
-        let def = graph.outline[short[0]].clone()
-        return .Ok((def.name.clone(), .Some(move def)))
-    }
-    if test_short.len() == 1 {
-        return .Ok((tests[test_short[0]].name.clone(), .Some(impact_named_to_def(tests[test_short[0]]))))
-    }
+    let exact = impact_unique_hit(graph, tests, impact_matches(graph, target, false),
+        impact_test_matches(tests, target, false), target)?
+    if exact is .Some(found) { return .Ok(found) }
+    let short = impact_unique_hit(graph, tests, impact_matches(graph, target, true),
+        impact_test_matches(tests, target, true), target)?
+    if short is .Some(found) { return .Ok(found) }
     .Ok((target.clone(), .None))
 }
 
@@ -452,29 +455,36 @@ priv fn impact_valid_direct(report: ImpactCallerReport, target: str, edges: str)
     true
 }
 
-priv fn impact_decode_reports(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
-    try {
-        if expected.len() == 1 {
-            let report = std.json.decode<ImpactCallerReport>(text)?
-            if !impact_valid_direct(report, expected[0].name, edges) {
-                return .Err("inconsistent blood show --callers result for ${expected[0].name}")
-            }
-            return .Ok([move report])
-        }
-        let batch = std.json.decode<ImpactCallerBatch>(text)?
-        if !batch.ok || batch.count != expected.len() || batch.items.len() != batch.count ||
-            !batch.missing.is_empty() {
-            return .Err("incomplete blood show --callers batch")
-        }
-        for i in 0..batch.items.len() {
-            if !impact_valid_direct(batch.items[i], expected[i].name, edges) {
-                return .Err("inconsistent blood show --callers result for ${expected[i].name}")
-            }
-        }
-        .Ok(move batch.items)
-    } catch {
-        std.json.Bad { .. } => .Err("unexpected blood show --callers JSON"),
+priv fn impact_decode_one(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
+    let report = std.json.decode<ImpactCallerReport>(text) catch {
+        std.json.Bad { .. } => return .Err("unexpected blood show --callers JSON"),
     }
+    if !impact_valid_direct(report, expected[0].name, edges) {
+        return .Err("inconsistent blood show --callers result for ${expected[0].name}")
+    }
+    .Ok([move report])
+}
+
+priv fn impact_batch_ok(batch: ImpactCallerBatch, expected: [ImpactQuery]) -> bool {
+    batch.ok && batch.count == expected.len() && batch.items.len() == batch.count && batch.missing.is_empty()
+}
+
+priv fn impact_decode_batch(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
+    let batch = std.json.decode<ImpactCallerBatch>(text) catch {
+        std.json.Bad { .. } => return .Err("unexpected blood show --callers JSON"),
+    }
+    if !impact_batch_ok(batch, expected) { return .Err("incomplete blood show --callers batch") }
+    for i in 0..batch.items.len() {
+        if !impact_valid_direct(batch.items[i], expected[i].name, edges) {
+            return .Err("inconsistent blood show --callers result for ${expected[i].name}")
+        }
+    }
+    .Ok(move batch.items)
+}
+
+priv fn impact_decode_reports(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
+    if expected.len() == 1 { return impact_decode_one(text, expected, edges) }
+    impact_decode_batch(text, expected, edges)
 }
 
 priv fn impact_query(root: str, targets: [ImpactQuery], edges: str, mode: CompilerMode) -> Result<Vec<ImpactCallerReport>, str> needs { std.sys.Process } {
@@ -640,21 +650,29 @@ priv fn impact_walk_batch(root: str, graph: ImpactGraph, idx: ImpactIndex, mut s
     .Ok(())
 }
 
+priv fn impact_walk_frontier(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
+    mut frontier: Vec<ImpactQuery>) -> Result<Vec<ImpactQuery>, str> needs { std.sys.Process } {
+    frontier.sort_by { a, b => a.edges.cmp(b.edges).then(a.operand.cmp(b.operand)) }
+    let next: Vec<ImpactQuery> = []
+    let at = 0u64
+    while at < frontier.len() {
+        if st.truncated { break }
+        let end = impact_batch_end(frontier, at)
+        let walked = impact_walk_batch(root, graph, idx, mut st, frontier[at..end], mut next)
+        if walked is .Err(e) { return .Err(e) }
+        at = end
+    }
+    .Ok(move next)
+}
+
 fn impact_walk(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
     initial: Vec<ImpactQuery>) -> Result<(), str> needs { std.sys.Process } {
     let frontier: Vec<ImpactQuery> = initial.clone()
     while !frontier.is_empty() {
         if st.truncated { break }
-        frontier.sort_by { a, b => a.edges.cmp(b.edges).then(a.operand.cmp(b.operand)) }
-        let next: Vec<ImpactQuery> = []
-        let at = 0u64
-        while at < frontier.len() {
-            if st.truncated { break }
-            let end = impact_batch_end(frontier, at)
-            let batch = frontier[at..end]
-            let walked = impact_walk_batch(root, graph, idx, mut st, batch, mut next)
-            if walked is .Err(e) { return .Err(e) }
-            at = end
+        let next = match impact_walk_frontier(root, graph, idx, mut st, mut frontier) {
+            .Err(e) => return .Err(e),
+            .Ok(v) => v,
         }
         if st.truncated { break }
         frontier = move next
@@ -705,6 +723,19 @@ fn impact_make_scope(opts: Cli, st: ImpactState, callers: [ImpactCaller]) -> Imp
     }
 }
 
+priv fn impact_seed_state(opts: Cli, target: ImpactTarget, target_def: Option<Definition>, move first_edges: str) -> ImpactState {
+    let state = ImpactState {
+        limit: impact_effective_limit(opts.limit),
+        depth: 1,
+        mode: query_mode(opts),
+        first_edges: first_edges,
+    }
+    if !target.module.is_empty() { state.modules.insert(target.module.clone()) }
+    if target.entry_point { state.entry_points.insert(target.name.clone()) }
+    if target_def is .Some(d) { state.visited.insert(dead_key(d.file, d.name)) }
+    state
+}
+
 priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
     tests: [ImpactNamedDefinition]) -> Result<ImpactReport, str> needs { std.sys.Process } {
     let (name, target_def) = match impact_resolve(graph, tests, opts.target) {
@@ -717,15 +748,7 @@ priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
     let first_edges = impact_target_edges(opts.kind, target_def)
     let query = impact_query_for(target_def, target.file, name, "")
     query.edges = first_edges.clone()
-    let state = ImpactState {
-        limit: impact_effective_limit(opts.limit),
-        depth: 1,
-        mode: query_mode(opts),
-        first_edges: first_edges,
-    }
-    if !target.module.is_empty() { state.modules.insert(target.module.clone()) }
-    if target.entry_point { state.entry_points.insert(target.name.clone()) }
-    if target_def is .Some(d) { state.visited.insert(dead_key(d.file, d.name)) }
+    let state = impact_seed_state(opts, target, target_def, move first_edges)
     let walked = impact_walk(root, graph, idx, mut state, [query])
     if walked is .Err(e) { return .Err(e) }
     let callers = impact_sorted_callers(state.callers)
@@ -738,11 +761,20 @@ fn impact_join(values: [str]) -> str {
     std.text.join(std.slice.to_vec(values), ", ")
 }
 
-fn impact_scope_line(scope: ImpactScope) -> str {
+priv fn impact_scope_counts(scope: ImpactScope) -> str {
     let out = "Scope: ${scope.callers} caller(s), ${scope.production_callers} production, ${scope.test_callers} test; "
     out.push("modules: ${impact_join(scope.modules)}; entry points: ${impact_join(scope.entry_points)}\n")
+    out
+}
+
+priv fn impact_scope_walk(scope: ImpactScope) -> str {
     let store = if scope.read_only_store { "; read-only store" } else { "" }
-    out.push("Traversal: edges ${scope.edges}, limit ${scope.limit}, max depth ${scope.max_depth}, complete ${scope.complete}; tests executed: no$store\n")
+    "Traversal: edges ${scope.edges}, limit ${scope.limit}, max depth ${scope.max_depth}, complete ${scope.complete}; tests executed: no$store\n"
+}
+
+fn impact_scope_line(scope: ImpactScope) -> str {
+    let out = impact_scope_counts(scope)
+    out.push(impact_scope_walk(scope))
     if scope.truncated {
         out.push("Truncated: caller limit reached; additional unique callers were not included.\n")
     }
@@ -785,18 +817,9 @@ fn impact_inputs(opts: Cli) -> Result<ImpactInputs, str> needs { std.sys.Fs, std
     let mode = query_mode(opts)
     let store_issue = impact_check_read_only_store(opts.root, mode)
     if !store_issue.is_empty() { return .Err(store_issue) }
-    let graph = match impact_outline(opts.root, mode) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let entries = match impact_entry_names(opts.root) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let tests = match impact_test_definitions(opts.root, mode) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
+    let graph = impact_outline(opts.root, mode)?
+    let entries = impact_entry_names(opts.root)?
+    let tests = impact_test_definitions(opts.root, mode)?
     .Ok(ImpactInputs { graph: move graph, entries: move entries, tests: move tests })
 }
 

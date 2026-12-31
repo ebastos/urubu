@@ -4,6 +4,9 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+- Refactor Urubu internals so `urubu check` on this repository reports 3 remaining public C005 warnings, down from 194 findings. Public signatures, rule IDs and report schemas are unchanged.
+- Clear the two H009 complexity regressions in `history/manifest_scan.blood` relative to v0.4.0.
+
 ## v0.6.1 — 2026-12-31
 
 - Install the Urubu agent skill alongside the CLI with `URUBU_SKILLS_DIR`. A bare “Use Urubu” reviews local Blood changes or scans the project when there are none.

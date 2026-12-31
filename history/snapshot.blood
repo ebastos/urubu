@@ -89,16 +89,25 @@ fn snapshot_oid(id: str) -> bool {
     true
 }
 
-fn snapshot_path(path: str) -> bool {
-    if path.is_empty() || path.len() > 1024 || path.contains("\\") || path.contains(":") { return false }
+priv fn snapshot_path_chars(path: str) -> bool {
     for c in path.chars() {
         if c < 32 || c == 127 { return false }
     }
+    true
+}
+
+priv fn snapshot_path_part(part: str) -> bool {
+    if part.is_empty() || part.ends_with(".") || part.ends_with(" ") { return false }
+    std.text.ascii_lower_str(part) != ".git"
+}
+
+fn snapshot_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 1024 || path.contains("\\") || path.contains(":") { return false }
+    if !snapshot_path_chars(path) { return false }
     let parts = path.split("/")
     if parts.len() > 64 { return false }
     for part in parts {
-        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") ||
-            std.text.ascii_lower_str(part) == ".git" { return false }
+        if !snapshot_path_part(part) { return false }
     }
     true
 }
@@ -225,17 +234,21 @@ struct SnapshotFile {
 
 // Classify a historical path: .Ok(true) to copy, .Ok(false) to skip a
 // non-input, or .Err when a case variant could change what Blood reads.
+priv fn snapshot_input_name(lower: str) -> bool {
+    lower.ends_with(".blood") || lower == "package.lock" || lower == "blood-lint.json" || lower == "urubu.json"
+}
+
+priv fn snapshot_ambiguous_name(name: str, lower: str) -> bool {
+    if !name.ends_with(".blood") && lower.ends_with(".blood") { return true }
+    (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name
+}
+
 priv fn snapshot_input(path: str) -> Result<bool, str> {
     if path == ".blood-version" { return .Ok(true) }
     let name = std.path.file_name(path) ?? return .Err("invalid historical Git path")
     let lower = std.text.ascii_lower_str(name)
-    if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" && lower != "urubu.json" {
-        return .Ok(false)
-    }
-    if !name.ends_with(".blood") && lower.ends_with(".blood") ||
-        (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name {
-        return .Err("ambiguous historical input name: $path")
-    }
+    if !snapshot_input_name(lower) { return .Ok(false) }
+    if snapshot_ambiguous_name(name, lower) { return .Err("ambiguous historical input name: $path") }
     .Ok(true)
 }
 
@@ -280,17 +293,32 @@ fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str
         if end - start > 1200 { return "oversized historical Git entry" }
         let entry = listing[start..end].clone()
         start = end + 1
-        let parsed = match snapshot_entry(entry, width) { .Err(e) => return e, .Ok(f) => f }
-        let .Some(file) = parsed else { continue }
-        if !snapshot_within_limits(file.size, total, files.len()) {
-            return "historical source exceeds snapshot limits"
+        let kept = match snapshot_index_keep(entry, width, mut total, mut files) {
+            .Ok(value) => value,
+            .Err(reason) => return reason,
         }
-        if snapshot_is_root_manifest(file.path) { manifest = true }
-        total += file.size
-        files.push(file)
+        if kept { manifest = true }
     }
     if !manifest { return "historical tree has no package.blood or workspace.blood at scan root" }
     ""
+}
+
+priv fn snapshot_index_keep(entry: str, width: u64, mut total: u64, mut files: Vec<SnapshotFile>) -> Result<bool, str> {
+    let accepted = snapshot_index_entry(entry, width, total, files.len())?
+    let .Some(file) = accepted else { return .Ok(false) }
+    let manifest = snapshot_is_root_manifest(file.path)
+    total += file.size
+    files.push(move file)
+    .Ok(manifest)
+}
+
+priv fn snapshot_index_entry(entry: str, width: u64, total: u64, count: u64) -> Result<Option<SnapshotFile>, str> {
+    let parsed = match snapshot_entry(entry, width) { .Err(e) => return .Err(e), .Ok(f) => f }
+    let .Some(file) = parsed else { return .Ok(.None) }
+    if !snapshot_within_limits(file.size, total, count) {
+        return .Err("historical source exceeds snapshot limits")
+    }
+    .Ok(.Some(move file))
 }
 
 fn snapshot_files(root: str, tree: str, mut files: Vec<SnapshotFile>) -> str needs { std.sys.Process } {
@@ -348,8 +376,7 @@ priv fn snapshot_batch_decode(mut buf: std.bytes.Bytes, mut pos: u64, header: st
     }
     if std.bytes.find_byte(view, start, end, 0) != end { return .Err("invalid historical blob: ${file.path}") }
     let text = (try buf.to_str_range(start, end)).ok() ?? return .Err("cannot read historical blob: ${file.path}")
-    pos = end + 1
-    if pos == buf.len() { buf.clear(); pos = 0 } else if pos >= 65536 { buf.consume(pos); pos = 0 }
+    history_batch_advance(mut buf, mut pos, end)
     .Ok(move text)
 }
 

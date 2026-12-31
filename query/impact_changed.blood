@@ -112,12 +112,19 @@ priv fn impact_classify_entry(root: str, norm: str, is_tracked: bool,
         .Err(e) => return e,
         .Ok(v) => v,
     }
+    impact_classify_leaf(norm, name, is_tracked, kinds, mut out)
+}
+
+priv fn impact_classify_leaf(norm: str, name: str, is_tracked: bool, kinds: Map<str, u8>,
+    mut out: ImpactChangedFiles) -> str {
     match kinds.lookup(name) {
-        .Some(IMPACT_KIND_FILE) => out.existing.push(norm.clone()),
-        .Some(_) => return "unsupported working-tree entry (symlink or nonregular file): $norm",
-        .None => if is_tracked { out.removed.push(norm.clone()) },
+        .Some(IMPACT_KIND_FILE) => { out.existing.push(norm.clone()); "" },
+        .Some(_) => "unsupported working-tree entry (symlink or nonregular file): $norm",
+        .None => {
+            if is_tracked { out.removed.push(norm.clone()) }
+            ""
+        },
     }
-    ""
 }
 
 priv fn impact_filter_changed_files(root: str, tracked: [str], untracked: [str])
@@ -564,10 +571,15 @@ priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
     }
     impact_mark_targets(targets, mut state)
     impact_walk(root, inputs.graph, idx, mut state, initial)?
+    .Ok(impact_changed_report(opts, move targets, move state, selection.removed))
+}
+
+priv fn impact_changed_report(opts: Cli, move targets: Vec<ImpactTarget>, move state: ImpactState,
+    removed: Vec<str>) -> ImpactChangedReport {
     let callers = impact_sorted_callers(state.callers)
     let scope = impact_make_scope(opts, state, callers)
-    if !selection.removed.is_empty() { scope.complete = false }
-    .Ok(ImpactChangedReport {
+    if !removed.is_empty() { scope.complete = false }
+    ImpactChangedReport {
         schema_version: 1,
         command: "impact",
         revision: opts.revision.clone(),
@@ -576,8 +588,8 @@ priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
         count: callers.len(),
         callers: move callers,
         scope: move scope,
-        removed: selection.removed.clone(),
-    })
+        removed: removed.clone(),
+    }
 }
 
 priv fn impact_changed_target_line(t: ImpactTarget) -> str {

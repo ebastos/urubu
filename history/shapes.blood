@@ -37,17 +37,21 @@ priv fn field_depth(v: str, depth: u64) -> u64 {
     else { decl_header_depth(v, depth) }
 }
 
+priv fn shape_field_boundary(ts: Vec<SourceToken>, i: u64, start: u64, end: u64, depth: u64) -> bool {
+    if depth != 0 { return false }
+    let v = ts[i].value
+    let separator = v == "," || v == ";"
+    separator || (i > start && shape_field_start(ts, i, end))
+}
+
 priv fn shape_fields(ts: Vec<SourceToken>, begin: u64, end: u64, mut shape: ApiShape) {
     let start = begin
     let depth = 0u64
     for i in begin..end {
         let v = ts[i].value
-        if depth == 0 {
-            let separator = v == "," || v == ";"
-            if separator || (i > start && shape_field_start(ts, i, end)) {
-                if start < i { shape_field(ts, start, i, mut shape) }
-                start = if separator { i + 1 } else { i }
-            }
+        if shape_field_boundary(ts, i, start, end, depth) {
+            if start < i { shape_field(ts, start, i, mut shape) }
+            start = if v == "," || v == ";" { i + 1 } else { i }
         }
         depth = field_depth(v, depth)
     }
@@ -73,42 +77,68 @@ priv fn shape_operations(ts: Vec<SourceToken>, begin: u64, end: u64, kind: str) 
     key
 }
 
+priv fn shape_full_name(ns: str, name: str) -> str {
+    if ns.is_empty() || name.starts_with("$ns.") { name.clone() } else { "$ns.$name" }
+}
+
+priv fn shape_fill(ts: Vec<SourceToken>, kind: str, next: u64, open: u64, end: u64, line: u64) -> ApiShape {
+    let shape = ApiShape { line: line, header: exact_body_key(ts, next, open) }
+    if kind == "struct" { shape_fields(ts, open + 1, end, mut shape) }
+    else { shape.header.push(shape_operations(ts, open + 1, end, kind)) }
+    shape
+}
+
+priv fn shape_decl(ts: Vec<SourceToken>, i: u64, ns: str, mut shapes: Map<str, ApiShape>) -> Result<u64, str> {
+    let kind = ts[i].value
+    let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return .Err("missing $kind name")
+    let open = decl_find_open_brace(ts.view_of(), next, ts.len()) ?? return .Err("missing body for $name")
+    let end = manifest_delimited_end(ts.view_of(), open, "{", "}") ?? return .Err("unclosed $name")
+    shapes.insert(shape_full_name(ns, name), shape_fill(ts, kind, next, open, end, ts[i].line))
+    .Ok(end + 1)
+}
+
+priv fn shape_scan_step(ts: Vec<SourceToken>, i: u64, mut ns: str, mut shapes: Map<str, ApiShape>)
+    -> Result<u64, str> {
+    let kind = ts[i].value
+    if kind == "namespace" {
+        let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return .Err("missing namespace")
+        ns = name.clone()
+        return .Ok(next)
+    }
+    if kind == "{" { return .Ok(decl_match_brace(ts.view_of(), i)) }
+    if shape_kind(kind) == "" || !ts[i + 1].word { return .Ok(i + 1) }
+    shape_decl(ts, i, ns, mut shapes)
+}
+
 priv fn shape_scan(ts: Vec<SourceToken>, mut shapes: Map<str, ApiShape>) -> str {
     let i = 0u64
     let ns = ""
     while i + 1 < ts.len() {
-        let kind = ts[i].value
-        if kind == "namespace" {
-            let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return "missing namespace"
-            ns = name.clone()
-            i = next
-            continue
+        let next = match shape_scan_step(ts, i, mut ns, mut shapes) {
+            .Ok(next) => next,
+            .Err(reason) => return reason,
         }
-        if kind == "{" { i = decl_match_brace(ts.view_of(), i); continue }
-        if shape_kind(kind) == "" || !ts[i + 1].word { i += 1; continue }
-        let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return "missing $kind name"
-        let open = decl_find_open_brace(ts.view_of(), next, ts.len()) ?? return "missing body for $name"
-        let end = manifest_delimited_end(ts.view_of(), open, "{", "}") ?? return "unclosed $name"
-        let shape = ApiShape { line: ts[i].line, header: exact_body_key(ts, next, open) }
-        if kind == "struct" { shape_fields(ts, open + 1, end, mut shape) }
-        else { shape.header.push(shape_operations(ts, open + 1, end, kind)) }
-        let full = if ns.is_empty() || name.starts_with("$ns.") { name.clone() } else { "$ns.$name" }
-        shapes.insert(full, move shape)
-        i = end + 1
+        i = next
     }
+    ""
+}
+
+priv fn read_shape_cache(root: str, path: str, rel: str, mut cache: Map<str, Map<str, ApiShape>>)
+    -> str needs { std.sys.Fs } {
+    if cache.contains(path) { return "" }
+    let text = std.sys.Fs.read_text(path) ?? return "cannot read API declaration: $rel"
+    let shapes = Map.new<str, ApiShape>()
+    let error = shape_scan(source_scan(text).tokens, mut shapes)
+    if error != "" { return "$rel: $error" }
+    cache.insert(path.clone(), move shapes)
     ""
 }
 
 priv fn read_shape(root: str, d: ContractDefinition, mut cache: Map<str, Map<str, ApiShape>>)
     -> Result<ApiShape, str> needs { std.sys.Fs } {
     let path = std.path.join(root, d.path)
-    if !cache.contains(path) {
-        let text = std.sys.Fs.read_text(path) ?? return .Err("cannot read API declaration: ${d.path}")
-        let shapes = Map.new<str, ApiShape>()
-        let error = shape_scan(source_scan(text).tokens, mut shapes)
-        if error != "" { return .Err("${d.path}: $error") }
-        cache.insert(path.clone(), move shapes)
-    }
+    let error = read_shape_cache(root, path, d.path, mut cache)
+    if error != "" { return .Err(error) }
     let shapes = cache.get_view(path) ?? return .Err("missing declaration inventory")
     let shape = shapes.lookup(d.name) ?? return .Err("cannot locate ${d.kind} ${d.name} in ${d.path}")
     .Ok(move shape)
@@ -140,24 +170,38 @@ fn shape_delta(old: ApiShape, now: ApiShape) -> (str, str) {
     (severity, std.text.join(warnings, "; "))
 }
 
+priv fn shape_change_finding(rule: str, d: ContractDefinition, line: u64, severity: str, detail: str) -> Finding {
+    Finding { rule: rule.clone(), path: d.path.clone(), line: line, column: 0,
+        symbol: d.name.clone(), severity: severity.clone(), actual: 1, limit: 0,
+        message: "Public ${d.kind} contract: $detail" }
+}
+
+priv fn shape_change_skip(target: CompareTarget, old: ContractIndex, now: ContractIndex, key: str) -> bool {
+    if now.ambiguous.contains(key) || old.ambiguous.contains(key) { return true }
+    let d = now.values.get_view(key) ?? return true
+    !target.rules.contains(shape_kind(d.kind)) || old.values.get_view(key).is_none()
+}
+
+priv fn shape_change_one(target: CompareTarget, old: ContractIndex, now: ContractIndex, key: str,
+    mut cache: Map<str, Map<str, ApiShape>>, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    if shape_change_skip(target, old, now, key) { return "" }
+    let d = now.values.get_view(key) ?? return ""
+    let prior = old.values.get_view(key) ?? return ""
+    let a = match read_shape(target.previous_root, prior, mut cache) { .Ok(v) => v, .Err(e) => return e }
+    let b = match read_shape(target.root, d, mut cache) { .Ok(v) => v, .Err(e) => return e }
+    let (severity, detail) = shape_delta(a, b)
+    if !detail.is_empty() { out.push(shape_change_finding(shape_kind(d.kind), d, b.line, severity, detail)) }
+    ""
+}
+
 fn shape_changes(target: CompareTarget, before: Vec<ContractDefinition>, after: Vec<ContractDefinition>,
     mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
     let old = contract_index(contract_public(before, false), true)
     let now = contract_index(contract_public(after, false), true)
     let cache = Map.new<str, Map<str, ApiShape>>()
     for key in now.values.keys_view() {
-        if now.ambiguous.contains(key) || old.ambiguous.contains(key) { continue }
-        let d = now.values.get_view(key) ?? continue
-        let rule = shape_kind(d.kind)
-        if !target.rules.contains(rule) { continue }
-        let prior = old.values.get_view(key) ?? continue
-        let a = match read_shape(target.previous_root, prior, mut cache) { .Ok(v) => v, .Err(e) => return e }
-        let b = match read_shape(target.root, d, mut cache) { .Ok(v) => v, .Err(e) => return e }
-        let (severity, detail) = shape_delta(a, b)
-        if detail.is_empty() { continue }
-        out.push(Finding { rule: rule.clone(), path: d.path.clone(), line: b.line, column: 0,
-            symbol: d.name.clone(), severity: severity.clone(), actual: 1, limit: 0,
-            message: "Public ${d.kind} contract: $detail" })
+        let error = shape_change_one(target, old, now, key, mut cache, mut out)
+        if error != "" { return error }
     }
     ""
 }

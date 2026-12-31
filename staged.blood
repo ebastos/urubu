@@ -12,17 +12,23 @@ struct StagedIndex {
     paths: Vec<str>,
 }
 
+priv fn staged_entry_fields(fields: Vec<str>, path: str) -> str {
+    if fields[2] != "0" { return "unmerged Git index entry: $path" }
+    if fields[0] != "100644" && fields[0] != "100755" {
+        return "unsupported staged Git entry (symlink, submodule or nonregular file): $path"
+    }
+    if !snapshot_oid(fields[1]) { return "invalid staged blob ID: $path" }
+    ""
+}
+
 fn staged_entry(entry: str) -> Result<StagedEntry, str> {
     let tab = entry.find("\t") ?? return .Err("invalid Git index entry")
     let fields = entry[0..tab].clone().split(" ")
     if fields.len() != 3 { return .Err("invalid Git index entry") }
     let path = entry[tab + 1..entry.len()].clone()
     if !snapshot_path(path) { return .Err("unsafe Git index path") }
-    if fields[2] != "0" { return .Err("unmerged Git index entry: $path") }
-    if fields[0] != "100644" && fields[0] != "100755" {
-        return .Err("unsupported staged Git entry (symlink, submodule or nonregular file): $path")
-    }
-    if !snapshot_oid(fields[1]) { return .Err("invalid staged blob ID: $path") }
+    let problem = staged_entry_fields(fields, path)
+    if !problem.is_empty() { return .Err(move problem) }
     .Ok(StagedEntry { path: move path, oid: fields[1].clone() })
 }
 
@@ -55,19 +61,22 @@ fn staged_input(path: str) -> Result<bool, str> {
 // Keep each request below the pipe-sized deadlock window and verify every
 // response before reading content. Responses are still validated as one
 // ordered inventory so chunking cannot weaken the original checks.
+priv fn staged_size_line(line: str, file: SnapshotFile) -> Result<u64, str> {
+    let fields = line.split(" ")
+    if fields.len() != 3 || fields[0] != file.oid || fields[1] != "blob" {
+        return .Err("cannot read staged blob: ${file.path}")
+    }
+    let size = std.num.parse_u64(fields[2]) ?? return .Err("invalid staged blob size: ${file.path}")
+    .Ok(size)
+}
+
 fn staged_parse_sizes(text: str, files: [SnapshotFile]) -> Result<Vec<u64>, str> {
     if !text.is_empty() && !text.ends_with("\n") { return .Err("invalid Git index metadata") }
     let sizes: Vec<u64> = []
     for line in text.split("\n") {
         if line.is_empty() { continue }
         if sizes.len() >= files.len() { return .Err("invalid Git index metadata") }
-        let at = sizes.len()
-        let fields = line.split(" ")
-        if fields.len() != 3 || fields[0] != files[at].oid || fields[1] != "blob" {
-            return .Err("cannot read staged blob: ${files[at].path}")
-        }
-        let size = std.num.parse_u64(fields[2]) ?? return .Err("invalid staged blob size: ${files[at].path}")
-        sizes.push(size)
+        sizes.push(staged_size_line(line, files[sizes.len()])?)
     }
     if sizes.len() != files.len() { return .Err("incomplete Git index metadata") }
     .Ok(move sizes)
@@ -133,22 +142,24 @@ fn staged_read_entries(root: str) -> Result<Vec<StagedEntry>, str> needs { std.s
 
 // Blood inputs plus the root policy file. Other index entries are still in
 // scope for rename/tracking purposes, but are not materialized.
+priv fn staged_collect_one(entry: StagedEntry, mut seen: Set<str>, mut paths: Vec<str>,
+    mut inputs: Vec<SnapshotFile>) -> Result<bool, str> {
+    if !seen.insert(entry.path.clone()) { return .Err("ambiguous Git index entry: ${entry.path}") }
+    paths.push(entry.path.clone())
+    let wanted = staged_input(entry.path)?
+    if !wanted { return .Ok(false) }
+    if inputs.len() >= 4096 { return .Err("staged source exceeds snapshot limits") }
+    inputs.push(SnapshotFile { path: entry.path.clone(), oid: entry.oid.clone(), size: 0 })
+    .Ok(snapshot_is_root_manifest(entry.path))
+}
+
 fn staged_collect_inputs(entries: [StagedEntry]) -> Result<(Vec<SnapshotFile>, Vec<str>), str> {
     let paths: Vec<str> = []
     let seen = Set.new<str>()
     let inputs: Vec<SnapshotFile> = []
     let manifest = false
     for entry in entries {
-        if !seen.insert(entry.path.clone()) { return .Err("ambiguous Git index entry: ${entry.path}") }
-        paths.push(entry.path.clone())
-        let wanted = match staged_input(entry.path) {
-            .Err(e) => return .Err(e),
-            .Ok(w) => w,
-        }
-        if !wanted { continue }
-        if entry.path == "package.blood" || entry.path == "workspace.blood" { manifest = true }
-        if inputs.len() >= 4096 { return .Err("staged source exceeds snapshot limits") }
-        inputs.push(SnapshotFile { path: entry.path.clone(), oid: entry.oid.clone(), size: 0 })
+        if staged_collect_one(entry, mut seen, mut paths, mut inputs)? { manifest = true }
     }
     if !manifest { return .Err("staged tree has no package.blood or workspace.blood at scan root") }
     .Ok((move inputs, move paths))
@@ -168,23 +179,16 @@ fn staged_sized_files(inputs: [SnapshotFile], sizes: [u64]) -> Result<Vec<Snapsh
     .Ok(move files)
 }
 
+priv fn staged_inventory_files(root: str, inputs: Vec<SnapshotFile>) -> Result<Vec<SnapshotFile>, str>
+    needs { std.sys.Process } {
+    let sizes = staged_sizes(root, inputs.view_of())?
+    staged_sized_files(inputs.view_of(), sizes.view_of())
+}
+
 fn staged_inventory(root: str) -> Result<StagedIndex, str> needs { std.sys.Process } {
-    let entries = match staged_read_entries(root) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let (inputs, paths) = match staged_collect_inputs(entries.view_of()) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let sizes = match staged_sizes(root, inputs.view_of()) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let files = match staged_sized_files(inputs.view_of(), sizes.view_of()) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
+    let entries = staged_read_entries(root)?
+    let (inputs, paths) = staged_collect_inputs(entries.view_of())?
+    let files = staged_inventory_files(root, inputs)?
     .Ok(StagedIndex { files: move files, paths: move paths })
 }
 
@@ -380,18 +384,16 @@ priv linear struct StagedSession {
     baseline: str,
 }
 
+priv fn cli_staged_snapshot(opts: Cli, index: StagedIndex) -> Result<Snapshot, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if metadata_selection(opts) { return metadata_open(opts.root, index.files.view_of()) }
+    staged_open(opts.root, index.files.view_of())
+}
+
 priv fn cli_staged_open_session(opts: Cli) -> Result<StagedSession, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let index = match staged_inventory(opts.root) {
-        .Err(e) => return .Err(e),
-        .Ok(v) => v,
-    }
-    let opened = if metadata_selection(opts) { metadata_open(opts.root, index.files.view_of()) }
-        else { staged_open(opts.root, index.files.view_of()) }
-    let snap = match opened {
-        .Err(e) => return .Err(e),
-        .Ok(s) => s,
-    }
+    let index = staged_inventory(opts.root)?
+    let snap = cli_staged_snapshot(opts, index)?
     match cli_staged_inputs(opts, snap.root) {
         .Err(e) => .Err(snapshot_finish(move snap, e)),
         .Ok((policy, baseline)) => .Ok(StagedSession {

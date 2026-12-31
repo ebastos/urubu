@@ -1,25 +1,36 @@
 namespace urubu
 
-fn cli_option(mut opts: Cli, key: str, value: str) -> str {
-    if value.is_empty() { return "missing value for $key" }
+priv fn cli_text_option(mut opts: Cli, key: str, value: str) -> bool {
     match key {
-        "--format" => {
-            opts.format = value.clone()
-            opts.format_explicit = true
-        },
         "--output" | "-o" => opts.output = value.clone(),
         "--select" => opts.select = value.clone(),
         "--ignore" => opts.ignore = value.clone(),
         "--severity" => opts.severity = value.clone(),
-        "--fail-on" => {
-            opts.gate = value.clone()
-            opts.gate_explicit = true
-        },
         "--config" => opts.config = value.clone(),
         "--baseline" => opts.baseline = value.clone(),
-        _ => return cli_mode_option(mut opts, key, value),
+        _ => return false,
     }
-    ""
+    true
+}
+
+priv fn cli_scan_option(mut opts: Cli, key: str, value: str) -> bool {
+    if key == "--format" {
+        opts.format = value.clone()
+        opts.format_explicit = true
+        return true
+    }
+    if key == "--fail-on" {
+        opts.gate = value.clone()
+        opts.gate_explicit = true
+        return true
+    }
+    cli_text_option(mut opts, key, value)
+}
+
+fn cli_option(mut opts: Cli, key: str, value: str) -> str {
+    if value.is_empty() { return "missing value for $key" }
+    if cli_scan_option(mut opts, key, value) { return "" }
+    cli_mode_option(mut opts, key, value)
 }
 
 priv fn cli_mode_option(mut opts: Cli, key: str, value: str) -> str {
@@ -210,6 +221,10 @@ priv fn cli_command(mut opts: Cli, words: Vec<str>) -> str {
     if verify_problem != "" { return verify_problem }
     let problem = cli_classify_command(mut opts, words, mut start)
     if problem != "" { return problem }
+    cli_root_operand(mut opts, words, start)
+}
+
+priv fn cli_root_operand(mut opts: Cli, words: Vec<str>, start: u64) -> str {
     if words.len() <= start { return "" }
     if words.len() > start + 1 { return "unexpected argument: ${words[start + 1]}" }
     opts.root = words[start].clone()

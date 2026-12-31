@@ -98,17 +98,22 @@ priv fn read_rule(value: std.json.Value, mut setting: RuleSetting) -> str {
     ""
 }
 
+priv fn read_one_rule(id: str, value: std.json.Value, mut policy: Policy) -> str {
+    if !known_rule(id) { return "unknown rule '$id'" }
+    if policy.rules.contains(id) { return "duplicate rule '$id'" }
+    let setting = RuleSetting {}
+    let error = read_rule(value, mut setting)
+    if !error.is_empty() { return "rules.$id: $error" }
+    if setting.maximum.is_some() && !configurable_maximum(id) { return "rules.$id: not a threshold rule" }
+    policy.rules.insert(id.clone(), move setting)
+    ""
+}
+
 priv fn read_rules(value: std.json.Value, mut policy: Policy) -> str {
     let .Object { keys, values } = value else { return "rules must be an object" }
     for i in 0..keys.len() {
-        let id = keys[i]
-        if !known_rule(id) { return "unknown rule '$id'" }
-        if policy.rules.contains(id) { return "duplicate rule '$id'" }
-        let setting = RuleSetting {}
-        let error = read_rule(values[i], mut setting)
-        if !error.is_empty() { return "rules.$id: $error" }
-        if setting.maximum.is_some() && !configurable_maximum(id) { return "rules.$id: not a threshold rule" }
-        policy.rules.insert(id.clone(), move setting)
+        let error = read_one_rule(keys[i], values[i], mut policy)
+        if !error.is_empty() { return error }
     }
     ""
 }
@@ -217,18 +222,22 @@ fn forbidden_provider(policy: Policy, module: str, name: str) -> bool {
     false
 }
 
+priv fn read_architecture_key(key: str, value: std.json.Value, mut policy: Policy) -> str {
+    match key {
+        "boundaries" => read_boundaries_list(value, mut policy),
+        "effect_boundaries" => read_effect_boundaries_list(value, mut policy),
+        "provider_boundaries" => read_providers(value, mut policy),
+        _ => "unknown architecture setting '$key'",
+    }
+}
+
 priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
     let .Object { keys, values } = value else { return "architecture must be an object" }
     if keys.len() == 0 { return "expected architecture.boundaries or architecture.effect_boundaries" }
     let seen: Set<str> = Set.new()
     for i in 0..keys.len() {
         if !seen.insert(keys[i].clone()) { return "duplicate architecture setting '${keys[i]}'" }
-        let error = match keys[i] {
-            "boundaries" => read_boundaries_list(values[i], mut policy),
-            "effect_boundaries" => read_effect_boundaries_list(values[i], mut policy),
-            "provider_boundaries" => read_providers(values[i], mut policy),
-            _ => return "unknown architecture setting '${keys[i]}'",
-        }
+        let error = read_architecture_key(keys[i], values[i], mut policy)
         if !error.is_empty() { return error }
     }
     ""
@@ -263,21 +272,41 @@ priv fn seg_trailing(pattern: Vec<str>, p: u64, prefix: bool) -> bool {
     p < pattern.len() && (pattern[p] == "**" || (prefix && pattern[p].is_empty()))
 }
 
+@derive(Copy)
+priv struct SegWalk { p: u64, n: u64, resume: u64, start: u64 }
+
+priv fn seg_star_step(walk: SegWalk) -> SegWalk {
+    let next = walk
+    next.p += 1
+    next.resume = next.p
+    next.start = next.n
+    next
+}
+
+priv fn seg_backtrack(walk: SegWalk) -> Option<SegWalk> {
+    if walk.resume == 0 { return .None }
+    let next = walk
+    next.start += 1
+    next.n = next.start
+    next.p = next.resume
+    .Some(next)
+}
+
+priv fn seg_step(pattern: Vec<str>, parts: Vec<str>, prefix: bool, walk: SegWalk) -> Option<SegWalk> {
+    if seg_prefix_done(pattern, walk.p, prefix) { return .Some(SegWalk { n: parts.len(), ..walk }) }
+    if seg_star(pattern, walk.p) { return .Some(seg_star_step(walk)) }
+    if seg_skip(pattern, walk.p, prefix) { return .Some(SegWalk { p: walk.p + 1, ..walk }) }
+    if seg_eq(pattern, parts, walk.p, walk.n) { return .Some(SegWalk { p: walk.p + 1, n: walk.n + 1, ..walk }) }
+    seg_backtrack(walk)
+}
+
 priv fn segments_match(pattern: Vec<str>, parts: Vec<str>, prefix: bool) -> bool {
-    let p: u64 = 0
-    let n: u64 = 0
-    let resume: u64 = 0
-    let start: u64 = 0
-    while n < parts.len() {
-        if seg_prefix_done(pattern, p, prefix) { return true }
-        if seg_star(pattern, p) { p += 1; resume = p; start = n }
-        else if seg_skip(pattern, p, prefix) { p += 1 }
-        else if seg_eq(pattern, parts, p, n) { p += 1; n += 1 }
-        else if resume > 0 { start += 1; n = start; p = resume }
-        else { return false }
+    let walk = SegWalk { p: 0, n: 0, resume: 0, start: 0 }
+    while walk.n < parts.len() {
+        walk = seg_step(pattern, parts, prefix, walk) ?? return false
     }
-    while seg_trailing(pattern, p, prefix) { p += 1 }
-    p == pattern.len()
+    while seg_trailing(pattern, walk.p, prefix) { walk.p += 1 }
+    walk.p == pattern.len()
 }
 
 priv fn dot_matches(pat: str, effect: str) -> bool {
@@ -353,6 +382,15 @@ pub struct PolicyOptions {
     pub focus: str = "",
 }
 
+priv fn read_policy_key(key: str, value: std.json.Value, mut policy: Policy) -> str {
+    match key {
+        "rules" => read_rules(value, mut policy),
+        "project" => read_project(value, mut policy),
+        "architecture" => read_architecture(value, mut policy),
+        _ => "unknown configuration key '$key'",
+    }
+}
+
 priv fn read_policy_document(config: str, mut policy: Policy) -> Result<(), str> {
     let doc = std.json.decode<std.json.Value>(config) catch {
         std.json.Bad { .. } => return .Err("invalid configuration JSON"),
@@ -361,12 +399,7 @@ priv fn read_policy_document(config: str, mut policy: Policy) -> Result<(), str>
     let seen: Set<str> = Set.new()
     for i in 0..keys.len() {
         if !seen.insert(keys[i].clone()) { return .Err("duplicate configuration key '${keys[i]}'") }
-        let error = match keys[i] {
-            "rules" => read_rules(values[i], mut policy),
-            "project" => read_project(values[i], mut policy),
-            "architecture" => read_architecture(values[i], mut policy),
-            _ => return .Err("unknown configuration key '${keys[i]}'"),
-        }
+        let error = read_policy_key(keys[i], values[i], mut policy)
         if !error.is_empty() { return .Err(error) }
     }
     .Ok(())
@@ -446,6 +479,14 @@ priv fn boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bo
 }
 
 /// Rewrite an A008 candidate as an effect boundary violation; false drops an allowed effect.
+priv fn effect_boundary_message(matched: EffectMatch, kind: str, effect: str, module: str) -> str {
+    if matched.subsumed {
+        return "Function requires std.sys.Host (includes forbidden effect ${matched.name}) in module $module"
+    }
+    if kind == "needs" { return "Function requires forbidden effect $effect in module $module" }
+    "Function declares forbidden failure $effect in module $module"
+}
+
 priv fn effect_boundary_finding(policy: Policy, f: Finding, mut finding: Finding) -> bool {
     if f.rule != "A008" { return true }
     let module = f.before_state
@@ -456,13 +497,7 @@ priv fn effect_boundary_finding(policy: Policy, f: Finding, mut finding: Finding
     finding.symbol = "${f.symbol} $kind $effect"
     finding.before_state = ""
     finding.after_state = ""
-    finding.message = if matched.subsumed {
-        "Function requires std.sys.Host (includes forbidden effect ${matched.name}) in module $module"
-    } else if kind == "needs" {
-        "Function requires forbidden effect $effect in module $module"
-    } else {
-        "Function declares forbidden failure $effect in module $module"
-    }
+    finding.message = effect_boundary_message(matched, kind, effect, module)
     true
 }
 
@@ -470,22 +505,36 @@ priv fn provider_allowed(policy: Policy, f: Finding) -> bool {
     f.rule == "A009" && !forbidden_provider(policy, provider_module(f.path), f.message)
 }
 
-priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
-    if metrics && f.limit == 0 { return }
-    let enabled = if metrics { stats_rule(policy, f.rule) } else { matches_rule(policy, f.rule) }
-    if !enabled { return }
+priv fn policy_rule_enabled(policy: Policy, rule: str, metrics: bool) -> bool {
+    if metrics { stats_rule(policy, rule) } else { matches_rule(policy, rule) }
+}
+
+priv fn policy_excluded_finding(policy: Policy, f: Finding) -> bool {
     // H015 audits the policy itself. Applying the new exclusions to its
     // findings would let an added exclude hide the evidence about it.
-    if f.rule != "H015" && f.rule != "H021" && excluded(policy, f.path) { return }
+    f.rule != "H015" && f.rule != "H021" && excluded(policy, f.path)
+}
+
+priv fn policy_below_threshold(policy: Policy, f: Finding, severity: str, limit: u64, metrics: bool) -> bool {
+    finding_severity_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit)
+}
+
+priv fn policy_annotate_provider(f: Finding, mut finding: Finding) {
+    if f.rule != "A009" { return }
+    finding.symbol = "${f.symbol} provide ${f.message}"
+    finding.message = "Forbidden explicit provider ${f.message} in module ${provider_module(f.path)}"
+}
+
+priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
+    if metrics && f.limit == 0 { return }
+    if !policy_rule_enabled(policy, f.rule, metrics) { return }
+    if policy_excluded_finding(policy, f) { return }
     if provider_allowed(policy, f) { return }
     let severity = effective_severity(policy, f)
     let limit = effective_limit(policy, f)
-    if finding_severity_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
+    if policy_below_threshold(policy, f, severity, limit, metrics) { return }
     let finding = f.clone()
-    if f.rule == "A009" {
-        finding.symbol = "${f.symbol} provide ${f.message}"
-        finding.message = "Forbidden explicit provider ${f.message} in module ${provider_module(f.path)}"
-    }
+    policy_annotate_provider(f, mut finding)
     if !boundary_finding(policy, f, mut finding) { return }
     if !effect_boundary_finding(policy, f, mut finding) { return }
     finding.limit = limit
@@ -494,27 +543,37 @@ priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Fin
 }
 
 /// Apply one segment at a time, remembering only the last star to backtrack to.
-priv fn segment_matches(pat: str, name: str) -> bool {
-    let p: u64 = 0
-    let n: u64 = 0
-    let resume: u64 = 0
-    let start: u64 = 0
-    while n < name.len() {
-        if p < pat.len() && pat.byte(p) == '*' {
-            p += 1
-            resume = p
-            start = n
-        } else if p < pat.len() && (pat.byte(p) == '?' || pat.byte(p) == name.byte(n)) {
-            p += 1
-            n += 1
-        } else if resume > 0 {
-            start += 1
-            n = start
-            p = resume
-        } else { return false }
+priv fn segment_star(pat: str, p: u64) -> bool {
+    p < pat.len() && pat.byte(p) == '*'
+}
+
+priv fn segment_char(pat: str, name: str, p: u64, n: u64) -> bool {
+    p < pat.len() && (pat.byte(p) == '?' || pat.byte(p) == name.byte(n))
+}
+
+priv fn segment_step(pat: str, name: str, walk: SegWalk) -> Option<SegWalk> {
+    let next = walk
+    if segment_star(pat, next.p) {
+        next.p += 1
+        next.resume = next.p
+        next.start = next.n
+        return .Some(next)
     }
-    while p < pat.len() && pat.byte(p) == '*' { p += 1 }
-    p == pat.len()
+    if segment_char(pat, name, next.p, next.n) { next.p += 1; next.n += 1; return .Some(next) }
+    if next.resume == 0 { return .None }
+    next.start += 1
+    next.n = next.start
+    next.p = next.resume
+    .Some(next)
+}
+
+priv fn segment_matches(pat: str, name: str) -> bool {
+    let walk = SegWalk { p: 0, n: 0, resume: 0, start: 0 }
+    while walk.n < name.len() {
+        walk = segment_step(pat, name, walk) ?? return false
+    }
+    while segment_star(pat, walk.p) { walk.p += 1 }
+    walk.p == pat.len()
 }
 
 priv fn path_matches(glob: str, parts: Vec<str>) -> bool {

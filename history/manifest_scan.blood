@@ -71,6 +71,18 @@ priv fn manifest_skip_value(ts: [SourceToken], at: u64) -> Result<u64, str> {
     .Ok(at + 1)
 }
 
+priv fn manifest_string_item(ts: [SourceToken], i: u64, expect_item: bool, manifest: str,
+    mut out: Vec<str>) -> Result<bool, str> {
+    if ts[i].value == "," {
+        if expect_item { return .Err("invalid string list in $manifest") }
+        return .Ok(true)
+    }
+    if !expect_item { return .Err("missing comma in string list in $manifest") }
+    let text = manifest_string(ts[i].value) ?? return .Err("expected string literal in $manifest")
+    out.push(move text)
+    .Ok(false)
+}
+
 priv fn manifest_string_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Vec<str>, u64), str> {
     let open = colon + 1
     if open >= ts.len() || ts[open].value != "[" { return .Err("expected string list in $manifest") }
@@ -79,16 +91,7 @@ priv fn manifest_string_list(ts: [SourceToken], colon: u64, manifest: str) -> Re
     let expect_item = true
     let i = open + 1
     while i < close {
-        if ts[i].value == "," {
-            if expect_item { return .Err("invalid string list in $manifest") }
-            expect_item = true
-            i += 1
-            continue
-        }
-        if !expect_item { return .Err("missing comma in string list in $manifest") }
-        let text = manifest_string(ts[i].value) ?? return .Err("expected string literal in $manifest")
-        out.push(move text)
-        expect_item = false
+        expect_item = manifest_string_item(ts, i, expect_item, manifest, mut out)?
         i += 1
     }
     .Ok((move out, close + 1))
@@ -120,6 +123,21 @@ priv fn manifest_cap_add(ts: [SourceToken], start: u64, end: u64, manifest: str,
 
 /// Parse a `[.A, .B]` capability list. Returns the set and the index after
 /// the closing bracket; malformed or computed values are evidence errors.
+priv fn manifest_cap_step(ts: [SourceToken], i: u64, start: u64, manifest: str, mut caps: Set<str>)
+    -> Result<(u64, bool), str> {
+    let value = ts[i].value.clone()
+    if value == "]" {
+        manifest_cap_add(ts, start, i, manifest, mut caps)?
+        return .Ok((start, true))
+    }
+    if value == "," {
+        manifest_cap_add(ts, start, i, manifest, mut caps)?
+        return .Ok((i + 1, false))
+    }
+    if value == "[" || value == "{" { return .Err("unsupported capability expression in $manifest") }
+    .Ok((start, false))
+}
+
 fn manifest_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Set<str>, u64), str> {
     let open = colon + 1
     if open >= ts.len() || ts[open].value != "[" { return .Err("expected capability list in $manifest") }
@@ -127,17 +145,9 @@ fn manifest_cap_list(ts: [SourceToken], colon: u64, manifest: str) -> Result<(Se
     let i = open + 1
     let start = i
     while i < ts.len() {
-        let value = ts[i].value.clone()
-        if value == "]" {
-            manifest_cap_add(ts, start, i, manifest, mut caps)?
-            return .Ok((move caps, i + 1))
-        }
-        if value == "," {
-            manifest_cap_add(ts, start, i, manifest, mut caps)?
-            start = i + 1
-        } else if value == "[" || value == "{" {
-            return .Err("unsupported capability expression in $manifest")
-        }
+        let (next_start, done) = manifest_cap_step(ts, i, start, manifest, mut caps)?
+        if done { return .Ok((move caps, i + 1)) }
+        start = next_start
         i += 1
     }
     .Err("unterminated capability list in $manifest")
@@ -181,30 +191,41 @@ priv fn manifest_entry_via(ts: [SourceToken], mut state: ManifestEntryState, col
     .Ok(next)
 }
 
-priv fn manifest_entry_authority_field(ts: [SourceToken], mut state: ManifestEntryState,
-    key: str, colon: u64, manifest: str) -> Result<u64, str> {
-    if key == "caps" {
-        let (caps, next) = match manifest_cap_list(ts, colon, manifest) {
-            .Ok(found) => found,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        state.authority.caps = move caps
-        return .Ok(next)
+priv fn manifest_entry_caps(ts: [SourceToken], mut state: ManifestEntryState, colon: u64, manifest: str)
+    -> Result<u64, str> {
+    let (caps, next) = match manifest_cap_list(ts, colon, manifest) {
+        .Ok(found) => found,
+        .Err(reason) => return .Err(reason.clone()),
     }
-    if key == "allow_ffi" {
-        let (value, next) = match manifest_bool(ts, colon, manifest) {
-            .Ok(found) => found,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        state.authority.allow_ffi = value
-        return .Ok(next)
+    state.authority.caps = move caps
+    .Ok(next)
+}
+
+priv fn manifest_entry_ffi(ts: [SourceToken], mut state: ManifestEntryState, colon: u64, manifest: str)
+    -> Result<u64, str> {
+    let (value, next) = match manifest_bool(ts, colon, manifest) {
+        .Ok(found) => found,
+        .Err(reason) => return .Err(reason.clone()),
     }
+    state.authority.allow_ffi = value
+    .Ok(next)
+}
+
+priv fn manifest_entry_callbacks(ts: [SourceToken], mut state: ManifestEntryState, colon: u64, manifest: str)
+    -> Result<u64, str> {
     let (callbacks, next) = match manifest_string_list(ts, colon, manifest) {
         .Ok(found) => found,
         .Err(reason) => return .Err(reason.clone()),
     }
     for name in callbacks { state.authority.callbacks.insert(name.clone()) }
     .Ok(next)
+}
+
+priv fn manifest_entry_authority_field(ts: [SourceToken], mut state: ManifestEntryState,
+    key: str, colon: u64, manifest: str) -> Result<u64, str> {
+    if key == "caps" { return manifest_entry_caps(ts, mut state, colon, manifest) }
+    if key == "allow_ffi" { return manifest_entry_ffi(ts, mut state, colon, manifest) }
+    manifest_entry_callbacks(ts, mut state, colon, manifest)
 }
 
 priv fn manifest_entry_source(ts: [SourceToken], mut state: ManifestEntryState, colon: u64,
@@ -218,24 +239,36 @@ priv fn manifest_entry_source(ts: [SourceToken], mut state: ManifestEntryState, 
     .Ok(next)
 }
 
-priv fn manifest_entry_field(ts: [SourceToken], mut state: ManifestEntryState, key: str, colon: u64,
-    close: u64, manifest: str, kind: ManifestEntryKind) -> Result<u64, str> {
+priv struct ManifestFieldCall {
+    colon: u64
+    close: u64
+    manifest: str
+}
+
+priv fn manifest_entry_identity_field(ts: [SourceToken], mut state: ManifestEntryState, key: str,
+    call: ManifestFieldCall, kind: ManifestEntryKind) -> Result<Option<u64>, str> {
     let keyword = manifest_entry_keyword(kind)
     if key == "name" {
-        if kind is .Grant { return .Err("unsupported $keyword field '$key' in $manifest") }
-        return manifest_entry_name(ts, mut state, colon, close, manifest, keyword)
+        if kind is .Grant { return .Err("unsupported $keyword field '$key' in ${call.manifest}") }
+        return .Ok(.Some(manifest_entry_name(ts, mut state, call.colon, call.close, call.manifest, keyword)?))
     }
     if key == "via" {
-        if kind is .Dep { return .Err("unsupported $keyword field '$key' in $manifest") }
-        return manifest_entry_via(ts, mut state, colon, manifest)
+        if kind is .Dep { return .Err("unsupported $keyword field '$key' in ${call.manifest}") }
+        return .Ok(.Some(manifest_entry_via(ts, mut state, call.colon, call.manifest)?))
     }
+    .Ok(.None)
+}
+
+priv fn manifest_entry_field(ts: [SourceToken], mut state: ManifestEntryState, key: str,
+    call: ManifestFieldCall, kind: ManifestEntryKind) -> Result<u64, str> {
+    let identity = manifest_entry_identity_field(ts, mut state, key, call, kind)?
+    if identity is .Some(next) { return .Ok(next) }
     if key == "caps" || key == "allow_ffi" || key == "allow_callbacks" {
-        return manifest_entry_authority_field(ts, mut state, key, colon, manifest)
+        return manifest_entry_authority_field(ts, mut state, key, call.colon, call.manifest)
     }
-    if key == "source" {
-        return manifest_entry_source(ts, mut state, colon, close, manifest)
-    }
-    .Err("unsupported $keyword field '$key' in $manifest")
+    if key == "source" { return manifest_entry_source(ts, mut state, call.colon, call.close, call.manifest) }
+    let keyword = manifest_entry_keyword(kind)
+    .Err("unsupported $keyword field '$key' in ${call.manifest}")
 }
 
 priv fn manifest_entry_validate_via(via: Vec<str>, manifest: str) -> Result<(), str> {
@@ -266,24 +299,31 @@ priv fn manifest_entry_validate(move state: ManifestEntryState, manifest: str, k
     .Ok((move state.identity, move state.authority))
 }
 
+priv fn manifest_field_key(ts: [SourceToken], i: u64, close: u64, manifest: str, keyword: str)
+    -> Result<str, str> {
+    if !ts[i].word || i + 1 >= close || ts[i + 1].value != ":" {
+        return .Err("unsupported $keyword field in $manifest")
+    }
+    .Ok(ts[i].value.clone())
+}
+
+priv fn manifest_entry_next(ts: [SourceToken], i: u64, close: u64, manifest: str,
+    kind: ManifestEntryKind, mut state: ManifestEntryState) -> Result<u64, str> {
+    let keyword = manifest_entry_keyword(kind)
+    if ts[i].value == "," { return .Ok(i + 1) }
+    let key = manifest_field_key(ts, i, close, manifest, keyword)?
+    if state.seen.contains(key) { return .Err("duplicate $key in $keyword in $manifest") }
+    state.seen.insert(key.clone(), true)
+    let call = ManifestFieldCall { colon: i + 1, close: close, manifest: manifest.clone() }
+    manifest_entry_field(ts, mut state, key, call, kind)
+}
+
 priv fn manifest_entry(ts: [SourceToken], open: u64, close: u64, manifest: str,
     kind: ManifestEntryKind) -> Result<(str, Authority), str> {
-    let keyword = manifest_entry_keyword(kind)
     let state = ManifestEntryState {}
     let i = open + 1
     while i < close {
-        if ts[i].value == "," { i += 1; continue }
-        if !ts[i].word || i + 1 >= close || ts[i + 1].value != ":" {
-            return .Err("unsupported $keyword field in $manifest")
-        }
-        let key = ts[i].value.clone()
-        if state.seen.contains(key) { return .Err("duplicate $key in $keyword in $manifest") }
-        state.seen.insert(key.clone(), true)
-        let next = match manifest_entry_field(ts, mut state, key, i + 1, close, manifest, kind) {
-            .Ok(next) => next,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        i = next
+        i = manifest_entry_next(ts, i, close, manifest, kind, mut state)?
     }
     manifest_entry_validate(move state, manifest, kind)
 }
@@ -297,14 +337,20 @@ priv fn manifest_list_bounds(ts: [SourceToken], colon: u64, manifest: str, keywo
     .Ok((open, close))
 }
 
+priv fn manifest_entry_open(ts: [SourceToken], i: u64, close: u64, manifest: str, keyword: str)
+    -> Result<u64, str> {
+    if ts[i].value != keyword || i + 1 >= close || ts[i + 1].value != "{" {
+        return .Err("expected $keyword entry in $manifest")
+    }
+    .Ok(i + 1)
+}
+
 priv fn manifest_entry_block(ts: [SourceToken], i: u64, close: u64, manifest: str, keyword: str)
     -> Result<(u64, u64), str> {
-    if ts[i].value != keyword { return .Err("expected $keyword entry in $manifest") }
-    if i + 1 >= close { return .Err("expected $keyword entry in $manifest") }
-    if ts[i + 1].value != "{" { return .Err("expected $keyword entry in $manifest") }
-    let block = manifest_delimited_end(ts, i + 1, "{", "}") ?? return .Err("unterminated $keyword entry in $manifest")
+    let open = manifest_entry_open(ts, i, close, manifest, keyword)?
+    let block = manifest_delimited_end(ts, open, "{", "}") ?? return .Err("unterminated $keyword entry in $manifest")
     if block >= close { return .Err("unterminated $keyword entry in $manifest") }
-    .Ok((i + 1, block))
+    .Ok((open, block))
 }
 
 priv fn manifest_entry_list(ts: [SourceToken], colon: u64, manifest: str,
@@ -318,15 +364,8 @@ priv fn manifest_entry_list(ts: [SourceToken], colon: u64, manifest: str,
     let i = open + 1
     while i < close {
         if ts[i].value == "," { i += 1; continue }
-        let (entry_open, block) = match manifest_entry_block(ts, i, close, manifest, keyword) {
-            .Ok(found) => found,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        let entry = match manifest_entry(ts, entry_open, block, manifest, kind) {
-            .Ok(found) => found,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        entries.push(move entry)
+        let (entry_open, block) = manifest_entry_block(ts, i, close, manifest, keyword)?
+        entries.push(manifest_entry(ts, entry_open, block, manifest, kind)?)
         i = block + 1
     }
     .Ok((move entries, close + 1))
@@ -407,17 +446,42 @@ priv fn manifest_model_skip(ts: [SourceToken], colon: u64, close: u64, manifest:
     .Ok(next)
 }
 
+priv fn manifest_model_named_field(ts: [SourceToken], mut scan: ManifestModelScan, key: str,
+    call: ManifestFieldCall) -> Result<Option<u64>, str> {
+    if key == "name" {
+        return .Ok(.Some(manifest_model_name(ts, mut scan, call.colon, call.close, call.manifest)?))
+    }
+    if key == "ffi" {
+        return .Ok(.Some(native_config(ts, call.colon, call.close, call.manifest, mut scan.model.native)?))
+    }
+    if key == "toolchain" {
+        return .Ok(.Some(manifest_pin(ts, mut scan, call.colon, call.close, call.manifest)?))
+    }
+    .Ok(.None)
+}
+
+priv fn manifest_model_group_field(ts: [SourceToken], mut scan: ManifestModelScan, key: str,
+    call: ManifestFieldCall) -> Result<Option<u64>, str> {
+    if key == "caps" || key == "test_caps" {
+        return .Ok(.Some(manifest_model_caps(ts, mut scan, key, call.colon, call.manifest)?))
+    }
+    if key == "deps" || key == "test_deps" {
+        return .Ok(.Some(manifest_model_deps(ts, mut scan, key, call.colon, call.manifest)?))
+    }
+    if key == "grants" { return .Ok(.Some(manifest_model_grants(ts, mut scan, call.colon, call.manifest)?)) }
+    .Ok(.None)
+}
+
 priv fn manifest_model_field(ts: [SourceToken], mut scan: ManifestModelScan, key: str, colon: u64,
     close: u64, manifest: str) -> Result<u64, str> {
     if manifest_model_package_key(key) && scan.model.kind != "Package" {
         return .Err("unsupported $key in workspace manifest: $manifest")
     }
-    if key == "name" { return manifest_model_name(ts, mut scan, colon, close, manifest) }
-    if key == "ffi" { return native_config(ts, colon, close, manifest, mut scan.model.native) }
-    if key == "toolchain" { return manifest_pin(ts, mut scan, colon, close, manifest) }
-    if key == "caps" || key == "test_caps" { return manifest_model_caps(ts, mut scan, key, colon, manifest) }
-    if key == "deps" || key == "test_deps" { return manifest_model_deps(ts, mut scan, key, colon, manifest) }
-    if key == "grants" { return manifest_model_grants(ts, mut scan, colon, manifest) }
+    let call = ManifestFieldCall { colon: colon, close: close, manifest: manifest.clone() }
+    let named = manifest_model_named_field(ts, mut scan, key, call)?
+    if named is .Some(next) { return .Ok(next) }
+    let grouped = manifest_model_group_field(ts, mut scan, key, call)?
+    if grouped is .Some(next) { return .Ok(next) }
     manifest_model_skip(ts, colon, close, manifest)
 }
 
@@ -428,20 +492,22 @@ priv fn manifest_pin(ts: [SourceToken], mut scan: ManifestModelScan, colon: u64,
     .Ok(colon + 2)
 }
 
+priv fn manifest_package_path(manifest: str) -> bool {
+    manifest == "package.blood" || manifest.ends_with("/package.blood")
+}
+
 priv fn manifest_model_header(ts: [SourceToken], manifest: str) -> Result<str, str> {
     if ts.len() < 2 || ts[1].value != "{" { return .Err("unsupported manifest: $manifest") }
     let header = ts[0].value.clone()
-    match header {
-        "Package" => {
-            if manifest == "package.blood" || manifest.ends_with("/package.blood") { .Ok(header) }
-            else { .Err("unsupported package manifest: $manifest") }
-        }
-        "Workspace" => {
-            if manifest == "workspace.blood" { .Ok(header) }
-            else { .Err("unsupported workspace manifest: $manifest") }
-        }
-        _ => .Err("unsupported manifest: $manifest"),
+    if header == "Package" {
+        if manifest_package_path(manifest) { return .Ok(header) }
+        return .Err("unsupported package manifest: $manifest")
     }
+    if header == "Workspace" {
+        if manifest == "workspace.blood" { return .Ok(header) }
+        return .Err("unsupported workspace manifest: $manifest")
+    }
+    .Err("unsupported manifest: $manifest")
 }
 
 priv fn manifest_model_finish(move scan: ManifestModelScan, manifest: str) -> Result<ManifestModel, str> {
@@ -451,31 +517,40 @@ priv fn manifest_model_finish(move scan: ManifestModelScan, manifest: str) -> Re
     .Ok(move scan.model)
 }
 
-fn contract_manifest_model(manifest: str, text: str) -> Result<ManifestModel, str> {
-    let ts = source_scan(text).tokens
-    let header = match manifest_model_header(ts.view_of(), manifest) {
-        .Ok(header) => header,
-        .Err(reason) => return .Err(reason.clone()),
-    }
-    let scan = ManifestModelScan { model: ManifestModel { kind: header.clone() } }
-    let close = manifest_delimited_end(ts.view_of(), 1, "{", "}") ?? return .Err("unbalanced manifest: $manifest")
+priv fn manifest_model_close(ts: [SourceToken], manifest: str) -> Result<u64, str> {
+    let close = manifest_delimited_end(ts, 1, "{", "}") ?? return .Err("unbalanced manifest: $manifest")
     if close + 1 < ts.len() && !(close + 2 == ts.len() && ts[close + 1].value == ";") {
         return .Err("trailing manifest data in $manifest")
     }
+    .Ok(close)
+}
+
+priv fn manifest_model_next(ts: [SourceToken], i: u64, close: u64, manifest: str,
+    mut scan: ManifestModelScan) -> Result<u64, str> {
+    if ts[i].value == "," { return .Ok(i + 1) }
+    if !ts[i].word || i + 1 >= close || ts[i + 1].value != ":" {
+        return .Err("unsupported manifest field in $manifest")
+    }
+    let key = ts[i].value.clone()
+    if scan.seen.contains(key) { return .Err("duplicate $key in $manifest") }
+    scan.seen.insert(key.clone(), true)
+    manifest_model_field(ts, mut scan, key, i + 1, close, manifest)
+}
+
+priv fn manifest_model_walk(ts: [SourceToken], close: u64, manifest: str, move scan: ManifestModelScan)
+    -> Result<ManifestModelScan, str> {
+    let current = scan
     let i: u64 = 2
     while i < close {
-        if ts[i].value == "," { i += 1; continue }
-        if !ts[i].word || i + 1 >= close || ts[i + 1].value != ":" {
-            return .Err("unsupported manifest field in $manifest")
-        }
-        let key = ts[i].value.clone()
-        if scan.seen.contains(key) { return .Err("duplicate $key in $manifest") }
-        scan.seen.insert(key.clone(), true)
-        let next = match manifest_model_field(ts.view_of(), mut scan, key, i + 1, close, manifest) {
-            .Ok(next) => next,
-            .Err(reason) => return .Err(reason.clone()),
-        }
-        i = next
+        i = manifest_model_next(ts, i, close, manifest, mut current)?
     }
-    manifest_model_finish(move scan, manifest)
+    .Ok(move current)
+}
+
+fn contract_manifest_model(manifest: str, text: str) -> Result<ManifestModel, str> {
+    let ts = source_scan(text).tokens
+    let header = manifest_model_header(ts.view_of(), manifest)?
+    let scan = ManifestModelScan { model: ManifestModel { kind: header.clone() } }
+    let close = manifest_model_close(ts.view_of(), manifest)?
+    manifest_model_finish(manifest_model_walk(ts.view_of(), close, manifest, move scan)?, manifest)
 }

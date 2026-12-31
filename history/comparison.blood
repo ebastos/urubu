@@ -89,8 +89,9 @@ priv fn compare_compiler_with(target: CompareTarget, current: Vec<Finding>,
     if !issue.is_empty() { return "historical compiler evidence unavailable: $issue" }
     record_captured_compiler(target.capture, previous, previous_graph, mut captured)
     if definition_history_requested(target.rules) {
-        compare_definitions(target.root, previous, current, target.scope, target.policy,
-            target.rules, mut changes)
+        compare_definitions(CompareDefinitions { root: target.root.clone(), previous: previous.clone(),
+            current: current.clone(), scope: target.scope.clone(), policy: target.policy.clone(),
+            rules: target.rules.clone() }, mut changes)
     }
     if target.rules.contains("H009") {
         compare_added_complexity(previous, current, target.scope, target.policy, mut changes)
@@ -183,6 +184,29 @@ struct ParallelCompareSpec {
     config_path: str,
 }
 
+priv struct LiveSnapshotCall {
+    spec: ParallelCompareSpec
+    previous_root: str
+    policy: Policy
+    rules: Vec<str>
+}
+
+priv fn compare_live_snapshot(call: LiveSnapshotCall, move scope_res: Result<ComparisonScope, str>,
+    mut live: CollectedCompiler, move prev: CollectedCompiler)
+    -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    match move scope_res {
+        .Err(e) => e,
+        .Ok(scope) => {
+            let target = CompareTarget {
+                root: call.spec.current_root.clone(), previous_root: call.previous_root.clone(),
+                config_path: call.spec.config_path.clone(), policy: call.policy.clone(),
+                rules: call.rules.clone(), scope: scope.clone(),
+            }
+            compare_snapshot_with(target, mut live.graph, mut live.findings, .Some(move prev))
+        },
+    }
+}
+
 fn compare_with_live_parallel(spec: ParallelCompareSpec, policy: Policy, rules: Vec<str>,
     scope_res: Result<ComparisonScope, str>, live_mode: CompilerMode) -> Result<Vec<Finding>, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
@@ -202,17 +226,8 @@ fn compare_with_live_parallel(spec: ParallelCompareSpec, policy: Policy, rules: 
     let issue = if live.issue != "" {
         live.issue
     } else {
-        match scope_res {
-            .Err(e) => e,
-            .Ok(scope) => {
-                let target = CompareTarget {
-                    root: spec.current_root.clone(), previous_root: snap.root.clone(),
-                    config_path: spec.config_path.clone(), policy: policy.clone(),
-                    rules: rules.clone(), scope: scope.clone(),
-                }
-                compare_snapshot_with(target, mut live.graph, mut live.findings, .Some(move prev))
-            },
-        }
+        compare_live_snapshot(LiveSnapshotCall { spec: spec.clone(), previous_root: snap.root.clone(),
+            policy: policy.clone(), rules: rules.clone() }, scope_res.clone(), mut live, move prev)
     }
     let combined = snapshot_finish(move snap, issue)
     if combined != "" { return .Err(combined) }
