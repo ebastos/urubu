@@ -6,6 +6,7 @@
 # Environment:
 #   URUBU_VERSION      version to install (e.g. 0.6.0 or v0.6.0); default: latest
 #   URUBU_INSTALL_DIR  install directory; default: $HOME/.local/bin
+#   URUBU_SKILLS_DIR   optional harness skills root; installs urubu/SKILL.md
 #
 # Supported: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64 (Git Bash/MSYS2/Cygwin).
 set -eu
@@ -118,6 +119,19 @@ main() {
     fi
     [ -f "${tmp}/${name}/${exe}" ] || die "archive does not contain ${name}/${exe}"
 
+    if [ -n "${URUBU_SKILLS_DIR:-}" ]; then
+        skill_src="$tmp/$name/.agents/skills/urubu/SKILL.md"
+        skill_dir="$URUBU_SKILLS_DIR/urubu"
+        [ -s "$skill_src" ] || die "release $tag does not include the Urubu skill"
+        [ ! -L "$skill_dir" ] || die "refusing to replace a linked skill: $skill_dir"
+        [ ! -d "$skill_dir/SKILL.md" ] || die "expected a file at $skill_dir/SKILL.md"
+        mkdir -p "$skill_dir"
+        skill_tmp=$(mktemp "$skill_dir/.SKILL.md.XXXXXX")
+        cp "$skill_src" "$skill_tmp"
+        mv -f "$skill_tmp" "$skill_dir/SKILL.md"
+        say "installed $skill_dir/SKILL.md"
+    fi
+
     mkdir -p "$dest"
     # Copy then rename so a running urubu is replaced atomically.
     cp "${tmp}/${name}/${exe}" "${dest}/.${exe}.new"
@@ -130,6 +144,9 @@ main() {
         *) say "note: ${dest} is not on PATH; add: export PATH=\"${dest}:\$PATH\"" ;;
     esac
     command -v blood >/dev/null 2>&1 || say "note: urubu needs the Blood toolchain (blood) on PATH"
+    if [ -n "${URUBU_SKILLS_DIR:-}" ]; then
+        say "open a Blood project in your agent and ask: Use Urubu"
+    fi
 }
 
 main "$@"

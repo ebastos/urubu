@@ -91,15 +91,36 @@ their test coverage before splitting a function.
 
 ## Using Urubu with AI agents
 
-The [Urubu skill](.agents/skills/urubu/SKILL.md) guides agents through
-scans, change reviews and fix verification. To use it in another Blood
-project, copy the `.agents/skills/urubu/` directory from this checkout or
-release archive into the project's agent skills directory. Make sure
-`urubu` and `blood` are on PATH. If your agent does not discover skills,
-point it directly at `SKILL.md`.
+Install the CLI and [Urubu skill](.agents/skills/urubu/SKILL.md) once
+on the machine where your agent runs. No Urubu checkout, project config
+or changes to your Blood repositories are needed. Choose one command:
 
-Example: “Use Urubu to compare my working tree with HEAD. Report only
-regressions, flag any gaps in coverage and leave the files unchanged.”
+```sh
+# Codex
+curl -fsSL https://urubu.f-3.xyz/install.sh | URUBU_SKILLS_DIR="$HOME/.agents/skills" sh
+
+# Claude Code
+curl -fsSL https://urubu.f-3.xyz/install.sh | URUBU_SKILLS_DIR="$HOME/.claude/skills" sh
+```
+
+For another harness, set `URUBU_SKILLS_DIR` to its skills directory.
+The installer creates or replaces `urubu/SKILL.md` there from the same
+verified archive as the CLI. Repeat to upgrade both. Omit the variable
+for CLI only. Already have the CLI? Copy `.agents/skills/urubu/` from
+the matching release archive into that directory instead.
+
+Open a new agent session in **your Blood project** and say **“Use Urubu”**.
+The agent reviews local Blood changes against HEAD, or checks the whole
+project if there are no relevant changes or no Git history. It reports
+up to three priorities with evidence and leaves your source alone.
+
+- **Review:** “Use Urubu to review only what I staged.”
+- **Investigate:** “Use Urubu to find who calls parse_config, including tests.”
+- **Refactor:** “Use Urubu to find the most complex functions in this workspace.”
+
+If the skill isn't discovered, point the agent at the installed
+`urubu/SKILL.md`. Run `urubu --version` and `urubu doctor` in the agent's
+terminal to confirm it can see the expected CLI, Blood and Git.
 
 ## Commands
 

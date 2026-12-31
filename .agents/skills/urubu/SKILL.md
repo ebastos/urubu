@@ -1,12 +1,25 @@
 ---
 name: urubu
-description: Use Urubu to review Blood changes for regressions, investigate callers and duplicates, prioritize refactors, or verify a fix against a saved review.
+description: Use Urubu in any Blood project to review changes for regressions, find dead code, duplicates or complex functions, trace callers, prioritize refactors, or verify fixes.
 ---
 
-# Review Blood changes with Urubu
+# Analyze a Blood project with Urubu
 
-Run from the target Blood package or workspace root. Use `urubu doctor`
-to check Blood and Git. Substitute the path to a trusted build if necessary.
+## Find the target
+
+1. Start at the user's requested path or the agent's working directory,
+   never the skill directory. For a file start at its parent. Walk up to
+   the nearest `package.blood` or `workspace.blood` within the project.
+   For a workspace request use the workspace root. If starting above
+   several unrelated packages, ask which to scan. If none is found,
+   ask for the Blood project path. Never initialize a package.
+2. Run commands from that root. Use `urubu --version` on PATH, not
+   `./urubu` or a build from the target. If missing, point to
+   https://github.com/ebastos/urubu#install and stop. Check `urubu doctor`
+   for Blood and Git. Blood is required for ordinary scans; Git is needed
+   for history, not a project check. Report missing prerequisites for the
+   requested operation rather than silently changing scope or installing tools.
+
 Urubu reads source without running the application or its tests. Blood can
 update its project store; pass `--read-only-store` on scan and query
 commands to avoid store writes and fail closed (exit 2) when the store is
@@ -15,11 +28,22 @@ and does not take `--read-only-store`.
 Use `--offline` for frozen Blood queries without package downloads or
 automatic toolchain switching. Read-only store protection alone is not offline.
 
-## Start with the change
+## Choose the scan
 
-Run `git status --short`, then `urubu review --format json-v2 --limit 10`.
-This compares against HEAD, includes staged, unstaged and nonignored
-untracked Blood sources, and gates at warning. For a branch review use
+For **“Use Urubu”** without a specific question, run the scan, not a
+tutorial. In a Git worktree with a valid HEAD inspect
+`git status --short --untracked-files=all -- .` for changes in scope.
+
+- Changed Blood sources, manifests or project policy: run
+  `urubu review --format json-v2 --limit 10`. This compares against HEAD,
+  includes staged, unstaged and nonignored untracked Blood sources, and
+  gates at warning.
+- No relevant changes, no commits or no Git: run
+  `urubu check --format json-v2 --limit 10`. Label this a project scan,
+  not a list of regressions. A failed review is not a clean tree.
+
+An explicit request takes priority. Run the matching command directly.
+For a branch review use
 `--base REV` with the verified merge base of the intended target branch.
 For CI reproduce its exact command, policy, baseline and gate.
 
@@ -84,9 +108,11 @@ in `stats`.
 
 ## Verify a requested fix
 
-For review-only tasks, present findings by cause with rule, path, known
+Unless asked to edit, leave source unchanged. Lead with the target,
+scope/base and gate result. For a bare invocation give up to three
+priorities, not a JSON dump. Present findings by cause with rule, path, known
 line, symbol, change evidence and the smallest useful next step. Call out
-any coverage gaps. Leave the files alone.
+any coverage gaps. If nothing was found, state what was checked.
 
 When asked to fix review findings, save the working-tree review **before
 editing** with `urubu review --save FILE --format json-v2`, retaining the
@@ -100,7 +126,8 @@ report resolved, improved, unchanged, introduced and worsened findings
 along with the gate.
 
 When fixing pre-existing `urubu check` or `hotspots` findings on a clean
-tree, run `urubu review --format json-v2` after editing to confirm the
+tree, rerun the original check after editing. With a valid HEAD also
+run `urubu review --format json-v2` to confirm the
 refactor introduced no regressions (`H001`, `H009`, `H012`–`H014`,
 `H003`/`H008`).
 

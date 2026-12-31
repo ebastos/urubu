@@ -623,18 +623,29 @@ urubu diff "$base" --compare</code></pre>
 
         <h3>AI coding agents</h3>
         <p>
-          Every checkout and release archive bundles an agent skill at
-          <code>.agents/skills/urubu/SKILL.md</code>. Copy <code>.agents/skills/urubu/</code> into the project's
-          agent skills directory with <code>urubu</code> and <code>blood</code> on PATH, or point an agent directly
-          at <code>SKILL.md</code>. The skill covers review, staged scope, save/verify, impact, similarity, exit
-          statuses, JSON invariants and coverage gaps.
+          Install the CLI and skill once for all your Blood projects. This command uses
+          the Codex skills directory. For Claude Code, use <code>$HOME/.claude/skills</code>
+          instead. For other agents, use their skills directory.
+        </p>
+        <div class="term">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="skill-install" data-copy-fallback>copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre id="skill-install" role="region" aria-label="Install Urubu and the agent skill" tabindex="0"><code>curl -fsSL https://urubu.f-3.xyz/install.sh | URUBU_SKILLS_DIR="$HOME/.agents/skills" sh</code></pre>
+        </div>
+        <p>
+          With Blood and Urubu on PATH, open a new agent session in any Blood project.
+          Ask for a review with two words. The agent checks local changes against HEAD
+          or scans the project if there are no relevant changes or no Git history.
+          It reports priorities without editing your source.
         </p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="agent-prompt" data-copy-fallback>copy</button>
             <span class="tip" role="status"></span>
           </span>
-          <pre id="agent-prompt" role="region" aria-label="Prompt for an AI coding agent" tabindex="0"><code>Use Urubu to compare my working tree with HEAD. Report only regressions, flag any gaps in coverage and leave the files unchanged.</code></pre>
+          <pre id="agent-prompt" role="region" aria-label="Prompt for an AI coding agent" tabindex="0"><code>Use Urubu</code></pre>
         </div>
       </section>
 

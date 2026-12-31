@@ -155,6 +155,7 @@ if printf '%s\n' "$listing" | grep -qF "advanced-plan.md"; then
 fi
 
 ver=$(sed -n 's/^[[:space:]]*version: *"\([^"]*\)".*/\1/p' package.blood)
+bash tests/install-skill.sh "$archive" "$ver"
 echo ""
 echo "PASS: Urubu v$ver is ready to tag and release."
 if git rev-parse -q --verify "refs/tags/v$ver" >/dev/null; then
