@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.6.1 — 2026-12-31
+
 - Install the Urubu agent skill alongside the CLI with `URUBU_SKILLS_DIR`. A bare “Use Urubu” reviews local Blood changes or scans the project when there are none.
 
 ## v0.6.0 — 2026-12-31
