@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Urubu 0.6.1 · local code health checker for Blood</title>
+  <title>Urubu 0.6.2 · local code health checker for Blood</title>
   <meta name="description" content="Urubu gives AI coding agents and human reviewers compiler-backed evidence about dead code, complexity, clones, architecture and Git regressions in Blood projects. Review, verify and inspect impact locally.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
 
   <div class="wrap">
     <header class="site-header">
-      <a href="#main">urubu 0.6.1</a>
+      <a href="#main">urubu 0.6.2</a>
       <nav aria-label="Page">
         <a href="#scan">scan</a>
         <a href="#review">review</a>
@@ -47,7 +47,7 @@
             Review staged changes or the working tree. Trace callers, find similar code and verify a fix
             against a saved working-tree review. Urubu never runs your app or its tests.
           </p>
-          <p class="note">Urubu 0.6.1 · requires Blood 0.0.28 (and Git 2.45+ for historical comparisons).</p>
+          <p class="note">Urubu 0.6.2 · requires Blood 0.0.28 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
             <span class="chip">rules <strong>62</strong></span>
@@ -62,7 +62,7 @@
 
       <section class="section" id="scan">
         <h2>install and review</h2>
-        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.6.1</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.6.1">GitHub v0.6.1 release</a>.</p>
+        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.6.2</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.6.2">GitHub v0.6.2 release</a>.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
@@ -166,7 +166,7 @@ blood build -o urubu
         <h2>graphs from real scans</h2>
         <p>
           Urubu measured 39 functions in <code>blood-procnet</code> at commit <code>0c95691</code>
-          and 1030 in its own codebase at commit <code>077ba8f</code>. Click any bar to inspect the underlying functions.
+          and 1276 in its own codebase at commit <code>2aa3319</code>. Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
@@ -187,7 +187,7 @@ blood build -o urubu
               <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
               <tbody>
                 <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-                <tr><td>urubu, 1030 functions</td><td class="num">680</td><td class="num">335</td><td class="num">12</td><td class="num">3</td><td class="num">0</td><td class="num">0</td></tr>
+                <tr><td>urubu, 1276 functions</td><td class="num">988</td><td class="num">288</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
               </tbody>
             </table>
           </div>
@@ -195,33 +195,27 @@ blood build -o urubu
 
         <h3>findings by family</h3>
         <p>
-          Urubu reported 194 warnings in its own code.
-          Complexity rules accounted for 193 of the 194 findings.
+          Urubu reported 3 warnings in its own code.
+          Complexity rules accounted for 3 of the 3 findings.
         </p>
         <div class="tabs" role="tablist" aria-label="Finding scan source">
           <button type="button" role="tab" data-family-scan="urubu" aria-selected="true">urubu itself</button>
           <button type="button" role="tab" data-family-scan="procnet" aria-selected="false">blood-procnet</button>
         </div>
         <div class="chart" id="family-chart"></div>
-        <p class="readout" id="family-readout">194 findings from urubu check. Select a family.</p>
+        <p class="readout" id="family-readout">3 findings from urubu check. Select a family.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
           <table>
             <caption>urubu check . on 31 December 2026</caption>
             <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
             <tbody>
-              <tr><td>C006 expression count</td><td class="num">97</td></tr>
-              <tr><td>C007 branch count</td><td class="num">53</td></tr>
-              <tr><td>C001 cyclomatic complexity</td><td class="num">15</td></tr>
-              <tr><td>C002 cognitive complexity</td><td class="num">15</td></tr>
-              <tr><td>C005 parameter count</td><td class="num">11</td></tr>
-              <tr><td>C004 function length</td><td class="num">2</td></tr>
-              <tr><td>A002 fan-out</td><td class="num">1</td></tr>
+              <tr><td>C005 parameter count</td><td class="num">3</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>highest C001 values in Urubu</h3>
-        <p>The white tick marks the default limit of 10. Peak complexity is 16 in <code>source_quote_end</code>, which validates historical manifests before extraction.</p>
+        <p>The white tick marks the default limit of 10. Peak complexity is 10 in <code>cli_tokens</code>, which splits CLI arguments into options and positional words.</p>
         <div class="chart" id="top-chart"></div>
         <p class="readout" id="top-readout">Select a function.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Top C001 measurements">
@@ -229,14 +223,14 @@ blood build -o urubu
             <caption>Top C001 measurements from urubu stats . --select C001</caption>
             <thead><tr><th>function</th><th>location</th><th class="num">actual</th><th class="num">limit</th></tr></thead>
             <tbody>
-              <tr><td>source_quote_end</td><td>core/source_lexer.blood:58</td><td class="num">16</td><td class="num">10</td></tr>
-              <tr><td>source_params</td><td>core/source_lexer.blood:331</td><td class="num">16</td><td class="num">10</td></tr>
-              <tr><td>apply_policy</td><td>policy/policy.blood:473</td><td class="num">16</td><td class="num">10</td></tr>
-              <tr><td>source_raw_end</td><td>core/source_lexer.blood:21</td><td class="num">14</td><td class="num">10</td></tr>
-              <tr><td>snapshot_path</td><td>history/snapshot.blood:92</td><td class="num">14</td><td class="num">10</td></tr>
-              <tr><td>contract_manifest_model</td><td>history/manifest_scan.blood:454</td><td class="num">13</td><td class="num">10</td></tr>
-              <tr><td>assignment</td><td>source/maintain.blood:47</td><td class="num">13</td><td class="num">10</td></tr>
-              <tr><td>dep_local</td><td>compiler/dependency.blood:71</td><td class="num">12</td><td class="num">10</td></tr>
+              <tr><td>cli_tokens</td><td>cli.blood:125</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>helper_args</td><td>compiler/abstraction.blood:105</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>previous_definitions</td><td>history/comparison_definitions.blood:19</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>compare_one_definition</td><td>history/comparison_definitions.blood:154</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>shape_operations</td><td>history/shapes.blood:63</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>snapshot_string</td><td>history/snapshot.blood:129</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>impact_valid_direct</td><td>query/impact.blood:448</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>finding_names</td><td>report/grouped.blood:169</td><td class="num">10</td><td class="num">10</td></tr>
             </tbody>
           </table>
         </div>
@@ -244,15 +238,15 @@ blood build -o urubu
         <h3>hotspots</h3>
         <p>
           On Urubu, <code>urubu hotspots .</code> reports 5 findings across 3 files.
-          Start with <code>main.blood</code>. It changed 41 times in the last 100 non-merge commits,
+          Start with <code>main.blood</code>. It changed 43 times in the last 100 non-merge commits,
           and its most complex function has a C001 value of 8.
         </p>
         <div class="finding">
-          cli.blood: warning [H004] cli.blood: Touched in 15 recent non-merge commits; review frequently changing responsibilities. (actual 15, limit 10)<br>
-          cli.blood: warning [H005] cli.blood: 15 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 150, limit 100)<br>
+          cli.blood: warning [H004] cli.blood: Touched in 16 recent non-merge commits; review frequently changing responsibilities. (actual 16, limit 10)<br>
+          cli.blood: warning [H005] cli.blood: 16 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 160, limit 100)<br>
           cli_tests.blood: warning [H004] cli_tests.blood: Touched in 13 recent non-merge commits; review frequently changing responsibilities. (actual 13, limit 10)<br>
-          main.blood: warning [H004] main.blood: Touched in 41 recent non-merge commits; review frequently changing responsibilities. (actual 41, limit 10)<br>
-          main.blood: warning [H005] main.blood: 41 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 328, limit 100)
+          main.blood: warning [H004] main.blood: Touched in 43 recent non-merge commits; review frequently changing responsibilities. (actual 43, limit 10)<br>
+          main.blood: warning [H005] main.blood: 43 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 344, limit 100)
         </div>
         <p>
           H004 counts touches across the last 100 non-merge commits. H005 multiplies those touches by the file's peak C001 complexity.
@@ -674,7 +668,7 @@ urubu diff "$base" --compare</code></pre>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.6.1 · scans from commit 077ba8f · 31 December 2026</span>
+      <span>Urubu 0.6.2 · scans from commit 2aa3319 · 31 December 2026</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
