@@ -1,4 +1,4 @@
-# Effect boundaries (A008) and surface (C008)
+# Effect boundaries (A008), provider boundaries (A009) and surface (C008)
 
 Urubu reads `needs` and `fails` sets directly from Blood's compiler-validated
 function signatures in `blood map --outline`. No source regex or terminal text
@@ -9,12 +9,31 @@ is parsed.
 | Rule | Default | Threshold | Meaning |
 | --- | --- | --- | --- |
 | `A008` | `error` | None | Function `needs` or `fails` entry matching `architecture.effect_boundaries`. Silent without a matching boundary. |
+| `A009` | `warning` | None | Explicit provider matching `architecture.provider_boundaries`. Silent without a matching boundary. |
 | `C008` | `off` (opt-in) | `> 5` | Combined count of `needs` and `fails` entries on a function signature. Measurement is retained in `stats`. |
 
 `A008` has provenance `compiler` and `config`; setting `rules.A008.max` is
 rejected. `C008` has provenance `compiler`; enable it via `--select C008`,
 `--select C`, `urubu complexity`, or a non-`off` `rules.C008` entry, and
 override its limit with `rules.C008.max`.
+
+## Local wiring
+
+A function can establish a provider without adding it to its signature.
+Use A009 to keep that wiring out of a directory:
+
+```json
+{"architecture":{"provider_boundaries":[
+  {"from":"domain/**","forbid_provide":["std.Unsafe","std.sys.Host"]}
+]}}
+```
+
+The source directory is relative to the scan root (`.` at the root).
+A009 matches dotted names in explicit provider lists, including sibling
+providers. It does not resolve aliases or expand bundles. Unlike A008,
+it does not expand Host into individual services. H011 reports newly
+forbidden wiring, H015 reports removed restrictions, and H020 reports new
+explicit `std.Unsafe` sites not already reported by H011.
 
 Empty or malformed `fn` signatures fail analysis closed (exit 2) rather than
 producing a clean result.

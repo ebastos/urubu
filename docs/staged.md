@@ -30,7 +30,14 @@ The current side is a private temporary snapshot of the index:
 * the staged `urubu.json` at the review root, unless `--config` is given;
 * source text and suppression comments from the index;
 * compiler `map --outline --deps` and `lint --dead` data collected from that
-  snapshot, never from the working tree.
+  snapshot, never from the working tree, when compiler evidence is needed.
+
+For a metadata-only comparison, run
+`urubu review --staged --select H021,H022,H024 --fail-on info`.
+This reads staged lint settings, manifests and the root `.blood-version`
+as data without invoking Blood. It can inspect native settings and pins
+that a compiler-backed snapshot would refuse. Git path, mode, blob and
+size checks still apply.
 
 Unstaged edits, untracked files and ignored files are not part of the index
 review. A partially staged file is evaluated at its staged content. A file
