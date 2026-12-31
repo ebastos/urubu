@@ -88,14 +88,19 @@ and real evidence. A missing fact is not zero.
 | A001–A003 | Module cycles, outgoing calls > 15, incoming calls > 25. |
 | A004–A007 | Coupling, forbidden dependency edges, depth and disconnected modules from a complete graph. |
 | A008 | Forbidden effect or failure requirement against configured `architecture.effect_boundaries`, including `std.sys.Host` subsumption. |
+| A009 | Explicit local provider against `architecture.provider_boundaries`; H011 tracks new violations and H015 removed restrictions. |
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
+| M010 | Opt-in hint for a discarded stdout write result immediately before a successful exit in main. |
 | H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
 | H009 | Identify new functions exceeding the configured C001 complexity limit. |
 | H010, H016 | Find growth in normalized copies beyond exact duplication and divergence among formerly identical functions. |
 | H011 | Report newly forbidden dependencies, newly introduced dependency cycles and newly introduced forbidden effect/failure requirements. |
 | H012–H014, H017–H018 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API, added package capabilities and added dependency/grant authority; share compiler reports and skip ambiguous identities and non-widening edits. H017/H018 need manifests only. |
 | H015 | Compare inline suppressions and effective policy (including removed boundaries and effect boundaries) so deliberate weakening is visible even when new exclusions would hide it. |
+| H019, H023 | Match public types, traits and services by unambiguous compiler identities; compare declaration tokens, not implementation bodies. |
+| H020 | Detect newly added explicit unsafe providers independently of declared effects. |
+| H021, H022, H024 | Compare lint exemptions, native configuration and opt-in pin inconsistencies without executing target code. Exact metadata-only selections must never dispatch the compiler. |
 
 ## Policy and regression tests
 

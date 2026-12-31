@@ -20,7 +20,7 @@ test "boundary history: canonical cycles ignore compiler order and duplicate mem
 
 test "boundary history: graph evidence comes only from validated compiler reports" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
-        let graph = "{\"outline\":[],\"cycles\":[[\"b\",\"a\"]],\"skipped\":0,\"deps\":[{\"from\":\"a\",\"to\":\"b\",\"count\":2}]}"
+        let graph = "{\"outline\":[],\"cycles\":[[\"b\",\"a\"]],\"skipped\":0,\"deps\":[{\"from\":\"a\",\"to\":\"b\",\"count\":2}],\"deps_total\":1}"
         let out: Vec<Finding> = []
         let evidence = CompilerGraph {}
         assert decode_reports_graph(".", graph, H011_TEST_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""

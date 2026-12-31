@@ -12,6 +12,8 @@ update its project store; pass `--read-only-store` on scan and query
 commands to avoid store writes and fail closed (exit 2) when the store is
 missing or stale. Staged review always uses a disposable compiler store
 and does not take `--read-only-store`.
+Use `--offline` for frozen Blood queries without package downloads or
+automatic toolchain switching. Read-only store protection alone is not offline.
 
 ## Start with the change
 
@@ -40,6 +42,12 @@ for history too. Keep project policy intact. An explicit `--select` can
 revive disabled rules and `--ignore` takes precedence.
 
 ## Read evidence and coverage
+
+H019 and H023 compare public type and operation shapes. H020 detects new
+explicit unsafe providers. Use A009 with `architecture.provider_boundaries`
+to restrict providers locally; H011 reports new violations. For metadata-only
+review use `--select H021,H022,H024 --fail-on info` (lint exceptions, native
+configuration and conflicting pins). This does not invoke the compiler.
 
 Capture the process status before parsing stdout. Keep stderr separate.
 

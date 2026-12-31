@@ -8,6 +8,12 @@ Git analysis. It never runs the target application or its tests. The Blood
 toolchain can update its own project store during a scan. Pass
 `--read-only-store` on scan and query commands to forward Blood's
 `--read-only-store` flag and fail closed if the store is missing or stale.
+Store protection is not an offline guarantee. Blood 0.0.28 can still fetch
+native archives during a build or test. Urubu runs neither on scanned code.
+Use `--offline` to run Blood queries with `--frozen`, `BLOOD_OFFLINE=1` and
+the local toolchain, without automatic toolchain switching. Combine the two
+flags for an offline scan of an existing store. Comparisons already freeze
+their compiler inputs; staged reviews use disposable stores.
 
 ## Review a change
 
@@ -140,6 +146,9 @@ replace it. An example:
     "boundaries": [
       { "from": "domain", "forbid": ["http", "database"] }
     ],
+    "provider_boundaries": [
+      { "from": "domain/**", "forbid_provide": ["std.Unsafe", "std.sys.Host"] }
+    ],
     "effect_boundaries": [
       {
         "in": "domain/**",
@@ -160,10 +169,14 @@ and source indexing, not the project's compiler dependency graph. Effect
 boundary patterns (`A008`) match dot-separated segments with `*`, `**` and `?`;
 `forbid_needs` also catches `std.sys.Host` when a pattern matches any of its
 13 included `std.sys.*` services. See [effect boundaries](docs/effects.md).
+Provider boundaries (A009) check explicit names in local `provide` lists,
+not function requirements. The module is the source directory (`.` for the
+root). H011 reports new violations and H015 reports removed restrictions.
+Without a configured provider boundary, A009 produces no findings.
 
 ### Opt-in rules
 
-C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are absent
+C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007 and H024 are absent
 from findings by default in project-wide commands. Enable them with
 `--select` (an ID or family prefix), a non-`off` entry under `rules`, or by
 running the focused family command. `--ignore` still wins; an explicit
@@ -171,6 +184,9 @@ selection still overrides a configured `off`. Focused commands request
 their family's opt-in rules unless configured off or ignored, and
 `--select` narrows the request: `urubu smells` includes M008, while
 `urubu smells --select M008` reports only M008.
+M010 looks for `let _ = try std.sys.Stdio.write_out(...)` immediately
+followed by a literal successful exit in `main`. H024 compares manifest
+toolchain pins with each other and the root `.blood-version`, not CI files.
 
 Stats retains measurements for C008, M002, M003, H004, H006 and H007 even when
 their findings are not enabled. C008, M002 and M003 are collected by every scan.
@@ -240,7 +256,7 @@ and isolated base-tree compiler may run concurrently on separate stores.
 
 Urubu reads one Git tree into a private temporary directory without
 checking it out or running the target application. H001, H003, H008, H009,
-H011 and H012-H014 share frozen compiler reports captured once for the
+H011, H012-H014, H019 and H023 share frozen compiler reports captured once for the
 current tree and once for the historical tree, using an isolated historical
 store. H002 alone reads historical tokens without typechecking them. H017 and
 H018 read tracked manifests only and do not request a historical compiler.
@@ -248,6 +264,21 @@ Contract checks also validate manifest evidence and skip ambiguous symbols
 instead of guessing. See [comparison
 limits](docs/rules.md#comparison-limits) for unsupported trees. A refused
 comparison exits 2, not a clean 0.
+
+### Changes that can still compile
+
+Run `urubu review --select H019,H020,H021,H022,H023 --fail-on info` to see
+public type changes, added unsafe providers, compiler lint exemptions,
+native configuration changes and trait/service edits. H019 reports a
+defaulted field addition or default-only edit at info; removing a field or
+requiring a new one is a warning. H020 compares explicit `std.Unsafe` sites
+per function. A new forbidden site is reported once as H011 when both apply.
+
+Use `urubu review --select H021,H022,H024` for a metadata-only review,
+including when native paths or toolchain pins prevent compiler-backed
+snapshots. This selection does not invoke Blood, fetch archives or inspect
+the contents of native binaries. It reads Git blobs as data, not build inputs.
+See [contract checks](docs/contracts.md) for limitations.
 
 H009 reports a newly added function whose compiler cyclomatic complexity is
 greater than the configured C001 maximum; equality passes. It uses tracked
@@ -277,7 +308,7 @@ error gates; use `--fail-on info` to gate on it.
 command. It defaults to `HEAD`, runs only enabled regression rules, and uses a
 warning gate unless `--fail-on` is explicit. Unlike ordinary `diff`, review
 also analyzes nonignored untracked Blood source files. The ordinary source
-index skips hidden paths, symlinks, manifests and build output. H017/H018 read
+index skips hidden paths, symlinks, manifests and build output. H017/H018/H022 read
 package and workspace manifests separately. Review reports
 only historical findings, never ordinary findings or growth metrics, and
 exits 2 when the base cannot be resolved or no historical rule is enabled.
@@ -335,6 +366,7 @@ Blood on PATH. They build the local checkout and use disposable projects.
 bash tests/integration.sh
 bash tests/advanced.sh
 bash tests/authority.sh
+node tests/blood028.mjs
 bash tests/impact.sh
 bash tests/similar.sh
 node --test tests/evaluation/*.test.mjs

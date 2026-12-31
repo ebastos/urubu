@@ -1,12 +1,12 @@
 # Urubu 0.5.1 rule guide
 
-`urubu rules` lists the 54 implemented checks. Numeric limits below are
+`urubu rules` lists the 62 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
 ## Opt-in findings
 
-C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in:
+C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007 and H024 are opt-in:
 they produce findings only when named by `--select` (an ID or family prefix),
 given a non-`off` `rules` entry in `urubu.json`, or requested by a focused
 family command. `--ignore` wins over all three. An explicit selection still
@@ -99,6 +99,7 @@ baseline. Never cache or remove a repeated call without checking side effects.
 | A006 | Longest acyclic dependency chain exceeds six modules including the origin. Cyclic vertices are excluded. |
 | A007 | Module with no incoming or outgoing dependency in a multi-module executable. Not inferred across workspaces or libraries. |
 | A008 | Function `needs` or `fails` entry matching an explicit `architecture.effect_boundaries` rule. `std.sys.Host` subsumes its 13 `std.sys.*` services for `forbid_needs`. Off without a matching boundary. |
+| A009 | Forbidden explicit provider. Configured provider boundaries match source directories and dotted names. |
 
 The graph comes from the complete outline and dependency query, not a ranked
 hotspot list. A skipped definition or a saturated one-million-edge query is
@@ -119,6 +120,7 @@ to a module that both layers may import.
 | M007 | Consecutive standalone comments resembling statements, including an assignment. Documentation and fenced examples are skipped. Opt-in. |
 | M008 | Uppercase TODO or FIXME word inside a comment. Opt-in. |
 | M009 | An if contains only another if, neither has an else and both guards are simple. Consider combining parenthesized predicates with short-circuit AND. |
+| M010 | Discarded stdout write followed by success. Opt-in. Only direct discarded try expressions in main. |
 
 Inspect whether a wrapper protects an API boundary and whether small helpers
 carry meaningful names. Do not flatten functions solely to satisfy a metric.
@@ -142,17 +144,23 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
 | H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated (H018). |
 | H018 | Effective dependency or grant authority grew. | `Dep.caps` omitted/empty grants none; test authority is `deps` union `test_deps`. Tracks `allow_ffi` and `allow_callbacks` on dependencies and root grants. Removing, narrowing, reordering, source/via-only changes and `Ffi` declarations are not findings. |
+| H019 | Public struct or enum contract changed. | Default-only edits and defaulted additions are informational. Other changes warn. |
+| H020 | New explicit std.Unsafe provider. | Compare counts per enclosing name and file, following Git renames. H011 takes precedence for forbidden sites. |
+| H021 | Blood lint policy weakened. | New allow or affine exceptions, or a disabled lexicon, cache_keys or blood_repo flag. |
+| H022 | Native configuration changed. | Compare Ffi fields, including archives, symbols and linker configuration. No downloads. |
+| H023 | Public trait or service contract changed. | Compare operation declarations without default implementation bodies. |
+| H024 | Conflicting toolchain pins introduced. | Opt-in. Compare manifests and root .blood-version, not CI files. |
 | H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions, boundaries and effect boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
-| H011 | Newly introduced forbidden dependency, dependency cycle or forbidden effect requirement under the same policy. | Compare validated old/current compiler module graphs and outline definitions. Existing edges, canonical cycles or forbidden effects (including narrowing `std.sys.Host` to a subsumed service) are not new; exclusions apply to every endpoint/member and definition module/file. |
+| H011 | Newly introduced forbidden dependency, dependency cycle or forbidden effect/provider under the same policy. | Compare validated old/current compiler module graphs and outline definitions. Existing edges, canonical cycles or forbidden effects (including narrowing `std.sys.Host` to a subsumed service) are not new; exclusions apply to every endpoint/member and definition module/file. |
 | H010 | A normalized clone group gains redundant copies beyond exact H002 growth. | Compare the H002 source inventory; identifiers are numbered by first use, exact growth is subtracted, and ambiguous identities are skipped. |
 | H016 | Previously identical routines now differ but retain at least 70% five-token Dice similarity. | Informational. Bounded matching with concrete related locations; ambiguous identities are skipped. |
 
 Use `hotspots` for churn and `diff REV --select H006,H007` for growth
 findings, or enable them in configuration. A normal check does not require
 Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
-H009, H010, H011, H012, H013, H014, H015, H016, H017 or H018 with a revision. H002 measures
+H009, H010, H011, H012, H013, H014, H015, H016, H017-H024 with a revision. H002 measures
 max(group size minus one, zero), not a count of R001 messages. H001 skips added
 and ambiguous symbols rather than assuming zero prior complexity. H008 requires
 a prior outline definition in an explicit executable and absence from both the
@@ -216,7 +224,7 @@ evidence is an analysis error, not a clean result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003 and H008-H018 family as `diff --compare`) against one base
+rules (the same H001-H003 and H008-H024 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
@@ -280,7 +288,7 @@ complete result.
 
 Historical findings carry structured `before`/`after` values where meaningful:
 H001/H009 complexity endpoints, H002/H010 redundant-copy counts, H006/H007
-line/export counts, plus state transitions for H003/H008/H016. H012-H018 keep
+line/export counts, plus state transitions for H003/H008/H016. H012-H024 keep
 their identifiers, regression markers, provenance and rule guidance in the
 grouped model. H010 and H016 also expose related clone locations; D003 exposes
 dead-chain member locations and R001-R004 expose clone origins. See

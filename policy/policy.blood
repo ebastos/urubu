@@ -29,16 +29,8 @@ pub struct Policy {
     priv minimum: u64,
     priv boundaries: Vec<Boundary>,
     priv effect_boundaries: Vec<EffectBoundary> = [],
+    priv providers: Vec<Boundary> = [],
     priv focus: str,
-}
-
-priv fn selectors(csv: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for token in csv.split(",") {
-        let prefix = token.trim()
-        if !prefix.is_empty() { out.push(std.text.ascii_upper_str(prefix)) }
-    }
-    out
 }
 
 priv fn selected_by(prefixes: Vec<str>, rule: str) -> bool {
@@ -201,6 +193,30 @@ priv fn read_effect_boundaries_list(value: std.json.Value, mut policy: Policy) -
     ""
 }
 
+priv fn read_providers(value: std.json.Value, mut policy: Policy) -> str {
+    let .List { items } = value else { return "provider_boundaries must be an array" }
+    for j in 0..items.len() {
+        let item = items[j]
+        let .Object { keys, .. } = item else { return "expected provider boundary object" }
+        let .Str { value: origin } = item.get("from") ?? .Null else { return "provider boundary requires from" }
+        let list = item.get("forbid_provide") ?? return "provider boundary requires forbid_provide"
+        if keys.len() != 2 || origin.trim().is_empty() { return "invalid provider boundary" }
+        let edge = Boundary { from: origin.trim().clone(), forbid: [] }
+        let issue = read_effect_patterns(list, "forbid_provide", mut edge.forbid)
+        if issue != "" { return issue }
+        policy.providers.push(move edge)
+    }
+    ""
+}
+
+fn forbidden_provider(policy: Policy, module: str, name: str) -> bool {
+    for edge in policy.providers {
+        if !path_matches(edge.from, module.split("/")) { continue }
+        for pat in edge.forbid { if dot_matches(pat, name) { return true } }
+    }
+    false
+}
+
 priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
     let .Object { keys, values } = value else { return "architecture must be an object" }
     if keys.len() == 0 { return "expected architecture.boundaries or architecture.effect_boundaries" }
@@ -210,6 +226,7 @@ priv fn read_architecture(value: std.json.Value, mut policy: Policy) -> str {
         let error = match keys[i] {
             "boundaries" => read_boundaries_list(values[i], mut policy),
             "effect_boundaries" => read_effect_boundaries_list(values[i], mut policy),
+            "provider_boundaries" => read_providers(values[i], mut policy),
             _ => return "unknown architecture setting '${keys[i]}'",
         }
         if !error.is_empty() { return error }
@@ -449,17 +466,26 @@ priv fn effect_boundary_finding(policy: Policy, f: Finding, mut finding: Finding
     true
 }
 
+priv fn provider_allowed(policy: Policy, f: Finding) -> bool {
+    f.rule == "A009" && !forbidden_provider(policy, provider_module(f.path), f.message)
+}
+
 priv fn apply_policy(policy: Policy, f: Finding, metrics: bool, mut out: Vec<Finding>) {
     if metrics && f.limit == 0 { return }
     let enabled = if metrics { stats_rule(policy, f.rule) } else { matches_rule(policy, f.rule) }
     if !enabled { return }
     // H015 audits the policy itself. Applying the new exclusions to its
     // findings would let an added exclude hide the evidence about it.
-    if f.rule != "H015" && excluded(policy, f.path) { return }
+    if f.rule != "H015" && f.rule != "H021" && excluded(policy, f.path) { return }
+    if provider_allowed(policy, f) { return }
     let severity = effective_severity(policy, f)
     let limit = effective_limit(policy, f)
     if finding_severity_rank(severity) < policy.minimum || (!metrics && limit > 0 && f.actual <= limit) { return }
     let finding = f.clone()
+    if f.rule == "A009" {
+        finding.symbol = "${f.symbol} provide ${f.message}"
+        finding.message = "Forbidden explicit provider ${f.message} in module ${provider_module(f.path)}"
+    }
     if !boundary_finding(policy, f, mut finding) { return }
     if !effect_boundary_finding(policy, f, mut finding) { return }
     finding.limit = limit

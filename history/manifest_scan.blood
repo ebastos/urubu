@@ -24,6 +24,8 @@ struct GrantAuthority {
 struct ManifestModel {
     kind: str = ""
     name: str = ""
+    toolchain: str = ""
+    native: Map<str, str> = Map.new()
     caps: Set<str> = Set.new()
     caps_all: bool = false
     test_caps: Set<str> = Set.new()
@@ -38,22 +40,6 @@ fn manifest_string(value: str) -> Option<str> {
     if value.len() < 2 || !value.starts_with("\"") || !value.ends_with("\"") { return .None }
     if value.contains("\\") || value.contains("$") { return .None }
     .Some(value[1..value.len() - 1].clone())
-}
-
-priv fn manifest_delimited_end(ts: [SourceToken], open: u64, opening: str, closing: str) -> Option<u64> {
-    if open >= ts.len() || ts[open].value != opening { return .None }
-    let depth: u64 = 0
-    let i = open
-    while i < ts.len() {
-        if ts[i].value == opening { depth += 1 }
-        else if ts[i].value == closing {
-            if depth == 0 { return .None }
-            depth -= 1
-            if depth == 0 { return .Some(i) }
-        }
-        i += 1
-    }
-    .None
 }
 
 priv fn manifest_delimited_after(ts: [SourceToken], at: u64, opening: str, closing: str)
@@ -427,10 +413,19 @@ priv fn manifest_model_field(ts: [SourceToken], mut scan: ManifestModelScan, key
         return .Err("unsupported $key in workspace manifest: $manifest")
     }
     if key == "name" { return manifest_model_name(ts, mut scan, colon, close, manifest) }
+    if key == "ffi" { return native_config(ts, colon, close, manifest, mut scan.model.native) }
+    if key == "toolchain" { return manifest_pin(ts, mut scan, colon, close, manifest) }
     if key == "caps" || key == "test_caps" { return manifest_model_caps(ts, mut scan, key, colon, manifest) }
     if key == "deps" || key == "test_deps" { return manifest_model_deps(ts, mut scan, key, colon, manifest) }
     if key == "grants" { return manifest_model_grants(ts, mut scan, colon, manifest) }
     manifest_model_skip(ts, colon, close, manifest)
+}
+
+priv fn manifest_pin(ts: [SourceToken], mut scan: ManifestModelScan, colon: u64, close: u64, path: str) -> Result<u64, str> {
+    if colon + 1 >= close { return .Err("missing toolchain in $path") }
+    scan.model.toolchain = manifest_string(ts[colon + 1].value) ?? return .Err("invalid toolchain in $path")
+    if scan.model.toolchain.is_empty() { return .Err("empty toolchain in $path") }
+    .Ok(colon + 2)
 }
 
 priv fn manifest_model_header(ts: [SourceToken], manifest: str) -> Result<str, str> {
@@ -464,6 +459,9 @@ fn contract_manifest_model(manifest: str, text: str) -> Result<ManifestModel, st
     }
     let scan = ManifestModelScan { model: ManifestModel { kind: header.clone() } }
     let close = manifest_delimited_end(ts.view_of(), 1, "{", "}") ?? return .Err("unbalanced manifest: $manifest")
+    if close + 1 < ts.len() && !(close + 2 == ts.len() && ts[close + 1].value == ";") {
+        return .Err("trailing manifest data in $manifest")
+    }
     let i: u64 = 2
     while i < close {
         if ts[i].value == "," { i += 1; continue }

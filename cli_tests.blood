@@ -128,7 +128,7 @@ test "CLI comparison selection deduplicates, filters ignored IDs and rejects emp
     let all = Cli { command: "diff", revision: "HEAD", compare: true }
     let .Ok(filtered) = parse_policy("", PolicyOptions { ignore: "H002" }) else { assert false; return }
     let .Ok(enabled) = comparison_rules(all, filtered, false) else { assert false; return }
-    assert enabled.len() == 13 && !enabled.contains("H002") && enabled.contains("H008") && enabled.contains("H009") && enabled.contains("H010") && enabled.contains("H011") && enabled.contains("H015") && enabled.contains("H016") && enabled.contains("H018")
+    assert enabled.len() == 18 && !enabled.contains("H002") && enabled.contains("H008") && enabled.contains("H009") && enabled.contains("H010") && enabled.contains("H011") && enabled.contains("H015") && enabled.contains("H016") && enabled.contains("H018")
     let .Ok(disabled) = parse_policy("", PolicyOptions { ignore: "H" }) else { assert false; return }
     assert comparison_rules(all, disabled, false).is_err()
 }

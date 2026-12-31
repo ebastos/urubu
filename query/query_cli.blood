@@ -17,6 +17,11 @@ fn query_cli_problem(opts: Cli) -> str {
     "--limit applies only to impact, similar, grouped or json-v2"
 }
 
+fn query_mode(opts: Cli) -> CompilerMode {
+    CompilerMode { read_only_store: opts.read_only_store, compare: opts.offline,
+        executable: opts.offline_binary.clone(), search_path: opts.offline_path.clone() }
+}
+
 fn query_short_name(name: str) -> str {
     let parts = name.split(".")
     if parts.is_empty() { name } else { parts[parts.len() - 1].clone() }

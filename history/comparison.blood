@@ -4,7 +4,8 @@ namespace urubu
 /// Keep this list in one place so later regression rules extend both commands.
 pub fn historical_ids() -> Vec<str> {
     let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
-        "H012", "H013", "H014", "H015", "H016", "H017", "H018"]
+        "H012", "H013", "H014", "H015", "H016", "H017", "H018",
+        "H019", "H020", "H021", "H022", "H023", "H024"]
     ids
 }
 
@@ -99,6 +100,8 @@ priv fn compare_compiler_with(target: CompareTarget, current: Vec<Finding>,
 
 priv fn compare_contract_policy_history(target: CompareTarget, mut current_graph: CompilerGraph,
     mut previous_graph: CompilerGraph, mut changes: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let extra = review_inputs(target, mut changes)
+    if extra != "" { return extra }
     if contract_rules_selected(target.rules) {
         let problem = compare_contracts(target, mut current_graph, mut previous_graph, mut changes)
         if !problem.is_empty() { return problem }
@@ -233,7 +236,7 @@ fn compare_history_mode_with(req: HistoryCompareRequest, mut current_graph: Comp
         .Err(reason) => return reason,
         .Ok(prepared) => prepared,
     }
-    match snapshot_open(req.root, req.tree) {
+    match comparison_open(req.root, req.tree, req.rules) {
         .Err(reason) => reason,
         .Ok(snap) => {
             let target = CompareTarget {

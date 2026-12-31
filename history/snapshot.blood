@@ -226,6 +226,7 @@ struct SnapshotFile {
 // Classify a historical path: .Ok(true) to copy, .Ok(false) to skip a
 // non-input, or .Err when a case variant could change what Blood reads.
 priv fn snapshot_input(path: str) -> Result<bool, str> {
+    if path == ".blood-version" { return .Ok(true) }
     let name = std.path.file_name(path) ?? return .Err("invalid historical Git path")
     let lower = std.text.ascii_lower_str(name)
     if !lower.ends_with(".blood") && lower != "package.lock" && lower != "blood-lint.json" && lower != "urubu.json" {
@@ -292,14 +293,18 @@ fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str
     ""
 }
 
-priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs, std.sys.Process } {
+fn snapshot_files(root: str, tree: str, mut files: Vec<SnapshotFile>) -> str needs { std.sys.Process } {
     if !snapshot_oid(tree) { return "expected an immutable Git tree ID" }
     // No --full-tree: paths must be relative to the selected package root.
     let format = "--format=%(objectmode) %(objecttype) %(objectname) %(objectsize)%x09%(path)"
     let listing = snapshot_git(root, ["ls-tree", "-rz", format, tree.clone(), "--", "."], 8_388_608)
         ?? return "cannot read historical Git tree (missing, oversized or invalid data)"
+    snapshot_index(listing, tree.len(), mut files)
+}
+
+priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs, std.sys.Process } {
     let files: Vec<SnapshotFile> = []
-    let problem = snapshot_index(listing, tree.len(), mut files)
+    let problem = snapshot_files(root, tree, mut files)
     if !problem.is_empty() { return problem }
     let packages = Set.new<str>()
     for file in files {

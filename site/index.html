@@ -50,7 +50,7 @@
           <p class="note">Urubu 0.5.1 · requires Blood 0.0.27 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
-            <span class="chip">rules <strong>54</strong></span>
+            <span class="chip">rules <strong>62</strong></span>
             <span class="chip">reports <strong>grouped · json-v2 · sarif</strong></span>
           </div>
         </div>
@@ -387,15 +387,15 @@ urubu similar --changed-since HEAD --format json</code></pre>
       </section>
 
       <section class="section" id="rules">
-        <h2>54 implemented checks</h2>
+        <h2>62 implemented checks</h2>
         <p>
           Every threshold can be tuned or turned off in <code>urubu.json</code>. Equal to the limit passes, and any
           rule or family can be selected or ignored from the CLI. A finding is a review prompt with concrete evidence.
         </p>
         <p>
-          Eleven checks are opt-in. <code>C008</code>, <code>M001</code>, <code>M002</code>, <code>M003</code>,
-          <code>M005</code>, <code>M006</code>, <code>M007</code>, <code>M008</code>, <code>H004</code>,
-          <code>H006</code> and <code>H007</code> stay out of default project-wide findings. Enable them with
+          Thirteen checks are opt-in. <code>C008</code>, <code>M001</code>, <code>M002</code>, <code>M003</code>,
+          <code>M005</code>, <code>M006</code>, <code>M007</code>, <code>M008</code>, <code>M010</code>, <code>H004</code>,
+          <code>H006</code>, <code>H007</code> and <code>H024</code> stay out of default project-wide findings. Enable them with
           <code>--select</code> by ID or family prefix, a non-<code>off</code> entry under <code>rules</code>, or the
           focused family command. Focused commands request their family's opt-in checks unless configured off or
           ignored, and <code>--select</code> narrows the request. An explicit selection overrides configured
@@ -447,6 +447,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="A"><span class="id">A006</span><p>Longest acyclic dependency chain exceeds six modules including the origin. Cyclic vertices are excluded.</p></article>
           <article data-family="A"><span class="id">A007</span><p>Isolated module in a multi-module executable, not across workspaces or libraries. Check application wiring.</p></article>
           <article data-family="A"><span class="id">A008</span><p>Forbidden effect or failure requirement under configured <code>architecture.effect_boundaries</code>, including <code>std.sys.Host</code> subsumption of the 13 host services.</p></article>
+          <article data-family="A"><span class="id">A009</span><p>Forbidden explicit provider. Configured provider boundaries match source directories and dotted names.</p></article>
           <article data-family="M"><span class="id">M001</span><p>Opt-in. Possible thin wrapper. Verify that the abstraction adds value.</p></article>
           <article data-family="M"><span class="id">M002</span><p>Opt-in. File length &gt; 500 lines. Split by responsibility. Measurement remains in stats.</p></article>
           <article data-family="M"><span class="id">M003</span><p>Opt-in. Module size &gt; 100 definitions. Consider a separate module. Measurement remains in stats.</p></article>
@@ -456,6 +457,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="M"><span class="id">M007</span><p>Opt-in. Consecutive commented-out statements. Remove stale code or mark as an example.</p></article>
           <article data-family="M"><span class="id">M008</span><p>Opt-in. Uppercase TODO or FIXME word inside a comment. Resolve or track the outstanding work.</p></article>
           <article data-family="M"><span class="id">M009</span><p>An if contains only another if, both guards are simple and neither has an else. Calls and pattern bindings are skipped. Consider combining guards with short-circuit AND.</p></article>
+          <article data-family="M"><span class="id">M010</span><p>Discarded stdout write followed by success. Opt-in. Only direct discarded try expressions in main.</p></article>
           <article data-family="H"><span class="id">H001</span><p>Complexity increased by &gt; 3 points in a matched function. Review the added decisions. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H002</span><p>An exact body gained redundant copies at the R001 threshold. Check for shared logic. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H003</span><p>Newly unreachable executable definition. Can flag an unchanged file when its last production caller is removed elsewhere. Runs in review and historical comparisons.</p></article>
@@ -466,7 +468,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="H"><span class="id">H008</span><p>In an explicit executable, a definition moved from production reachability to test-only. Can flag an unchanged file when its last production caller is removed elsewhere. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H009</span><p>New function complexity exceeds the configured C001 maximum. Equality passes. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H010</span><p>Normalized clone group gained redundant copies beyond exact H002 growth. Review the related locations. Runs in review and historical comparisons.</p></article>
-          <article data-family="H"><span class="id">H011</span><p>New forbidden module dependency, dependency cycle or forbidden effect requirement under the current policy. Existing violations and Host narrowing to a specific service are excluded. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H011</span><p>New forbidden module dependency, dependency cycle or forbidden effect/provider under the current policy. Existing violations and Host narrowing to a specific service are excluded. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H012</span><p>Explicitly public function signature changed, including ownership, result, generics and <code>requires</code>/<code>ensures</code> contract clauses. Formatting-only edits are ignored.</p></article>
           <article data-family="H"><span class="id">H013</span><p>A needs or fails set strictly grew on a public or private function. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H014</span><p>Explicitly public declaration was removed or made non-public. Matching across the project keeps moves linked. Runs in review and historical comparisons.</p></article>
@@ -474,6 +476,12 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="H"><span class="id">H016</span><p>Previously identical routines diverged while retaining at least 70% five-token Dice similarity. Does not fail warning or error gates. Use <code>--fail-on info</code> to gate it. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H017</span><p>Effective package <code>caps</code> or <code>test_caps</code> authority grew. H017 reads both manifests separately from the source index and needs no compiler evidence. Omitted <code>caps</code> is unrestricted and omitted <code>test_caps</code> adds none. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H018</span><p>Effective dependency or grant authority grew: <code>Dep.caps</code>, <code>Dep.allow_ffi</code>, <code>Dep.allow_callbacks</code>, <code>Grant.caps</code>, <code>Grant.allow_ffi</code> or <code>Grant.allow_callbacks</code>. Reads package and workspace manifests directly without compiler evidence. Omitted <code>Dep.caps</code> grants none. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H019</span><p>Public struct or enum contract changed. Default-only edits and defaulted additions are informational. Other changes warn.</p></article>
+          <article data-family="H"><span class="id">H020</span><p>New explicit std.Unsafe provider. Compare counts per enclosing name and file, following Git renames. H011 takes precedence for forbidden sites.</p></article>
+          <article data-family="H"><span class="id">H021</span><p>Blood lint policy weakened. New allow or affine exceptions, or a disabled lexicon, cache_keys or blood_repo flag.</p></article>
+          <article data-family="H"><span class="id">H022</span><p>Native configuration changed. Compare Ffi fields, including archives, symbols and linker configuration. No downloads.</p></article>
+          <article data-family="H"><span class="id">H023</span><p>Public trait or service contract changed. Compare operation declarations without default implementation bodies.</p></article>
+          <article data-family="H"><span class="id">H024</span><p>Conflicting toolchain pins introduced. Opt-in. Compare manifests and root .blood-version, not CI files.</p></article>
         </div>
       </section>
 
@@ -507,7 +515,9 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <code>--ignore C003</code> to subtract a rule,
           <code>--severity warning</code> to hide info, and
           <code>--read-only-store</code> on live scans or queries to pass Blood's read-only store flag and fail
-          closed on missing or stale stores. An explicit selection can re-enable a disabled rule and
+          closed on missing or stale stores. Add <code>--offline</code> to freeze compiler inputs and use
+          the local toolchain without downloads. Store protection alone is not an offline guarantee.
+          An explicit selection can re-enable a disabled rule and
           ignore wins. The command family still limits the results. Ordinary scans gate at error. Review gates at
           warning and verify uses the saved gate. <code>--fail-on never</code> disables only the findings gate.
         </p>
@@ -519,6 +529,14 @@ urubu similar --changed-since HEAD --format json</code></pre>
           maximum of 1000. Other scan formats reject the flag. Diagnostics go to stderr.
         </p>
 
+        <h3>review changes that still compile</h3>
+        <p>Use <code>urubu review --select H019,H020,H023 --fail-on info</code> to check public types,
+          explicit unsafe providers, traits and services. A defaulted field can leave constructors working
+          while breaking exhaustive patterns. The info gate includes these additions.</p>
+        <p>Use <code>urubu review --select H021,H022,H024</code> for a compiler-free comparison of
+          Blood lint policy, native FFI settings and toolchain pins. This reads Git metadata and files
+          without downloading archives. Compiler-backed reviews still reject unsupported historical
+          native settings, toolchain overrides and remote dependencies.</p>
         <h3>configuration</h3>
         <p>The default is urubu.json at the analyzed root. Use positive integer maxima. A clone limit of 59 reports bodies of 60 tokens or more.</p>
         <div class="term">
@@ -538,12 +556,16 @@ urubu similar --changed-since HEAD --format json</code></pre>
     "boundaries": [
       { "from": "domain", "forbid": ["http", "database"] }
     ],
+    "provider_boundaries": [
+      { "from": "domain/**", "forbid_provide": ["std.Unsafe", "std.sys.Host"] }
+    ],
     "effect_boundaries": [
       { "in": "domain/**", "forbid_needs": ["std.sys.Fs", "std.sys.Process", "std.sys.Net"] }
     ]
   }
 }</code></pre>
         </div>
+        <p>A009 checks explicit local providers, while A008 checks declared requirements. H011 reports newly forbidden wiring and H015 reports removed restrictions.</p>
         <p>For a specific exception, place a comment on the target line or immediately before the next line of code. Give exact rule IDs and a nonempty reason.</p>
         <div class="term">
           <span class="copy">
@@ -628,7 +650,7 @@ urubu diff "$base" --compare</code></pre>
           <li><strong>Reports include local code metadata.</strong> JSON, grouped, SARIF and HTML outputs can contain file paths, symbol names and comment text. Review them before sharing externally.</li>
         </ul>
         <p>
-          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">54-rule guide</a>,
+          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">62-rule guide</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/contracts.md">historical contract checks</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/effects.md">effect boundaries</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/grouped.md">grouped report contract</a>,

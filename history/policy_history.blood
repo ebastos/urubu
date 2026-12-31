@@ -49,7 +49,7 @@ priv fn policy_history_default_severity(rule: str) -> str {
         "R003" | "R004" | "R005" |
         "M009" | "H016" => "info",
         "C008" | "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
-        "H004" | "H006" | "H007" => "off",
+        "M010" | "H004" | "H006" | "H007" | "H024" => "off",
         _ => "warning",
     }
 }
@@ -166,6 +166,12 @@ priv fn policy_history_architecture_value(value: std.json.Value, mut doc: Policy
         if keys[i] == "boundaries" {
             for j in 0..items.len() {
                 policy_history_read_boundary_item(items[j], mut doc.boundaries)
+            }
+        } else if keys[i] == "provider_boundaries" {
+            for j in 0..items.len() {
+                let item = items[j]
+                let .Str { value: origin } = item.get("from") ?? .Null else { continue }
+                policy_history_read_effect_patterns(item, origin.trim(), "forbid_provide", "provide", mut doc.effect_boundaries)
             }
         } else if keys[i] == "effect_boundaries" {
             for j in 0..items.len() {

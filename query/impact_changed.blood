@@ -263,25 +263,6 @@ priv fn decl_prefix_start(ts: [SourceToken], kw: u64, floor: u64) -> u64 {
     start
 }
 
-priv fn decl_match_brace(ts: [SourceToken], open: u64) -> u64 {
-    let depth = 0u64
-    for j in open..ts.len() {
-        let v = ts[j].value
-        if v == "{" { depth += 1 }
-        if v == "}" {
-            depth -= 1
-            if depth == 0 { return j + 1 }
-        }
-    }
-    ts.len()
-}
-
-priv fn decl_depth_step(v: str, depth: u64) -> u64 {
-    if v == "(" || v == "[" || v == "{" { return depth + 1 }
-    if (v == ")" || v == "]" || v == "}") && depth > 0 { return depth - 1 }
-    depth
-}
-
 priv fn decl_line_end(ts: [SourceToken], start: u64) -> u64 {
     let depth = 0u64
     for j in start..ts.len() {
@@ -291,12 +272,6 @@ priv fn decl_line_end(ts: [SourceToken], start: u64) -> u64 {
         depth = decl_depth_step(v, depth)
     }
     ts.len()
-}
-
-priv fn decl_header_depth(v: str, depth: u64) -> u64 {
-    if v == "(" || v == "[" || v == "<" { return depth + 1 }
-    if (v == ")" || v == "]" || v == ">") && depth > 0 { return depth - 1 }
-    depth
 }
 
 priv fn decl_type_end(ts: [SourceToken], start: u64) -> u64 {
@@ -341,17 +316,6 @@ priv fn decl_impl_key(ts: [SourceToken], kw: u64, open: u64) -> str {
     "${trait_key}_for_${type_key}"
 }
 
-priv fn decl_find_open_brace(ts: [SourceToken], start: u64, stop: u64) -> Option<u64> {
-    let depth = 0u64
-    for j in start..stop {
-        let v = ts[j].value
-        if depth == 0 && v == "{" { return .Some(j) }
-        if depth == 0 && v == ";" { return .None }
-        depth = decl_header_depth(v, depth)
-    }
-    .None
-}
-
 priv fn fp_with_ns(ns: str, fp: str) -> str {
     "ns:${ns.len()}:$ns|$fp"
 }
@@ -364,18 +328,6 @@ priv fn decl_record(mut fps: Map<str, Vec<str>>, name: str, fp: str) {
 
 priv fn decl_record_ns(mut ctx: DeclContext, name: str, ts: Vec<SourceToken>, start: u64, end: u64) {
     decl_record(mut ctx.fps, name, fp_with_ns(ctx.active_ns, exact_body_key(ts, start, end)))
-}
-
-priv fn decl_read_dotted(ts: [SourceToken], start: u64) -> Option<(str, u64)> {
-    if start >= ts.len() || !ts[start].word { return .None }
-    let name = ts[start].value.clone()
-    let at = start + 1
-    while at + 1 < ts.len() && ts[at].value == "." && ts[at + 1].word {
-        name.push(".")
-        name.push(ts[at + 1].value)
-        at += 2
-    }
-    .Some((move name, at))
 }
 
 priv fn decl_scan_namespace(ts: [SourceToken], i: u64, mut ctx: DeclContext) -> Option<u64> {
@@ -607,7 +559,7 @@ priv fn impact_build_changed(root: str, opts: Cli, inputs: ImpactInputs,
     let state = ImpactState {
         limit: impact_effective_limit(opts.limit),
         depth: 1,
-        read_only_store: opts.read_only_store,
+        mode: query_mode(opts),
         first_edges: scope_edges,
     }
     impact_mark_targets(targets, mut state)

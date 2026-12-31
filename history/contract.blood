@@ -18,7 +18,8 @@ struct ContractIndex {
 }
 
 fn contract_definition_rules_selected(rules: Vec<str>) -> bool {
-    rules.contains("H012") || rules.contains("H013") || rules.contains("H014")
+    rules.contains("H012") || rules.contains("H013") || rules.contains("H014") ||
+        rules.contains("H019") || rules.contains("H023")
 }
 
 fn contract_rules_selected(rules: Vec<str>) -> bool {
@@ -31,7 +32,7 @@ fn contract_symbol_key(name: str, kind: str) -> str {
 
 fn contract_api_kind(kind: str) -> bool {
     match kind {
-        "fn" | "struct" | "enum" | "const" | "type" | "refined" | "trait" | "effect" => true,
+        "fn" | "struct" | "enum" | "const" | "type" | "refined" | "trait" | "effect" | "service" => true,
         _ => false,
     }
 }
@@ -298,6 +299,10 @@ priv fn contract_compare_definitions(target: CompareTarget, old_defs: Vec<Contra
         let new_functions = contract_location_index(contract_functions(new_defs), target.scope, false)
         let problem = contract_h013(old_functions, new_functions, target.root, mut lines, mut out)
         if !problem.is_empty() { return problem }
+    }
+    if target.rules.contains("H019") || target.rules.contains("H023") {
+        let issue = shape_changes(target, old_defs, new_defs, mut out)
+        if issue != "" { return issue }
     }
     if target.rules.contains("H014") {
         let old_api = contract_index(contract_public(old_defs, false), true)

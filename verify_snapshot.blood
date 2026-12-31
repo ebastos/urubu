@@ -86,7 +86,7 @@ fn verify_coverage_path(path: str) -> bool {
     if !snapshot_path(path) { return false }
     if path.ends_with(".blood") { return true }
     let name = std.path.file_name(path) ?? ""
-    name == "package.lock" || name == "blood-lint.json"
+    name == "package.lock" || name == "blood-lint.json" || path == ".blood-version"
 }
 
 // Module findings use the compiler's root module name. Everything else must

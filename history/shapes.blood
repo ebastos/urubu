@@ -1,0 +1,163 @@
+namespace urubu
+
+struct ApiShape {
+    line: u64 = 0
+    header: str = ""
+    members: Map<str, str> = Map.new()
+    defaults: Map<str, str> = Map.new()
+}
+
+priv fn shape_kind(kind: str) -> str {
+    match kind {
+        "struct" | "enum" => "H019",
+        "service" | "trait" | "effect" => "H023",
+        _ => "",
+    }
+}
+
+priv fn shape_field_start(ts: Vec<SourceToken>, i: u64, end: u64) -> bool {
+    if i + 1 >= end { return false }
+    if ts[i].value == "priv" || ts[i].value == "pub" { return true }
+    ts[i].word && ts[i + 1].value == ":" && ts[i - 1].value != "pub" && ts[i - 1].value != "priv"
+}
+
+priv fn shape_field(ts: Vec<SourceToken>, start: u64, end: u64, mut shape: ApiShape) {
+    let i = start
+    if ts[i].value == "priv" { return }
+    if ts[i].value == "pub" { i += 1 }
+    if i >= end { return }
+    let name = ts[i].value
+    let eq = for j in i..end { if ts[j].value == "=" { break j } } else { end }
+    shape.members.insert(name.clone(), exact_body_key(ts, start, eq))
+    if eq < end { shape.defaults.insert(name.clone(), exact_body_key(ts, eq + 1, end)) }
+}
+
+priv fn field_depth(v: str, depth: u64) -> u64 {
+    if v == "{" || v == "}" { decl_depth_step(v, depth) }
+    else { decl_header_depth(v, depth) }
+}
+
+priv fn shape_fields(ts: Vec<SourceToken>, begin: u64, end: u64, mut shape: ApiShape) {
+    let start = begin
+    let depth = 0u64
+    for i in begin..end {
+        let v = ts[i].value
+        if depth == 0 {
+            let separator = v == "," || v == ";"
+            if separator || (i > start && shape_field_start(ts, i, end)) {
+                if start < i { shape_field(ts, start, i, mut shape) }
+                start = if separator { i + 1 } else { i }
+            }
+        }
+        depth = field_depth(v, depth)
+    }
+    if start < end { shape_field(ts, start, end, mut shape) }
+}
+
+// Keep variant order and payloads. Strip optional punctuation; skip
+// implementation bodies, but retain operation effects and default presence.
+priv fn shape_operations(ts: Vec<SourceToken>, begin: u64, end: u64, kind: str) -> str {
+    let key = ""
+    let i = begin
+    while i < end {
+        let v = ts[i].value
+        if kind != "enum" && v == "{" && i > begin &&
+            ts[i - 1].value != "needs" && ts[i - 1].value != "fails" {
+            key.push("body;")
+            i = decl_match_brace(ts.view_of(), i)
+            continue
+        }
+        if v != "," && v != ";" { key.push("${v.len()}:$v") }
+        i += 1
+    }
+    key
+}
+
+priv fn shape_scan(ts: Vec<SourceToken>, mut shapes: Map<str, ApiShape>) -> str {
+    let i = 0u64
+    let ns = ""
+    while i + 1 < ts.len() {
+        let kind = ts[i].value
+        if kind == "namespace" {
+            let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return "missing namespace"
+            ns = name.clone()
+            i = next
+            continue
+        }
+        if kind == "{" { i = decl_match_brace(ts.view_of(), i); continue }
+        if shape_kind(kind) == "" || !ts[i + 1].word { i += 1; continue }
+        let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return "missing $kind name"
+        let open = decl_find_open_brace(ts.view_of(), next, ts.len()) ?? return "missing body for $name"
+        let end = manifest_delimited_end(ts.view_of(), open, "{", "}") ?? return "unclosed $name"
+        let shape = ApiShape { line: ts[i].line, header: exact_body_key(ts, next, open) }
+        if kind == "struct" { shape_fields(ts, open + 1, end, mut shape) }
+        else { shape.header.push(shape_operations(ts, open + 1, end, kind)) }
+        let full = if ns.is_empty() || name.starts_with("$ns.") { name.clone() } else { "$ns.$name" }
+        shapes.insert(full, move shape)
+        i = end + 1
+    }
+    ""
+}
+
+priv fn read_shape(root: str, d: ContractDefinition, mut cache: Map<str, Map<str, ApiShape>>)
+    -> Result<ApiShape, str> needs { std.sys.Fs } {
+    let path = std.path.join(root, d.path)
+    if !cache.contains(path) {
+        let text = std.sys.Fs.read_text(path) ?? return .Err("cannot read API declaration: ${d.path}")
+        let shapes = Map.new<str, ApiShape>()
+        let error = shape_scan(source_scan(text).tokens, mut shapes)
+        if error != "" { return .Err("${d.path}: $error") }
+        cache.insert(path.clone(), move shapes)
+    }
+    let shapes = cache.get_view(path) ?? return .Err("missing declaration inventory")
+    let shape = shapes.lookup(d.name) ?? return .Err("cannot locate ${d.kind} ${d.name} in ${d.path}")
+    .Ok(move shape)
+}
+
+priv fn shape_existing(old: ApiShape, now: ApiShape, mut warnings: Vec<str>, mut notes: Vec<str>) {
+    for name in old.members.keys_view() {
+        let current = now.members.lookup(name)
+        if current.is_none() { warnings.push("removed or hid $name") }
+        else if old.members.lookup(name) != current { warnings.push("changed $name") }
+        else if old.defaults.contains(name) && !now.defaults.contains(name) { warnings.push("now required: $name") }
+        else if old.defaults.lookup(name) != now.defaults.lookup(name) { notes.push("changed default: $name") }
+    }
+}
+
+fn shape_delta(old: ApiShape, now: ApiShape) -> (str, str) {
+    let warnings: Vec<str> = []
+    let notes: Vec<str> = []
+    if old.header != now.header { warnings.push("changed declaration or members") }
+    shape_existing(old, now, mut warnings, mut notes)
+    for name in now.members.keys_view() {
+        if old.members.contains(name) { continue }
+        if now.defaults.contains(name) { notes.push("added defaulted $name") }
+        else { warnings.push("added required $name") }
+    }
+    let severity = if warnings.is_empty() { "info" } else { "warning" }
+    for n in notes { warnings.push(n.clone()) }
+    warnings.sort()
+    (severity, std.text.join(warnings, "; "))
+}
+
+fn shape_changes(target: CompareTarget, before: Vec<ContractDefinition>, after: Vec<ContractDefinition>,
+    mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    let old = contract_index(contract_public(before, false), true)
+    let now = contract_index(contract_public(after, false), true)
+    let cache = Map.new<str, Map<str, ApiShape>>()
+    for key in now.values.keys_view() {
+        if now.ambiguous.contains(key) || old.ambiguous.contains(key) { continue }
+        let d = now.values.get_view(key) ?? continue
+        let rule = shape_kind(d.kind)
+        if !target.rules.contains(rule) { continue }
+        let prior = old.values.get_view(key) ?? continue
+        let a = match read_shape(target.previous_root, prior, mut cache) { .Ok(v) => v, .Err(e) => return e }
+        let b = match read_shape(target.root, d, mut cache) { .Ok(v) => v, .Err(e) => return e }
+        let (severity, detail) = shape_delta(a, b)
+        if detail.is_empty() { continue }
+        out.push(Finding { rule: rule.clone(), path: d.path.clone(), line: b.line, column: 0,
+            symbol: d.name.clone(), severity: severity.clone(), actual: 1, limit: 0,
+            message: "Public ${d.kind} contract: $detail" })
+    }
+    ""
+}

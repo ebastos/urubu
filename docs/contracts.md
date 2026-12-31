@@ -1,9 +1,40 @@
 # Historical contract checks
 
-H012, H013, H014, H017 and H018 compare the current tree with one Git revision.
+H012-H014 and H017-H024 compare the current tree with one Git revision.
 They are historical checks: request them with `diff REV --compare`,
 `--changed-since REV --compare`, or an explicit `--select` containing one of
 these IDs. Selecting the `H` family alone does not build a historical tree.
+
+## Public shapes, wiring and metadata
+
+H019 and H023 match unique, explicitly public compiler names of the same
+kind across revisions, including file moves. The map header alone does not
+include members. Urubu compares source tokens, ignoring whitespace and
+comments. Struct members are matched by name, ignoring private fields.
+Changes only to defaults or additions with defaults are informational.
+Other changes, including enum order or payload changes, warn. H023 compares
+trait and service operations including effects and ownership, skipping
+default implementation bodies. A change is not proof of a broken consumer.
+For a disappeared declaration see H014; to find callers use `impact`.
+
+H020 compares counts by source path (following Git renames), enclosing name
+and explicit provider. Changing nested lists to sibling lists alone is
+silent. H011 takes precedence for a provider forbidden under current policy.
+These are lexical checks: no expansion of aliases, bundles or generated
+code, and no claim about the extent of an unsafe block.
+
+H021 compares `allow` and `affine` as sets and reports disabling `lexicon`,
+`cache_keys` or `blood_repo`. Removing a file restores defaults. H022
+compares each top-level `Ffi` field, including symbols, archives and native
+link settings, without disclosing literal values. Reordering entries inside
+a list can count as a change. This is not a full manifest type checker.
+H024 reports new conflicting manifest and root `.blood-version` pin pairs
+at info when selected. It does not inspect external CI configuration.
+
+Select only H021, H022 and/or H024 to read bounded metadata snapshots
+without running Blood. Normal compiler-backed comparisons retain their
+restrictions on historical native settings, remote sources and toolchain
+pins. The metadata path does not relax those restrictions.
 
 ## Evidence and safety
 

@@ -94,6 +94,7 @@ priv fn cli_flag(mut opts: Cli, arg: str) -> bool {
         "--compare" => opts.compare = true,
         "--staged" => opts.staged = true,
         "--read-only-store" => opts.read_only_store = true,
+        "--offline" => opts.offline = true,
         "--no-color" => {},
         _ => return false,
     }
@@ -251,15 +252,16 @@ priv fn command_select_problem(opts: Cli) -> str {
 }
 
 priv fn read_only_store_problem(opts: Cli) -> str {
-    if !opts.read_only_store { return "" }
-    if opts.command == "review" && opts.staged {
+    if !opts.read_only_store && !opts.offline { return "" }
+    if opts.read_only_store && opts.command == "review" && opts.staged {
         return "--read-only-store does not apply to review --staged; staged reviews use a disposable store"
     }
     match opts.command {
         "check" | "dead" | "complexity" | "duplicates" | "architecture" | "smells" |
         "hotspots" | "stats" | "report" | "baseline" | "diff" | "review" |
         "impact" | "similar" => "",
-        _ => "--read-only-store applies only to scan and query commands",
+        _ => if opts.offline { "--offline applies only to scan and query commands" }
+             else { "--read-only-store applies only to scan and query commands" },
     }
 }
 

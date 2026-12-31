@@ -11,7 +11,7 @@ priv fn rule_fixture(rule: str, actual: u64, limit: u64) -> Finding {
 }
 
 test "policy: opt-in rules require selection or non-off config" {
-    let ids = ["C008", "M001", "M002", "M003", "M005", "M006", "M007", "M008", "H004", "H006", "H007"]
+    let ids = ["C008", "M001", "M002", "M003", "M005", "M006", "M007", "M008", "M010", "H004", "H006", "H007", "H024"]
     let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
     for id in ids {
         assert opt_in_rule(id)

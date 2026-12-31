@@ -1,0 +1,39 @@
+namespace urubu
+
+priv fn metadata_file(name: str, path: str) -> bool {
+    name == "package.blood" || name == "workspace.blood" || name == "blood-lint.json" ||
+        path == ".blood-version" || path == "urubu.json"
+}
+
+// Only metadata_rules plans may use this tree. Never give it to Blood.
+priv fn metadata_fill(root: str, dest: str, files: [SnapshotFile]) -> str needs { std.sys.Fs, std.sys.Process } {
+    let dirs = Set.new<str>()
+    for file in files {
+        let name = std.path.file_name(file.path) ?? return "invalid metadata path"
+        if !metadata_file(name, file.path) { continue }
+        if !snapshot_path(file.path) || !snapshot_oid(file.oid) { return "invalid metadata entry" }
+        let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
+            ?? return "cannot read metadata: ${file.path}"
+        if text.len() != file.size || text.contains("\0") { return "invalid metadata: ${file.path}" }
+        let issue = snapshot_store_in(dest, file.path, text, mut dirs)
+        if issue != "" { return issue }
+    }
+    ""
+}
+
+fn metadata_open(root: str, files: [SnapshotFile]) -> Result<Snapshot, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = std.r#test.TempDir.with_prefix("urubu-data") ?? return .Err("cannot create metadata snapshot")
+    let snap = match snapshot_prepare(move dir, "metadata") { .Ok(s) => s, .Err(e) => return .Err(e) }
+    let issue = metadata_fill(root, snap.root, files)
+    snapshot_settle(move snap, issue)
+}
+
+fn comparison_open(root: str, tree: str, rules: Vec<str>) -> Result<Snapshot, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if !metadata_rules(rules) { return snapshot_open(root, tree) }
+    let files: Vec<SnapshotFile> = []
+    let issue = snapshot_files(root, tree, mut files)
+    if issue != "" { return .Err(issue) }
+    metadata_open(root, files.view_of())
+}

@@ -95,6 +95,7 @@ priv fn marker_findings(path: str, comments: Vec<SourceToken>, mut findings: Vec
 
 fn source_file(path: str, text: str, mut clones: SourceClones, mut findings: Vec<Finding>) -> str {
     let scan = source_scan(text)
+    provider_sites(path, scan.tokens, mut findings)
     maintain_file(path, scan, mut findings)
     findings.push(Finding { rule: "M002", path: path.clone(), line: 1, column: 1, symbol: "",
         message: "File lines", severity: "warning", actual: scan.lines, limit: 500 })
@@ -106,6 +107,7 @@ fn source_file(path: str, text: str, mut clones: SourceClones, mut findings: Vec
                 let stats = source_body(scan.tokens, header.open)
                 if stats.end == scan.tokens.len() { return "unclosed function ${header.name} in $path" }
                 source_metrics(path, header, stats, scan.tokens, mut findings)
+                cli_output_loss(path, header, stats.end, scan.tokens, mut findings)
                 if stats.nesting >= 2 { nested_conditions(path, header, stats, scan.tokens, mut findings) }
                 source_clones(path, header, stats, scan.tokens, mut clones, mut findings)
                 i = stats.end

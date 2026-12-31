@@ -1,0 +1,98 @@
+namespace urubu
+
+priv fn example_shape(text: str) -> ApiShape {
+    let shapes = Map.new<str, ApiShape>()
+    assert shape_scan(source_scan("namespace sample\n$text").tokens, mut shapes) == ""
+    let .Some(s) = shapes.lookup("sample.Item") else { assert false; return ApiShape {} }
+    s
+}
+
+test "H019: defaulted additions and default changes are advisory; required fields, payloads and visibility matter" {
+    let old = example_shape("pub struct Item { pub x: Map<str, u64>, priv n: u8 }")
+    let same = example_shape("pub struct Item { /* note */ pub x:Map<str,u64> priv n: bool }")
+    assert shape_delta(old, same).1 == ""
+    let extra = example_shape("pub struct Item { pub x: Map<str,u64> pub page: bool = false }")
+    assert shape_delta(old, extra).0 == "info" && shape_delta(old, extra).1.contains("page")
+    let required = example_shape("pub struct Item { pub x: Map<str,u64>, pub page: bool }")
+    assert shape_delta(extra, required).0 == "warning"
+    assert shape_delta(required, old).0 == "warning"
+    let hidden = example_shape("pub struct Item { priv x: Map<str,u64> }")
+    assert shape_delta(old, hidden).0 == "warning"
+    let a = example_shape("pub enum Item { A, B(u64) }")
+    let b = example_shape("pub enum Item { A, B(str), C }")
+    assert shape_delta(a, b).0 == "warning"
+}
+
+test "H023: distinguish contract changes from default method implementation edits and effect identifiers" {
+    let a = example_shape("fn foo(effect: str) {} pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    let b = example_shape("pub trait Item { fn id(x: Self) -> u64 { 2 } }")
+    assert shape_delta(a, b).1 == ""
+    let c = example_shape("pub trait Item { fn id(move x: Self) -> u64 { 2 } }")
+    assert shape_delta(a, c).0 == "warning"
+    let x = example_shape("pub service Item { fn get() -> str }")
+    let y = example_shape("pub service Item { fn get() -> str fails { Bad } }")
+    assert shape_delta(x, y).0 == "warning"
+}
+
+test "H021: equivalent exemptions and tightening are silent; new exemptions and removed checks are reported" {
+    let .Ok(a) = (try std.json.decode<LintPolicy>(r#"{"allow":["a","b"],"lexicon":true}"#)) else { assert false; return }
+    let .Ok(b) = (try std.json.decode<LintPolicy>(r#"{"allow":["b","a"],"lexicon":true}"#)) else { assert false; return }
+    let .Ok(c) = (try std.json.decode<LintPolicy>(r#"{"allow":["b","c"],"affine":["example.T"]}"#)) else { assert false; return }
+    let out: Vec<Finding> = []
+    lint_delta("blood-lint.json", a, b, mut out)
+    assert out.is_empty()
+    lint_delta("blood-lint.json", b, c, mut out)
+    assert out.len() == 3 && out[0].rule == "H021"
+    assert (try std.json.decode<LintPolicy>(r#"{"lexicon":42}"#)).is_err()
+}
+
+test "H022: compare native fields independently without exposing manifest strings" {
+    let .Ok(a) = contract_manifest_model("package.blood", r#"Package { name: "p", ffi: Ffi { symbols: ["a"] } }"#) else { assert false; return }
+    let .Ok(b) = contract_manifest_model("package.blood", r#"Package { name: "p", ffi: Ffi { archives: [Archive { target: "t", url: "remote" }], symbols: ["a",] } }"#) else { assert false; return }
+    let out: Vec<Finding> = []
+    native_delta("package.blood", a, a, mut out)
+    assert out.is_empty()
+    native_delta("package.blood", a, b, mut out)
+    assert out.len() == 1 && out[0].symbol == "ffi.archives" && !out[0].message.contains("remote")
+    assert contract_manifest_model("package.blood", r#"Package { name: "p", ffi: Ffi { symbols: [ } }"#).is_err()
+}
+
+test "H024: metadata plans exclude compiler rules and reject empty selection" {
+    assert metadata_rules(["H021", "H022", "H024"])
+    assert !metadata_rules(["H019", "H022"]) && !metadata_rules([])
+    assert !metadata_selection(Cli { select: "H" })
+    assert metadata_selection(Cli { select: "h024, H022" })
+}
+
+test "A009 H011 H020: direct sibling or nested providers, not strings or comments; account for renamed modules" {
+    let config = r#"{"architecture":{"provider_boundaries":[{"from":"domain/**","forbid_provide":["std.Unsafe"]}]}}"#
+    let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }
+    let before: Vec<Finding> = []
+    let after: Vec<Finding> = []
+    let out: Vec<Finding> = []
+    provider_sites("domain/a.blood", source_scan("fn f() { provide { std.Unsafe } { provide { std.sys.Host } {} } }").tokens, mut before)
+    let s = r#"fn f() { /* provide { std.Unsafe } */ let s = "provide { std.Unsafe }"; provide { std.sys.Host, std.Unsafe } {} }"#
+    provider_sites("domain/a.blood", source_scan(s).tokens, mut after)
+    assert before.len() == 2 && after.len() == 2
+    let .Ok(current) = filter_findings(policy, after, "") else { assert false; return }
+    assert current.len() == 1 && current[0].rule == "A009"
+    provider_delta(before, after, policy, ["H011", "H020"], mut out)
+    assert out.is_empty()
+    for i in 0..before.len() { before[i].path = "other/a.blood" }
+    provider_delta(before, after, policy, ["H011", "H020"], mut out)
+    assert out.len() == 1 && out[0].rule == "H011"
+    provider_delta([], after, policy, ["H020"], mut out)
+    assert out.len() == 2 && out[1].rule == "H020"
+    assert parse_policy(config.replace("forbid_provide", "forbid"), PolicyOptions {}).is_err()
+    assert parse_policy(config.replace("std.Unsafe", " "), PolicyOptions {}).is_err()
+}
+
+test "M010: only a directly discarded write in main followed by success" {
+    for tail in ["return 1", "0; return 1", "return status", "std.sys.Stdio.write_out(s)?; 0", "return 0 + n"] {
+        let ts = source_scan("fn main() { let _ = try std.sys.Stdio.write_out(s); $tail }").tokens
+        let .Some(h) = source_header(ts, 0) else { assert false; return }
+        let out: Vec<Finding> = []
+        cli_output_loss("main.blood", h, ts.len() - 1, ts, mut out)
+        assert out.is_empty()
+    }
+}

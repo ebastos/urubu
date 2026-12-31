@@ -4,8 +4,15 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+### Review and analysis
+- Expand the catalogue from 54 to 62 checks. Existing rule IDs and report schema versions are unchanged.
+- Add H019 for public struct and enum changes, H020 for explicit unsafe providers, H021 for Blood lint policy relaxation, H022 for native FFI changes and H023 for trait and service contracts.
+- Add A009 provider boundaries, with new violations in H011 and removed restrictions in H015. Add opt-in M010 for discarded stdout failures and H024 for conflicting toolchain pins.
+- Support compiler-free H021/H022/H024 selections and `--offline` for scans and queries. Require complete, consistent `deps_total` evidence for dependency graphs.
+
 ### Toolchain
-- Target Blood **0.0.28** in CI, release workflows and documentation. Urubu's source and compiler JSON adapters need no migration: `blood rewrite --to 0.0.28 --from 0.0.27` reports no changes (the removed `crypto.openssl`/`tls.openssl` packages and the changed `ui` symbols do not apply to this std-only project).
+- Target Blood **0.0.28** in CI and release builds. Use Blood 0.0.28 on PATH. Compiler reports without `deps_total` are no longer accepted for dependency analysis.
+- Use `urubu review --select H021,H022,H024` to inspect lint settings, native inputs and toolchain pins without invoking Blood. Use `--offline` to freeze compiler inputs; `--read-only-store` alone does not prevent downloads.
 
 ## v0.5.1 — 2026-12-30
 

@@ -19,7 +19,7 @@ struct Definition {
 struct Outline {
     outline: Vec<Definition>,
     deps: Vec<ModuleEdge>,
-    @std.Json(default: true) deps_total: u64,
+    deps_total: u64,
     cycles: Vec<Vec<str>>,
     skipped: u64,
 }
@@ -258,10 +258,8 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
     try {
         let outline = std.json.decode<Outline>(graph)?
         if outline.skipped > 0 { return .Err("blood map skipped ${outline.skipped} definitions") }
-        // Blood 0.0.28 reports the uncapped dependency total. Keep the legacy
-        // limit fallback for reports that predate the field.
-        if outline.deps_total > outline.deps.len() ||
-            (outline.deps_total == 0 && outline.deps.len() >= EDGE_LIMIT) {
+        if outline.deps_total < outline.deps.len() { return .Err("inconsistent blood map dependency total") }
+        if outline.deps_total > outline.deps.len() {
             return .Err("blood map dependency limit reached; graph may be incomplete")
         }
         let report = std.json.decode<LintReport>(lint)?

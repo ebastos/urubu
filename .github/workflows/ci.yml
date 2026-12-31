@@ -28,6 +28,7 @@ jobs:
       - run: bash tests/integration.sh
       - run: bash tests/advanced.sh
       - run: bash tests/authority.sh
+      - run: node tests/blood028.mjs
       - run: bash tests/impact.sh
       - run: bash tests/similar.sh
       - run: node --test tests/evaluation/*.test.mjs

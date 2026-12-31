@@ -1,0 +1,92 @@
+namespace urubu
+
+priv fn decl_match_brace(ts: [SourceToken], open: u64) -> u64 {
+    let depth = 0u64
+    for j in open..ts.len() {
+        let v = ts[j].value
+        if v == "{" { depth += 1 }
+        if v == "}" {
+            depth -= 1
+            if depth == 0 { return j + 1 }
+        }
+    }
+    ts.len()
+}
+
+priv fn decl_depth_step(v: str, depth: u64) -> u64 {
+    if v == "(" || v == "[" || v == "{" { return depth + 1 }
+    if (v == ")" || v == "]" || v == "}") && depth > 0 { return depth - 1 }
+    depth
+}
+
+priv fn decl_header_depth(v: str, depth: u64) -> u64 {
+    if v == "(" || v == "[" || v == "<" { return depth + 1 }
+    if (v == ")" || v == "]" || v == ">") && depth > 0 { return depth - 1 }
+    depth
+}
+
+priv fn decl_find_open_brace(ts: [SourceToken], start: u64, stop: u64) -> Option<u64> {
+    let depth = 0u64
+    for j in start..stop {
+        let v = ts[j].value
+        if depth == 0 && v == "{" { return .Some(j) }
+        if depth == 0 && v == ";" { return .None }
+        depth = decl_header_depth(v, depth)
+    }
+    .None
+}
+
+priv fn decl_read_dotted(ts: [SourceToken], start: u64) -> Option<(str, u64)> {
+    if start >= ts.len() || !ts[start].word { return .None }
+    let name = ts[start].value.clone()
+    let at = start + 1
+    while at + 1 < ts.len() && ts[at].value == "." && ts[at + 1].word {
+        name.push(".")
+        name.push(ts[at + 1].value)
+        at += 2
+    }
+    .Some((move name, at))
+}
+
+priv fn manifest_delimited_end(ts: [SourceToken], open: u64, opening: str, closing: str) -> Option<u64> {
+    if open >= ts.len() || ts[open].value != opening { return .None }
+    let depth: u64 = 0
+    let i = open
+    while i < ts.len() {
+        if ts[i].value == opening { depth += 1 }
+        else if ts[i].value == closing {
+            if depth == 0 { return .None }
+            depth -= 1
+            if depth == 0 { return .Some(i) }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn provider_module(path: str) -> str {
+    let dir = std.path.parent(path) ?? "."
+    if dir.is_empty() { "." } else { dir }
+}
+
+priv fn selectors(csv: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for token in csv.split(",") {
+        let prefix = token.trim()
+        if !prefix.is_empty() { out.push(std.text.ascii_upper_str(prefix)) }
+    }
+    out
+}
+
+fn metadata_rules(rules: Vec<str>) -> bool {
+    if rules.is_empty() { return false }
+    for rule in rules {
+        if rule != "H021" && rule != "H022" && rule != "H024" { return false }
+    }
+    true
+}
+
+fn metadata_selection(opts: Cli) -> bool {
+    if opts.select.is_empty() { return false }
+    metadata_rules(selectors(opts.select))
+}

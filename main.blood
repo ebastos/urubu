@@ -25,10 +25,11 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008-H018 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H024 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
   --read-only-store     Pass --read-only-store to Blood (fail if store is stale)
+  --offline             Freeze Blood inputs and disable toolchain and package downloads
   --save FILE           Save a working-tree review snapshot for verify (review only)
   --limit N             Grouped result bound (0: all); impact/similar (200/100, max 1000)
   --kind KIND           Impact edges: calls, types, traits, impls or all
@@ -85,7 +86,7 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
 }
 
 priv fn indirect_regression(rule: str) -> bool {
-    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H015" || rule == "H016"
+    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H015" || rule == "H016" || rule == "H024"
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
@@ -119,10 +120,10 @@ priv fn cli_collect_compiler(opts: Cli, policy: Policy, comparisons: Vec<str>,
     mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let family = cli_family(opts.command)
-    if comparisons.is_empty() && !opts.read_only_store && (family == "D" || family == "A") {
+    if comparisons.is_empty() && !opts.offline && !opts.read_only_store && (family == "D" || family == "A") {
         return collect_selected(opts.root, policy, family, false, mut raw)
     }
-    let mode = CompilerMode { compare: !comparisons.is_empty(), read_only_store: opts.read_only_store }
+    let mode = CompilerMode { compare: opts.offline || !comparisons.is_empty(), read_only_store: opts.read_only_store }
     collect_selected_mode(opts.root, policy, family, mode, mut raw, mut current_graph)
 }
 
@@ -207,6 +208,9 @@ priv fn cli_analyze_sequential(plan: CliAnalysis, mut raw: Vec<Finding>, mut cur
 
 priv fn cli_analyze(plan: CliAnalysis, mut raw: Vec<Finding>, mut current_graph: CompilerGraph) -> str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.tasks.Tasks } {
+    if metadata_selection(plan.opts) && metadata_rules(plan.comparisons) {
+        return cli_compare_history(plan, mut raw, mut current_graph)
+    }
     if !plan.comparisons.is_empty() && plan.tree != "" && snapshot_oid(plan.tree) &&
         compiler_history_requested(plan.comparisons) {
         if cli_try_compare_parallel(plan, mut raw) is .Some(issue) { return issue }
@@ -345,7 +349,7 @@ priv fn review_at_tree_with(plan: ReviewPlan, move precollected: Option<Collecte
     }
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = if plan.opts.read_only_store {
+    let problem = if metadata_rules(plan.rules) { "" } else if plan.opts.read_only_store {
         let mode = CompilerMode { compare: true, read_only_store: true }
         collect_selected_mode(plan.opts.root, plan.policy, "H", mode, mut raw, mut current_graph)
     } else {
@@ -561,8 +565,19 @@ priv fn cli_run(opts: Cli) -> u8
     cli_scan(opts, config)?
 }
 
+priv fn offline_query(opts: Cli) -> bool {
+    opts.offline && (opts.command == "impact" || opts.command == "similar")
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } {
     let opts = match parse_cli(std.os.args()) { .Ok(v) => v, .Err(e) => return cli_error(e) }
+    if offline_query(opts) {
+        let mode = match resolved_compiler_mode(CompilerMode { compare: true }) {
+            .Ok(m) => m, .Err(e) => return cli_error(e),
+        }
+        opts.offline_binary = mode.executable.clone()
+        opts.offline_path = mode.search_path.clone()
+    }
     try { provide { std.tasks.PoolTasks } { cli_run(opts)? } } catch {
         std.sys.IoError { path, kind } => cli_error("I/O failure: $path ($kind)"),
         std.Malformed { .. } => cli_error("expected UTF-8 input"),

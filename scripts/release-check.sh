@@ -113,12 +113,13 @@ print(f"OK: Urubu {ver}, Blood {blood_ver}, {rule_count} rules consistent across
 PY
 
 echo "==> 3/7 Self-health architecture and effect boundary check"
-./urubu check . --read-only-store --select A001,A004,A005,A006,A008,M004 --fail-on warning
+./urubu check . --read-only-store --select A001,A004,A005,A006,A008,A009,M004 --fail-on warning
 
 echo "==> 4/7 Integration test suites"
 bash tests/integration.sh
 bash tests/advanced.sh
 bash tests/authority.sh
+node tests/blood028.mjs
 bash tests/impact.sh
 bash tests/similar.sh
 

@@ -29,6 +29,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("A006", "Acyclic dependency chain > 6 modules. Review excessive layering.")
     rules.insert("A007", "Isolated module in a multi-module application. Check application wiring.")
     rules.insert("A008", "Forbidden effect or failure requirement. Respect configured effect boundaries.")
+    rules.insert("A009", "Forbidden explicit provider. Move wiring to an allowed module or inject the service.")
     rules.insert("M001", "Possible thin wrapper. Verify that the abstraction adds value. Opt-in.")
     rules.insert("M002", "File length > 500 lines. Split by responsibility. Opt-in; measurement remains in stats.")
     rules.insert("M003", "Module size > 100 definitions. Consider a separate module. Opt-in; measurement remains in stats.")
@@ -38,6 +39,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("M007", "Consecutive commented-out statements. Remove stale code or mark as an example. Opt-in.")
     rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work. Opt-in.")
     rules.insert("M009", "An if contains only another if, without else branches or bindings. Consider combining their conditions.")
+    rules.insert("M010", "Discarded stdout write result before successful CLI exit. Propagate output failures. Opt-in.")
     rules.insert("H001", "Complexity increased by > 3 points in a matched function. Review the added decisions. Requires explicit selection and a revision.")
     rules.insert("H002", "An exact body gained redundant copies at the R001 threshold. Check for shared logic. Requires explicit selection and a revision.")
     rules.insert("H003", "Newly unreachable definition. Check for a lost caller or missing entry point. Requires explicit selection and a revision.")
@@ -48,7 +50,7 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H008", "Production-reachable definition is now reachable only from tests. Check for a removed production caller. Requires explicit selection and a revision.")
     rules.insert("H009", "New function cyclomatic complexity exceeds the configured C001 limit. Skip matched names, same-name moves and ambiguous symbols. Requires explicit selection and a revision.")
     rules.insert("H010", "Identifier-normalized clone group gained redundant copies beyond exact H002 growth. Check for shared logic. Requires explicit selection and a revision.")
-    rules.insert("H011", "Newly introduced forbidden dependency, dependency cycle or forbidden effect requirement. Compare architecture graphs. Requires explicit selection and a revision.")
+    rules.insert("H011", "Newly introduced forbidden dependency, dependency cycle or forbidden effect/provider. Compare architecture graphs. Requires explicit selection and a revision.")
     rules.insert("H012", "Explicitly public function signature changed, including parameter ownership. Requires explicit selection and a revision.")
     rules.insert("H013", "A function needs or fails set widened, including private functions. Requires explicit selection and a revision.")
     rules.insert("H014", "Explicitly public API was removed or made non-public. Requires explicit selection and a revision.")
@@ -56,6 +58,12 @@ pub fn cli_rules() -> Map<str, str> {
     rules.insert("H016", "Previously identical routines now differ but retain substantial common logic. Review intentional divergence. Informational; requires explicit selection and a revision.")
     rules.insert("H017", "Package manifest capabilities were added. Requires explicit selection and a revision.")
     rules.insert("H018", "Dependency or grant authority was added. Requires explicit selection and a revision.")
+    rules.insert("H019", "Public struct or enum contract changed. Check constructors and exhaustive patterns.")
+    rules.insert("H020", "New explicit std.Unsafe provider. Review the enclosing function and scope.")
+    rules.insert("H021", "Blood lint policy weakened. Review new exceptions or disabled checks.")
+    rules.insert("H022", "Native FFI configuration changed. Review archive pins, imports and linker settings.")
+    rules.insert("H023", "Public trait or service contract changed. Review implementations and consumers.")
+    rules.insert("H024", "New conflicting Blood toolchain pins. Align manifest and .blood-version pins. Opt-in.")
     rules
 }
 
@@ -68,7 +76,7 @@ pub fn known_rule(id: str) -> bool {
 pub fn opt_in_rule(id: str) -> bool {
     match id {
         "C008" | "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
-        "H004" | "H006" | "H007" => true,
+        "M010" | "H004" | "H006" | "H007" | "H024" => true,
         _ => false,
     }
 }

@@ -227,7 +227,7 @@ test "contract manifest model: omitted caps is unrestricted, explicit empty is n
 }
 
 test "contract manifest model: malformed lists and duplicate fields are evidence errors" {
-    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs] } trailing"#).is_ok()
+    assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs] } trailing"#).is_err()
     assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs], caps: [.Net] }"#).is_err()
     assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [.Fs }"#).is_err()
     assert contract_manifest_model("package.blood", r#"Package { name: "demo", caps: [Fs] }"#).is_err()

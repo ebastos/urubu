@@ -248,7 +248,7 @@ pub fn compare_staged(root: str, staged_root: str, tree: str, policy: Policy, ru
         .Err(reason) => return reason,
         .Ok(prepared) => prepared,
     }
-    match snapshot_open(root, tree) {
+    match comparison_open(root, tree, rules) {
         .Err(reason) => reason,
         .Ok(previous) => {
             let target = CompareTarget {
@@ -287,7 +287,8 @@ priv fn cli_staged_review_sequential(opts: Cli, policy: Policy, staged_root: str
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let raw: Vec<Finding> = []
     let current_graph = CompilerGraph {}
-    let problem = collect_staged_graph(staged_root, policy, "H", mut raw, mut current_graph)
+    let problem = if metadata_rules(plan.rules) { "" }
+        else { collect_staged_graph(staged_root, policy, "H", mut raw, mut current_graph) }
     current_graph.file_texts = Map.new()
     if problem != "" { return .Err(problem) }
     let compared = compare_staged(opts.root, staged_root, plan.tree, policy, plan.rules, index,
@@ -385,7 +386,9 @@ priv fn cli_staged_open_session(opts: Cli) -> Result<StagedSession, str>
         .Err(e) => return .Err(e),
         .Ok(v) => v,
     }
-    let snap = match staged_open(opts.root, index.files.view_of()) {
+    let opened = if metadata_selection(opts) { metadata_open(opts.root, index.files.view_of()) }
+        else { staged_open(opts.root, index.files.view_of()) }
+    let snap = match opened {
         .Err(e) => return .Err(e),
         .Ok(s) => s,
     }

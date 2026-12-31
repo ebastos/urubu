@@ -131,7 +131,8 @@ priv fn regression_rule(rule: str) -> bool {
     match rule {
         "H001" | "H002" | "H003" |
         "H008" | "H009" | "H010" | "H011" | "H012" | "H013" |
-        "H014" | "H015" | "H016" | "H017" | "H018" => true,
+        "H014" | "H015" | "H016" | "H017" | "H018" |
+        "H019" | "H020" | "H021" | "H022" | "H023" | "H024" => true,
         _ => false,
     }
 }
@@ -407,9 +408,14 @@ priv fn rule_provenance(rule: str) -> Vec<str> {
     if lexical_git_rule(rule) { return ["lexical", "git"] }
     // Rule-specific evidence precedes the compiler-backed historical default.
     if rule == "H011" { return ["compiler", "git", "config"] }
-    if rule == "H015" { return ["lexical", "git", "config"] }
-    if rule == "H017" || rule == "H018" { return ["lexical", "git"] }
-    // H001-H003 and H008-H018 are historical regressions. Future rules in
+    match rule {
+        "H015" | "H021" | "H024" => return ["lexical", "git", "config"],
+        "H019" | "H023" => return ["compiler", "lexical", "git"],
+        "H017" | "H018" | "H020" | "H022" => return ["lexical", "git"],
+        "A009" => return ["lexical", "config"],
+        _ => {},
+    }
+    // H001-H003 and H008-H024 are historical regressions. Future rules in
     // that range must not silently lose Git provenance.
     if rule.starts_with("H") { return ["compiler", "git"] }
     if rule == "A005" || rule == "A008" { return ["compiler", "config"] }
@@ -685,9 +691,9 @@ priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage 
     let tracked_only = report_tracked_only(opts)
     let notes: Vec<str> = []
     if opts.command == "review" && opts.staged {
-        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded. Manifests are excluded only from ordinary lexical indexing; H017/H018 read them directly.")
+        notes.push("Staged review reads the stage-zero Git index; unstaged and untracked files are excluded. Manifests are excluded only from ordinary lexical indexing; H017/H018/H022 read them directly.")
     } else if opts.command == "review" {
-        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded from ordinary lexical indexing. H017/H018 read package and workspace manifests directly.")
+        notes.push("Review includes nonignored untracked Blood sources; ignored, hidden, manifest, build and symlink paths stay excluded from ordinary lexical indexing. H017/H018/H022 read package and workspace manifests directly.")
     } else if tracked_only {
         notes.push("Git scope is limited to tracked paths; untracked files and shallow history may be absent.")
     } else {
@@ -695,10 +701,11 @@ priv fn report_coverage(opts: Cli, git_used: bool, limit: u64) -> GroupCoverage 
     }
     if !git_used { notes.push("Git history was not requested; churn and regression evidence may be absent.") }
     if opts.read_only_store { notes.push("read-only Blood store") }
+    if opts.offline { notes.push("Offline Blood queries: frozen inputs and local toolchain.") }
     if limit > 0 { notes.push("Output is limited to $limit groups; the gate and totals use all findings.") }
     notes.push("Findings are review evidence, not proof that a change is safe.")
     GroupCoverage {
-        compiler: true, lexical: true, git: git_used,
+        compiler: !metadata_selection(opts), lexical: true, git: git_used,
         tracked_only: tracked_only, untracked_included: !tracked_only,
         read_only_store: opts.read_only_store,
         source_exclusions: ["hidden", "package.blood", "workspace.blood", "build", "target", "vendor", "symlinks"],

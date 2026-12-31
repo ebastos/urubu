@@ -1,0 +1,63 @@
+namespace urubu
+
+// Only direct dotted names in provider-list position, never references
+// inside provider arguments, comments or the provided block.
+priv fn provider_list(path: str, owner: str, ts: [SourceToken], open: u64, mut out: Vec<Finding>) {
+    let i = open + 1
+    while i < ts.len() && ts[i].value != "}" {
+        if ts[i].value == "," { i += 1; continue }
+        let (name, next) = decl_read_dotted(ts, i) ?? break
+        out.push(Finding { rule: "A009", path: path.clone(), symbol: owner.clone(),
+            line: ts[i].line, column: ts[i].column, severity: "warning", message: name,
+            actual: 1, limit: 0 })
+        i = next
+        if i < ts.len() && ts[i].value == "(" {
+            let close = manifest_delimited_end(ts, i, "(", ")") ?? break
+            i = close + 1
+        }
+    }
+}
+
+fn provider_sites(path: str, ts: Vec<SourceToken>, mut out: Vec<Finding>) {
+    let owner = ""
+    for i in 0..ts.len() {
+        if ts[i].value == "fn" && i + 1 < ts.len() {
+            if decl_read_dotted(ts.view_of(), i + 1) is .Some(pair) { owner = pair.0.clone() }
+        }
+        if ts[i].value == "test" && i + 1 < ts.len() { owner = ts[i + 1].value.clone() }
+        if ts[i].value == "provide" && i + 1 < ts.len() && ts[i + 1].value == "{" {
+            provider_list(path, owner, ts.view_of(), i + 1, mut out)
+        }
+    }
+}
+
+priv fn success_exit(ts: Vec<SourceToken>, start: u64, end: u64) -> bool {
+    let at = start
+    if at < end && ts[at].value == ";" { at += 1 }
+    let explicit = at < end && ts[at].value == "return"
+    if explicit { at += 1 }
+    if at >= end { return false }
+    match ts[at].value {
+        "0" | "0u8" | "0i32" => ts[at + 1].value == "}" || (explicit && ts[at + 1].value == ";"),
+        _ => false,
+    }
+}
+
+// Narrow CLI idiom: the discarded try must be immediately followed by
+// a literal successful exit, not a catch, propagation or a helper call.
+fn cli_output_loss(path: str, h: SourceHeader, end: u64, ts: Vec<SourceToken>, mut out: Vec<Finding>) {
+    if h.name != "main" { return }
+    let prefix: Vec<str> = ["let", "_", "=", "try", "std", ".", "sys", ".", "Stdio", ".", "write_out", "("]
+    for i in h.open + 1..end {
+        if i + prefix.len() >= end || ts[i].value != "let" { continue }
+        let matched = for j in 0..prefix.len() {
+            if ts[i + j].value != prefix[j] { break false }
+        } else { true }
+        if !matched { continue }
+        let close = manifest_delimited_end(ts.view_of(), i + prefix.len() - 1, "(", ")") ?? continue
+        if !success_exit(ts, close + 1, end) { continue }
+        out.push(Finding { rule: "M010", path: path.clone(), symbol: h.name.clone(), line: ts[i].line,
+            column: ts[i].column, severity: "info", actual: 1, limit: 0,
+            message: "Discarded stdout write result before success; handle non-BrokenPipe failures." })
+    }
+}

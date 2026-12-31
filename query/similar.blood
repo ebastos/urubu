@@ -423,7 +423,7 @@ fn similar_render_human(report: SimilarReport) -> str {
 
 fn similar_content(opts: Cli, policy: Policy) -> Result<str, str> needs { std.sys.Fs, std.sys.Process } {
     let changed: Set<str> = if opts.revision == "" { Set.new() } else { similar_changed_paths(opts.root, opts.revision)? }
-    let defs = similar_compiler_definitions(opts.root, CompilerMode { read_only_store: opts.read_only_store })?
+    let defs = similar_compiler_definitions(opts.root, query_mode(opts))?
     let inv = similar_source_inventory(opts.root, policy, changed)?
     let compiler = similar_compiler_index(inv, defs)
     similar_attach_compiler(mut inv, compiler)

@@ -138,7 +138,7 @@ struct ImpactState {
     depth: u64 = 0,
     max_depth: u64 = 0,
     truncated: bool = false,
-    read_only_store: bool = false,
+    mode: CompilerMode = CompilerMode {},
     first_edges: str = "calls",
 }
 
@@ -629,7 +629,7 @@ fn impact_effective_limit(requested: u64) -> u64 {
 priv fn impact_walk_batch(root: str, graph: ImpactGraph, idx: ImpactIndex, mut st: ImpactState,
     batch: [ImpactQuery], mut next: Vec<ImpactQuery>) -> Result<(), str> needs { std.sys.Process } {
     let edges = if batch.is_empty() { return .Ok(()) } else { batch[0].edges.clone() }
-    let reports = match impact_query(root, batch, edges, CompilerMode { read_only_store: st.read_only_store }) {
+    let reports = match impact_query(root, batch, edges, st.mode) {
         .Err(e) => return .Err(e),
         .Ok(v) => v,
     }
@@ -720,7 +720,7 @@ priv fn impact_build(root: str, opts: Cli, graph: ImpactGraph, entries: [str],
     let state = ImpactState {
         limit: impact_effective_limit(opts.limit),
         depth: 1,
-        read_only_store: opts.read_only_store,
+        mode: query_mode(opts),
         first_edges: first_edges,
     }
     if !target.module.is_empty() { state.modules.insert(target.module.clone()) }
@@ -782,7 +782,7 @@ priv fn impact_check_read_only_store(root: str, mode: CompilerMode) -> str needs
 }
 
 fn impact_inputs(opts: Cli) -> Result<ImpactInputs, str> needs { std.sys.Fs, std.sys.Process } {
-    let mode = CompilerMode { read_only_store: opts.read_only_store }
+    let mode = query_mode(opts)
     let store_issue = impact_check_read_only_store(opts.root, mode)
     if !store_issue.is_empty() { return .Err(store_issue) }
     let graph = match impact_outline(opts.root, mode) {

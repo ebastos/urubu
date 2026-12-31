@@ -1,6 +1,6 @@
 namespace urubu
 
-const EMPTY_MAP_REPORT: str = "{\"outline\":[],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+const EMPTY_MAP_REPORT: str = "{\"outline\":[],\"cycles\":[],\"skipped\":0,\"deps\":[],\"deps_total\":0}"
 const EMPTY_LINT_REPORT: str = "{\"schema_version\":1,\"dead\":{\"dead_count\":0,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}"
 
 test "compiler: malformed, partial and skipped reports never pass cleanly" {
@@ -10,10 +10,14 @@ test "compiler: malformed, partial and skipped reports never pass cleanly" {
         assert decode_reports_graph(".", EMPTY_MAP_REPORT, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
         assert decode_reports_graph(".", "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
         assert decode_reports_graph(".", EMPTY_MAP_REPORT, "not json", CompilerMode {}, mut out, mut evidence) != ""
-        assert decode_reports_graph(".", "{\"outline\":[],\"cycles\":[],\"skipped\":1,\"deps\":[]}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
+        assert decode_reports_graph(".", "{\"outline\":[],\"cycles\":[],\"skipped\":1,\"deps\":[],\"deps_total\":0}", EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
         assert decode_reports_graph(".", EMPTY_MAP_REPORT, "{\"schema_version\":1,\"dead\":{\"dead_count\":1,\"test_only_count\":0,\"dead\":[],\"test_only\":[]}}", CompilerMode {}, mut out, mut evidence) != ""
         let complete_deps = "{\"outline\":[],\"cycles\":[],\"skipped\":0,\"deps\":[{\"from\":\"a\",\"to\":\"b\",\"count\":0}],\"deps_total\":1}"
         assert decode_reports_graph(".", complete_deps, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
+        let missing = complete_deps.replace(",\"deps_total\":1", "")
+        let inconsistent = complete_deps.replace("\"deps_total\":1", "\"deps_total\":0")
+        assert decode_reports_graph(".", missing, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
+        assert decode_reports_graph(".", inconsistent, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) != ""
         let truncated_deps = complete_deps.replace("\"deps_total\":1", "\"deps_total\":2")
         assert decode_reports_graph(".", truncated_deps, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence).contains("dependency limit")
         assert out.len() == 0
@@ -30,7 +34,7 @@ test "compiler: legacy previous collection fails closed without compiler evidenc
 
 test "compiler: validated outline definitions are retained for comparisons" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
-        let graph = "{\"outline\":[{\"name\":\"demo.f\",\"file\":\"a.blood\",\"module\":\"demo\",\"kind\":\"fn\",\"sig\":\"pub fn f()\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[]}"
+        let graph = "{\"outline\":[{\"name\":\"demo.f\",\"file\":\"a.blood\",\"module\":\"demo\",\"kind\":\"fn\",\"sig\":\"pub fn f()\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":0,\"wrapper\":false}],\"cycles\":[],\"skipped\":0,\"deps\":[],\"deps_total\":0}"
         let out: Vec<Finding> = []
         let evidence = CompilerGraph {}
         assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
@@ -45,7 +49,7 @@ test "compiler: validated outline definitions are retained for comparisons" {
 
 test "compiler: cycles, measured definitions and single-callee wrappers" {
     provide { std.sys.MemFs, std.sys.Process.Test } {
-        let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[]}"
+        let graph = "{\"outline\":[{\"name\":\"sample.calc\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":11,\"exprs\":101,\"callers\":26,\"callees\":16,\"wrapper\":false},{\"name\":\"sample.wrap\",\"file\":\"sample.blood\",\"module\":\".\",\"kind\":\"fn\",\"sig\":\"fn item()\",\"cc\":10,\"exprs\":2,\"callers\":1,\"callees\":1,\"wrapper\":true}],\"cycles\":[[\"src/a\",\"src/b\"]],\"skipped\":0,\"deps\":[],\"deps_total\":0}"
         let out: Vec<Finding> = []
         let evidence = CompilerGraph {}
         assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""

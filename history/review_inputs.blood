@@ -1,0 +1,195 @@
+namespace urubu
+
+@derive(std.Json)
+struct LintPolicy {
+    @std.Json(default: true) allow: Vec<str>
+    @std.Json(default: true) affine: Vec<str>
+    @std.Json(default: true) lexicon: bool
+    @std.Json(default: true) cache_keys: bool
+    @std.Json(default: true) blood_repo: bool
+}
+
+fn input_change(rule: str, path: str, detail: (str, str)) -> Finding {
+    let (symbol, message) = detail
+    Finding { rule: rule.clone(), path: path.clone(), line: 0, column: 0, symbol: symbol.clone(),
+        message: message.clone(), severity: if rule == "H024" { "info" } else { "warning" }, actual: 1, limit: 0 }
+}
+
+priv fn lint_exceptions(path: str, key: str, old: Vec<str>, now: Vec<str>, mut out: Vec<Finding>) {
+    let known = Set.new<str>()
+    for s in old { let _ = known.insert(s.clone()) }
+    for s in now {
+        if known.insert(s.clone()) { out.push(input_change("H021", path, ("$key $s", "Added Blood lint exemption: $key $s"))) }
+    }
+}
+
+fn lint_delta(path: str, old: LintPolicy, now: LintPolicy, mut out: Vec<Finding>) {
+    lint_exceptions(path, "allow", old.allow, now.allow, mut out)
+    lint_exceptions(path, "affine", old.affine, now.affine, mut out)
+    if old.lexicon && !now.lexicon { out.push(input_change("H021", path, ("lexicon", "Disabled Blood lexicon checks"))) }
+    if old.cache_keys && !now.cache_keys { out.push(input_change("H021", path, ("cache_keys", "Disabled compiler cache key checks"))) }
+    if old.blood_repo && !now.blood_repo { out.push(input_change("H021", path, ("blood_repo", "Disabled Blood repository checks"))) }
+}
+
+// Check each path component before reading an optional live input. An absent
+// file has defaults; an unreadable or non-regular one is not an empty policy.
+fn optional_input(root: str, path: str, fallback: str) -> Result<str, str> needs { std.sys.Fs } {
+    if !snapshot_path(path) { return .Err("invalid review path: $path") }
+    let parts = path.split("/")
+    let dir = root.clone()
+    for i in 0..parts.len() {
+        let entries = std.sys.Fs.list(dir) ?? return .Err("cannot inspect $dir")
+        let found = for e in entries {
+            if e.name != parts[i] { continue }
+            if i + 1 == parts.len() {
+                if !(e.kind is .File) { return .Err("not a regular review input: $path") }
+            } else if !(e.kind is .Dir) { return .Err("invalid review directory: $path") }
+            break true
+        } else { false }
+        if !found { return .Ok(fallback.clone()) }
+        dir = std.path.join(dir, parts[i])
+    }
+    policy_history_read(dir, path)
+}
+
+priv fn lint_input(root: str, path: str) -> Result<LintPolicy, str> needs { std.sys.Fs } {
+    let text = optional_input(root, path, "{}")?
+    let doc = std.json.decode<LintPolicy>(text) ?? return .Err("invalid Blood lint policy: $path")
+    .Ok(move doc)
+}
+
+priv fn review_lint(target: CompareTarget, mut out: Vec<Finding>) -> Result<(), str> needs { std.sys.Fs } {
+    let paths = Set.new<str>()
+    let _ = paths.insert("blood-lint.json")
+    for file in target.scope.tracked.items_view() {
+        if file.ends_with("/package.blood") {
+            let dir = std.path.parent(file) ?? continue
+            let _ = paths.insert("$dir/blood-lint.json")
+        }
+    }
+    let ordered = paths.items_view().to_vec()
+    ordered.sort()
+    for path in ordered {
+        let old = lint_input(target.previous_root, path)?
+        let now = lint_input(target.root, path)?
+        lint_delta(path, old, now, mut out)
+    }
+    .Ok(())
+}
+
+priv fn native_field_valid(ts: [SourceToken], i: u64, close: u64, fields: Map<str, str>) -> bool {
+    ts[i].word && i + 2 < close && ts[i + 1].value == ":" && !fields.contains(ts[i].value)
+}
+
+priv fn native_value(ts: [SourceToken], at: u64, stop: u64, key: str) -> Result<str, str> {
+    let value = ""
+    let stack: Vec<str> = []
+    for j in at..stop {
+        let v = ts[j].value
+        match v {
+            "[" => stack.push("]"),
+            "{" => stack.push("}"),
+            "(" => stack.push(")"),
+            "]" | "}" | ")" => if (try stack.pop()).ok() != .Some(v.clone()) { return .Err("unbalanced Ffi.$key") },
+            _ => {},
+        }
+        if v != "," { value.push("${v.len()}:$v") }
+    }
+    if !stack.is_empty() || value.is_empty() { return .Err("invalid Ffi.$key") }
+    .Ok(move value)
+}
+
+fn native_config(ts: [SourceToken], colon: u64, end: u64, path: str,
+    mut fields: Map<str, str>) -> Result<u64, str> {
+    if colon + 2 >= end || ts[colon + 1].value != "Ffi" { return .Err("expected Ffi in $path") }
+    let close = manifest_delimited_end(ts, colon + 2, "{", "}") ?? return .Err("invalid Ffi in $path")
+    if close >= end { return .Err("unterminated Ffi in $path") }
+    let i = colon + 3
+    while i < close {
+        if ts[i].value == "," { i += 1; continue }
+        let key = ts[i].value
+        if !native_field_valid(ts, i, close, fields) {
+            return .Err("invalid or duplicate Ffi field in $path")
+        }
+        let next = native_end(ts, i + 1, close, path, key)?
+        let value = native_value(ts, i + 2, next, key)?
+        fields.insert(key.clone(), move value)
+        i = next
+    }
+    .Ok(close + 1)
+}
+
+priv fn native_end(ts: [SourceToken], colon: u64, close: u64, path: str, key: str) -> Result<u64, str> {
+    if key == "symbols" {
+        let (_, next) = manifest_string_list(ts, colon, path)?
+        if next > close { return .Err("unterminated Ffi.symbols in $path") }
+        return .Ok(next)
+    }
+    if key == "archives" && ts[colon + 1].value != "[" { return .Err("expected Ffi.archives list in $path") }
+    manifest_model_skip(ts, colon, close, path)
+}
+
+fn native_delta(path: str, old: ManifestModel, now: ManifestModel, mut out: Vec<Finding>) {
+    let fields = old.native.keys_view().to_vec()
+    for key in now.native.keys_view() { if !old.native.contains(key) { fields.push(key.clone()) } }
+    fields.sort()
+    for key in fields {
+        if old.native.lookup(key) == now.native.lookup(key) { continue }
+        let verb = if !old.native.contains(key) { "Added" } else if !now.native.contains(key) { "Removed" } else { "Changed" }
+        out.push(input_change("H022", path, ("ffi.$key", "$verb Ffi.$key; review native inputs and target compatibility.")))
+    }
+}
+
+priv fn input_manifest(root: str, path: str, optional: bool) -> Result<ManifestModel, str> needs { std.sys.Fs } {
+    let text = optional_input(root, path, "\0")?
+    if optional && text == "\0" { return .Ok(ManifestModel {}) }
+    contract_manifest_model(path, text)
+}
+
+priv fn pin_conflict(root: str, paths: Vec<str>, mut pins: Map<str, str>) -> Result<(), str> needs { std.sys.Fs } {
+    let version = optional_input(root, ".blood-version", "")?.trim()
+    let expected = if version.is_empty() { pins.lookup("workspace.blood") ?? "" } else { version.clone() }
+    for path in paths {
+        let value = pins.lookup(path) ?? continue
+        if value.is_empty() { continue }
+        if expected.is_empty() { expected = value.clone() }
+        if expected == value { let _ = pins.remove(path) }
+        else { pins.insert(path.clone(), "$expected vs $value") }
+    }
+    .Ok(())
+}
+
+priv fn manifest_inputs(target: CompareTarget, mut out: Vec<Finding>) -> Result<(), str> needs { std.sys.Fs } {
+    let paths = contract_manifest_paths(target.scope, target.policy, true)
+    let before = Map.new<str, str>()
+    let after = Map.new<str, str>()
+    for path in paths {
+        let prior = contract_previous_path(target.scope, path)?
+        let old = input_manifest(target.previous_root, prior, true)?
+        let now = input_manifest(target.root, path, false)?
+        if target.rules.contains("H022") { native_delta(path, old, now, mut out) }
+        before.insert(path.clone(), old.toolchain.clone())
+        after.insert(path.clone(), now.toolchain.clone())
+    }
+    if target.rules.contains("H024") {
+        pin_conflict(target.previous_root, paths, mut before)?
+        pin_conflict(target.root, paths, mut after)?
+        for path in paths {
+            let conflict = after.lookup(path) ?? continue
+            if conflict != "" && before.lookup(path) != .Some(conflict.clone()) {
+                out.push(input_change("H024", path, ("toolchain", "Conflicting Blood toolchain pins: $conflict")))
+            }
+        }
+    }
+    .Ok(())
+}
+
+fn review_inputs(target: CompareTarget, mut out: Vec<Finding>) -> str needs { std.sys.Fs } {
+    if target.rules.contains("H021") {
+        if review_lint(target, mut out) is .Err(e) { return e }
+    }
+    if target.rules.contains("H022") || target.rules.contains("H024") {
+        if manifest_inputs(target, mut out) is .Err(e) { return e }
+    }
+    provider_history(target, mut out)
+}
