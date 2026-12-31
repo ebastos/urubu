@@ -4,7 +4,7 @@
 #   curl -fsSL https://urubu.f-3.xyz/install.sh | sh
 #
 # Environment:
-#   URUBU_VERSION      version to install (e.g. 0.5.1 or v0.5.1); default: latest
+#   URUBU_VERSION      version to install (e.g. 0.6.0 or v0.6.0); default: latest
 #   URUBU_INSTALL_DIR  install directory; default: $HOME/.local/bin
 #
 # Supported: linux-x86_64, linux-arm64, macos-arm64, windows-x86_64 (Git Bash/MSYS2/Cygwin).

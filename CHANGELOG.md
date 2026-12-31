@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-31
+
 ### Review and analysis
 - Expand the catalogue from 54 to 62 checks. Existing rule IDs and report schema versions are unchanged.
 - Add H019 for public struct and enum changes, H020 for explicit unsafe providers, H021 for Blood lint policy relaxation, H022 for native FFI changes and H023 for trait and service contracts.
