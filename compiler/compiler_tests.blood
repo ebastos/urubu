@@ -446,12 +446,19 @@ test "compiler: guarded pin reads reject symlinks and invalid UTF-8 without leak
         std.sys.arg(mut cmd, "$root/.blood-version")
         let out = std.sys.Process.run_status(cmd)?
         assert out.status is .Code { code: 0 }
-        assert pinned_blood_version(root) == ""
-        let findings: Vec<Finding> = []
-        let evidence = CompilerGraph {}
-        let linked = decode_reports_graph(root, "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut findings, mut evidence)
-        assert linked == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
-        assert !linked.contains("LEAK")
+        // Unprivileged Windows shells fall back from symlinks to copying;
+        // only assert the no-follow refusal when a real symlink was created.
+        let linked_kind = for entry in std.sys.Fs.list(root)? {
+            if entry.name == ".blood-version" { break entry.kind }
+        } else { std.sys.FileKind.Other }
+        if linked_kind is .Symlink {
+            assert pinned_blood_version(root) == ""
+            let findings: Vec<Finding> = []
+            let evidence = CompilerGraph {}
+            let linked = decode_reports_graph(root, "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut findings, mut evidence)
+            assert linked == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+            assert !linked.contains("LEAK")
+        }
 
         std.sys.Fs.make_dir_all("$root/utf8")?
         std.sys.Fs.write("$root/utf8/.blood-version", [76u8, 69u8, 65u8, 75u8, 255u8, 254u8])?
