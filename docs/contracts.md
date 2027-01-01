@@ -128,7 +128,7 @@ of being ignored.
 
 ### Preconditions and postconditions
 
-Blood 0.0.28 emits `requires` and `ensures` in compiler signatures, and H012
+Blood 0.0.30 emits `requires` and `ensures` in compiler signatures, and H012
 includes both in the canonical signature comparison. H012 reports a changed
 postcondition but does not attempt to prove logical weakening or strengthening.
 

@@ -5,4 +5,5 @@ Package {
     entry: "urubu.main"
     caps: [.Fs, .Process, .Stdio, .Env, .Scheduler]
     test_caps: [.Fs, .Process, .Stdio, .Env, .Scheduler]
+    toolchain: "0.0.30"
 }

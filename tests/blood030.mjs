@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const root = mkdtempSync(join(tmpdir(), 'urubu-028-'));
+const root = mkdtempSync(join(tmpdir(), 'urubu-030-'));
 const bin = join(root, 'urubu');
 const write = (name, text) => writeFileSync(join(root, name), text);
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -82,14 +82,14 @@ exec ${quote(real)} "$@"
     assert.match(calls, /--frozen map /);
     assert.match(calls, /--frozen lint --dead/);
     assert.doesNotMatch(calls, /\b(build|run|test)\b(?!\s+--all)/);
-    write('package.blood',pkg.replace('name:', 'toolchain: "0.0.28", name:').replace('"getpid"', '"getpid","getuid"'));
+    write('package.blood',pkg.replace('name:', 'toolchain: "0.0.30", name:').replace('"getpid"', '"getpid","getuid"'));
     write('.blood-version','0.0.27\n');
     git('add','package.blood','.blood-version');
     findings(['H021','H022','H024'],'review','--select','H021,H022,H024');
     assert.equal(run(1, 'review', '--select','H021,H022,H024','--format','json-v2').coverage.compiler,false);
     findings(['H022','H024'],'review','--staged','--select','H022,H024');
     findings(['H022','H024'],'diff','HEAD','--select','H022,H024');
-    write('.blood-version','0.0.28\n');
+    write('.blood-version','0.0.30\n');
     findings([], 'review','--select','H024');
     rmSync(join(root,'blood-lint.json'));
     findings(['H021'], 'review', '--select','H021');
@@ -106,7 +106,7 @@ exec ${quote(real)} "$@"
     write('package.blood','Package { name: "demo", ffi: Ffi { symbols: [ } }');
     run(2,'review','--select','H022','--format','json');
     assert.equal(readFileSync(log,'utf8'), calls);
-    console.log('Blood 0.0.28 review checks passed');
+    console.log('Blood 0.0.30 review checks passed');
 } finally {
     rmSync(root, { recursive: true, force: true });
 }

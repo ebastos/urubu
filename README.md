@@ -8,7 +8,7 @@ Git analysis. It never runs the target application or its tests. The Blood
 toolchain can update its own project store during a scan. Pass
 `--read-only-store` on scan and query commands to forward Blood's
 `--read-only-store` flag and fail closed if the store is missing or stale.
-Store protection is not an offline guarantee. Blood 0.0.28 can still fetch
+Store protection is not an offline guarantee. Blood 0.0.30 can still fetch
 native archives during a build or test. Urubu runs neither on scanned code.
 Use `--offline` to run Blood queries with `--frozen`, `BLOOD_OFFLINE=1` and
 the local toolchain, without automatic toolchain switching. Combine the two
@@ -56,7 +56,7 @@ directory. Urubu still needs Blood on PATH. Release archives are also on
 
 ## Build and run
 
-Use Blood **0.0.28** on PATH. Git is needed for history and diff commands.
+Use Blood **0.0.30** on PATH. Git is needed for history and diff commands.
 Use Git 2.45 or newer for historical comparisons and the development tests.
 There are no other runtime dependencies. From this repository:
 

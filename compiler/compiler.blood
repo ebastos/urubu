@@ -270,7 +270,7 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
         }
         .Ok((move outline, move dead))
     } catch {
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.28 map and lint --dead reports"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"),
     }
 }
 

@@ -119,7 +119,7 @@ echo "==> 4/7 Integration test suites"
 bash tests/integration.sh
 bash tests/advanced.sh
 bash tests/authority.sh
-node tests/blood028.mjs
+node tests/blood030.mjs
 bash tests/impact.sh
 bash tests/similar.sh
 

@@ -10,14 +10,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.28
+      - name: Install Blood 0.0.30
         run: |
           mkdir "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP/blood"
-          archive=blood-0.0.28-linux-x86_64.tar.gz
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive"
-          # anomalyco/blood v0.0.28 SHA256SUMS.txt, linux-x86_64
-          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $archive" | sha256sum -c -
+          archive=blood-0.0.30-linux-x86_64.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.30/$archive"
+          # anomalyco/blood v0.0.30 SHA256SUMS.txt, linux-x86_64
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $archive" | sha256sum -c -
           tar -xzf "$archive"
           chmod +x blood
           echo "$PWD" >> "$GITHUB_PATH"
@@ -28,7 +28,7 @@ jobs:
       - run: bash tests/integration.sh
       - run: bash tests/advanced.sh
       - run: bash tests/authority.sh
-      - run: node tests/blood028.mjs
+      - run: node tests/blood030.mjs
       - run: bash tests/impact.sh
       - run: bash tests/similar.sh
       - run: node --test tests/evaluation/*.test.mjs
