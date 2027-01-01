@@ -4,6 +4,8 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+## v0.7.0 — 2027-01-01
+
 - Compiler JSON-shape error messages now include the detected project Blood pin when it is a valid version string, making shape mismatches after toolchain upgrades easier to diagnose.
 - Add opt-in M011: modules whose definitions are mostly thin wrappers (replaces the removed blood map --smells wrapper-ratio signal).
 - H018 now reports Grant via-chain reroutes (Blood 0.0.29 grant semantics), even when target and authority are unchanged.
