@@ -23,6 +23,48 @@ test "H019: defaulted additions and default changes are advisory; required field
     assert shape_delta(a, b).0 == "warning"
 }
 
+test "H019/H023: sealing a public declaration is a contract change" {
+    let old = example_shape("pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    let now = example_shape("@sealed pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    assert shape_delta(old, now).0 == "warning" && shape_delta(old, now).1.contains("sealed")
+    let same = example_shape("@sealed pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    assert shape_delta(now, same).1 == ""
+    assert shape_delta(old, old).1 == ""
+    assert shape_delta(now, old).0 == "warning" && shape_delta(now, old).1.contains("no longer sealed")
+    let derived = example_shape("@derive(std.Json) pub struct Item { pub x: u64 }")
+    let bare = example_shape("pub struct Item { pub x: u64 }")
+    assert shape_delta(derived, bare).1 == "" && shape_delta(bare, derived).1 == ""
+    let both = example_shape("@derive(std.Json) @sealed pub struct Item { pub x: u64 }")
+    assert shape_delta(bare, both).0 == "warning" && shape_delta(bare, both).1.contains("sealed")
+    // Boundary: qualified attributes are not the bare sealed attribute.
+    let qualified = example_shape("@pkg.sealed pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    assert shape_delta(old, qualified).1 == "" && shape_delta(qualified, now).1.contains("sealed")
+    // Boundary: attributes before sealed and argument groups do not stop the walk.
+    let front = example_shape("@sealed @derive(std.Json) pub struct Item { pub x: u64 }")
+    assert shape_delta(bare, front).0 == "warning" && shape_delta(bare, front).1.contains("sealed")
+    // Boundary: raw identifier spelling is equivalent to plain `sealed`.
+    let escaped = example_shape("@r#sealed pub trait Item { fn id(x: Self) -> u64 { 1 } }")
+    assert shape_delta(now, escaped).1 == "" && shape_delta(escaped, now).1 == ""
+    assert shape_delta(old, escaped).0 == "warning" && shape_delta(old, escaped).1.contains("sealed")
+    // Boundary: a preceding sealed declaration does not leak into the next one.
+    let shapes = Map.new<str, ApiShape>()
+    let source = "namespace sample\n@sealed pub struct First { pub a: u64 }\npub struct Second { pub b: u64 }"
+    assert shape_scan(source_scan(source).tokens, mut shapes) == ""
+    let .Some(first) = shapes.lookup("sample.First") else { assert false; return }
+    let .Some(second) = shapes.lookup("sample.Second") else { assert false; return }
+    assert first.sealed && !second.sealed
+    // Boundary: the `linear` modifier sits between the attribute run and keyword.
+    let linear = example_shape("linear struct Item { pub x: u64 }")
+    let sealed_linear = example_shape("@sealed linear struct Item { pub x: u64 }")
+    assert !linear.sealed && sealed_linear.sealed
+    assert shape_delta(linear, sealed_linear).0 == "warning" && shape_delta(linear, sealed_linear).1.contains("sealed")
+    // Boundary: a dotted run at the start of the token stream does not underflow.
+    let raw = Map.new<str, ApiShape>()
+    assert shape_scan(source_scan("a.b struct Item { pub x: u64 }").tokens, mut raw) == ""
+    let .Some(guard) = raw.lookup("Item") else { assert false; return }
+    assert !guard.sealed
+}
+
 test "H023: distinguish contract changes from default method implementation edits and effect identifiers" {
     let a = example_shape("fn foo(effect: str) {} pub trait Item { fn id(x: Self) -> u64 { 1 } }")
     let b = example_shape("pub trait Item { fn id(x: Self) -> u64 { 2 } }")

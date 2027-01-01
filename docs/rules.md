@@ -144,11 +144,11 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
 | H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated (H018). |
 | H018 | Effective dependency or grant authority grew. | `Dep.caps` omitted/empty grants none; test authority is `deps` union `test_deps`. Tracks `allow_ffi` and `allow_callbacks` on dependencies and root grants. Removing, narrowing, reordering, source/via-only changes and `Ffi` declarations are not findings. |
-| H019 | Public struct or enum contract changed. | Default-only edits and defaulted additions are informational. Other changes warn. |
+| H019 | Public struct or enum contract changed. | Default-only edits and defaulted additions are informational. Other changes warn. Adding or removing @sealed warns. |
 | H020 | New explicit std.Unsafe provider. | Compare counts per enclosing name and file, following Git renames. H011 takes precedence for forbidden sites. |
 | H021 | Blood lint policy weakened. | New allow or affine exceptions, or a disabled lexicon, cache_keys or blood_repo flag. |
 | H022 | Native configuration changed. | Compare Ffi fields, including archives, symbols and linker configuration. No downloads. |
-| H023 | Public trait or service contract changed. | Compare operation declarations without default implementation bodies. |
+| H023 | Public trait or service contract changed. | Compare operation declarations without default implementation bodies. Adding or removing @sealed warns. |
 | H024 | Conflicting toolchain pins introduced. | Opt-in. Compare manifests and root .blood-version, not CI files. |
 | H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions, boundaries and effect boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |

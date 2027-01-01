@@ -5,6 +5,7 @@ struct ApiShape {
     header: str = ""
     members: Map<str, str> = Map.new()
     defaults: Map<str, str> = Map.new()
+    sealed: bool = false
 }
 
 priv fn shape_kind(kind: str) -> str {
@@ -81,8 +82,63 @@ priv fn shape_full_name(ns: str, name: str) -> str {
     if ns.is_empty() || name.starts_with("$ns.") { name.clone() } else { "$ns.$name" }
 }
 
-priv fn shape_fill(ts: Vec<SourceToken>, kind: str, next: u64, open: u64, end: u64, line: u64) -> ApiShape {
-    let shape = ApiShape { line: line, header: exact_body_key(ts, next, open) }
+// Index of the `(` matching the `)` at `close`, scanning backwards.
+priv fn shape_open_paren(ts: Vec<SourceToken>, close: u64) -> Option<u64> {
+    let depth = 1u64
+    let j = close
+    while j > 0 {
+        j -= 1
+        if ts[j].value == ")" { depth += 1 }
+        if ts[j].value == "(" {
+            depth -= 1
+            if depth == 0 { return .Some(j) }
+        }
+    }
+    .None
+}
+
+// A dotted attribute name ends just before `end` and is directly preceded
+// by `@`. Return the `@` index and one past the last name token.
+priv fn shape_attr_head(ts: Vec<SourceToken>, end: u64) -> Option<(u64, u64)> {
+    if end < 2 || !ts[end - 1].word { return .None }
+    let name_start = end - 1
+    while name_start >= 2 && ts[name_start - 1].value == "." && ts[name_start - 2].word {
+        name_start -= 2
+    }
+    if name_start == 0 { return .None }
+    if ts[name_start - 1].value != "@" { return .None }
+    .Some((name_start - 1, end))
+}
+
+// Raw identifiers spell `sealed` as `r#sealed`; compare normalized names so
+// both spellings identify the same attribute.
+priv fn shape_attr_ident(v: str) -> str {
+    if v.starts_with("r#") && v.len() > 2 { v[2..v.len()].clone() } else { v.clone() }
+}
+
+// Walk backwards from the declaration keyword over the contiguous
+// attribute and visibility run: `pub`/`priv`/`linear` words, `@` followed by
+// a dotted name and a balanced `(...)` argument group. Anything else (`}`,
+// `;`, start of file) ends the walk. True when one attribute is exactly
+// `sealed` (or its raw identifier `r#sealed`); every other attribute is
+// ignored.
+priv fn shape_sealed(ts: Vec<SourceToken>, keyword: u64) -> bool {
+    let at = keyword
+    let sealed = false
+    while at > 0 {
+        let v = ts[at - 1].value
+        if v == "pub" || v == "priv" || v == "linear" { at -= 1; continue }
+        let name_end = if v == ")" { shape_open_paren(ts, at - 1) ?? break } else { at }
+        let head = shape_attr_head(ts, name_end) ?? break
+        if head.1 - head.0 == 2 && shape_attr_ident(ts[head.0 + 1].value) == "sealed" { sealed = true }
+        at = head.0
+    }
+    sealed
+}
+
+priv fn shape_fill(ts: Vec<SourceToken>, kind: str, next: u64, open: u64, end: u64, line: u64,
+    sealed: bool) -> ApiShape {
+    let shape = ApiShape { line: line, header: exact_body_key(ts, next, open), sealed: sealed }
     if kind == "struct" { shape_fields(ts, open + 1, end, mut shape) }
     else { shape.header.push(shape_operations(ts, open + 1, end, kind)) }
     shape
@@ -93,7 +149,8 @@ priv fn shape_decl(ts: Vec<SourceToken>, i: u64, ns: str, mut shapes: Map<str, A
     let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return .Err("missing $kind name")
     let open = decl_find_open_brace(ts.view_of(), next, ts.len()) ?? return .Err("missing body for $name")
     let end = manifest_delimited_end(ts.view_of(), open, "{", "}") ?? return .Err("unclosed $name")
-    shapes.insert(shape_full_name(ns, name), shape_fill(ts, kind, next, open, end, ts[i].line))
+    let sealed = shape_sealed(ts, i)
+    shapes.insert(shape_full_name(ns, name), shape_fill(ts, kind, next, open, end, ts[i].line, sealed))
     .Ok(end + 1)
 }
 
@@ -154,10 +211,16 @@ priv fn shape_existing(old: ApiShape, now: ApiShape, mut warnings: Vec<str>, mut
     }
 }
 
+priv fn shape_sealing(old: ApiShape, now: ApiShape, mut warnings: Vec<str>) {
+    if now.sealed && !old.sealed { warnings.push("became sealed") }
+    if old.sealed && !now.sealed { warnings.push("no longer sealed") }
+}
+
 fn shape_delta(old: ApiShape, now: ApiShape) -> (str, str) {
     let warnings: Vec<str> = []
     let notes: Vec<str> = []
     if old.header != now.header { warnings.push("changed declaration or members") }
+    shape_sealing(old, now, mut warnings)
     shape_existing(old, now, mut warnings, mut notes)
     for name in now.members.keys_view() {
         if old.members.contains(name) { continue }
