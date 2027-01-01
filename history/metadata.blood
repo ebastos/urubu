@@ -10,21 +10,32 @@ priv fn metadata_file(name: str, path: str, include_workflows: bool) -> bool {
     snapshot_workflow_input(path, include_workflows) == .Ok(true)
 }
 
+priv fn metadata_manifest_problem(name: str, file: SnapshotFile) -> str {
+    if metadata_manifest_name(name) && file.size > 262144 {
+        return "unsafe or unsupported historical manifest: ${file.path}"
+    }
+    ""
+}
+
+priv fn metadata_store_file(root: str, dest: str, file: SnapshotFile, include_workflows: bool,
+    mut dirs: Set<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let name = std.path.file_name(file.path) ?? return "invalid metadata path"
+    let manifest_problem = metadata_manifest_problem(name, file)
+    if !manifest_problem.is_empty() { return manifest_problem }
+    if !metadata_file(name, file.path, include_workflows) { return "" }
+    if !snapshot_path(file.path) || !snapshot_oid(file.oid) { return "invalid metadata entry" }
+    let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
+        ?? return "cannot read metadata: ${file.path}"
+    if text.len() != file.size || text.contains("\0") { return "invalid metadata: ${file.path}" }
+    snapshot_store_in(dest, file.path, text, mut dirs)
+}
+
 // Only metadata_rules plans may use this tree. Never give it to Blood.
 priv fn metadata_fill(root: str, dest: str, include_workflows: bool, files: [SnapshotFile]) -> str
     needs { std.sys.Fs, std.sys.Process } {
     let dirs = Set.new<str>()
     for file in files {
-        let name = std.path.file_name(file.path) ?? return "invalid metadata path"
-        if metadata_manifest_name(name) && file.size > 262144 {
-            return "unsafe or unsupported historical manifest: ${file.path}"
-        }
-        if !metadata_file(name, file.path, include_workflows) { continue }
-        if !snapshot_path(file.path) || !snapshot_oid(file.oid) { return "invalid metadata entry" }
-        let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)
-            ?? return "cannot read metadata: ${file.path}"
-        if text.len() != file.size || text.contains("\0") { return "invalid metadata: ${file.path}" }
-        let issue = snapshot_store_in(dest, file.path, text, mut dirs)
+        let issue = metadata_store_file(root, dest, file, include_workflows, mut dirs)
         if issue != "" { return issue }
     }
     ""

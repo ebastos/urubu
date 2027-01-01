@@ -414,17 +414,19 @@ priv fn staged_index_config(root: str, entries: [StagedEntry]) -> Result<str, st
     .Ok("")
 }
 
+priv fn staged_policy_text(opts: Cli, root: str, entries: [StagedEntry]) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if opts.config != "" { return cli_config_text(opts, opts.config)? }
+    staged_index_config(root, entries)
+}
+
 priv fn staged_workflows_requested(opts: Cli, root: str, entries: [StagedEntry]) -> Result<bool, str>
     needs { std.sys.Fs, std.sys.Process } {
     if selected_by(selectors(opts.select), "H025") { return .Ok(true) }
     try {
-        let text = if opts.config != "" {
-            match cli_config_text(opts, opts.config)? {
-                .Ok(value) => value,
-                .Err(e) => return .Err(e),
-            }
-        } else {
-            staged_index_config(root, entries)?
+        let text = match staged_policy_text(opts, root, entries)? {
+            .Ok(value) => value,
+            .Err(e) => return .Err(e),
         }
         let policy = match cli_policy_text(opts, text) {
             .Ok(value) => value,

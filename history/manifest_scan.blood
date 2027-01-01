@@ -283,11 +283,16 @@ priv fn manifest_entry_validate_via(via: Vec<str>, manifest: str) -> Result<(), 
     .Ok(())
 }
 
-priv fn manifest_entry_validate(move state: ManifestEntryState, manifest: str, kind: ManifestEntryKind)
-    -> Result<(str, Authority, Vec<str>), str> {
-    if !state.authority.allow_ffi && !state.authority.callbacks.is_empty() {
+priv fn manifest_entry_validate_callbacks(authority: Authority, manifest: str) -> Result<(), str> {
+    if !authority.allow_ffi && !authority.callbacks.is_empty() {
         return .Err("allow_callbacks needs allow_ffi in $manifest")
     }
+    .Ok(())
+}
+
+priv fn manifest_entry_validate(move state: ManifestEntryState, manifest: str, kind: ManifestEntryKind)
+    -> Result<(str, Authority, Vec<str>), str> {
+    manifest_entry_validate_callbacks(state.authority, manifest)?
     if kind is .Dep {
         if state.identity.is_empty() { return .Err("dependency missing name in $manifest") }
         return .Ok((move state.identity, move state.authority, []))

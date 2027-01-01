@@ -136,9 +136,9 @@ priv fn shape_sealed(ts: Vec<SourceToken>, keyword: u64) -> bool {
     sealed
 }
 
-priv fn shape_fill(ts: Vec<SourceToken>, kind: str, next: u64, open: u64, end: u64, line: u64,
-    sealed: bool) -> ApiShape {
-    let shape = ApiShape { line: line, header: exact_body_key(ts, next, open), sealed: sealed }
+priv fn shape_fill(ts: Vec<SourceToken>, kind: str, next: u64, open: u64, end: u64, line: u64)
+    -> ApiShape {
+    let shape = ApiShape { line: line, header: exact_body_key(ts, next, open) }
     if kind == "struct" { shape_fields(ts, open + 1, end, mut shape) }
     else { shape.header.push(shape_operations(ts, open + 1, end, kind)) }
     shape
@@ -149,8 +149,9 @@ priv fn shape_decl(ts: Vec<SourceToken>, i: u64, ns: str, mut shapes: Map<str, A
     let (name, next) = decl_read_dotted(ts.view_of(), i + 1) ?? return .Err("missing $kind name")
     let open = decl_find_open_brace(ts.view_of(), next, ts.len()) ?? return .Err("missing body for $name")
     let end = manifest_delimited_end(ts.view_of(), open, "{", "}") ?? return .Err("unclosed $name")
-    let sealed = shape_sealed(ts, i)
-    shapes.insert(shape_full_name(ns, name), shape_fill(ts, kind, next, open, end, ts[i].line, sealed))
+    let shape = shape_fill(ts, kind, next, open, end, ts[i].line)
+    shape.sealed = shape_sealed(ts, i)
+    shapes.insert(shape_full_name(ns, name), shape)
     .Ok(end + 1)
 }
 

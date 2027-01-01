@@ -302,6 +302,37 @@ priv fn workflow_drift_key(pins: Vec<str>, expected: str) -> str {
     key
 }
 
+priv struct WorkflowExpectations {
+    before: str = ""
+    after: str = ""
+    after_project: bool = false
+}
+
+priv fn workflow_expectations(target: CompareTarget, manifest_paths: Vec<str>,
+    manifest_before: Map<str, str>, manifest_after: Map<str, str>,
+    before_pins: Map<str, Vec<str>>, after_pins: Map<str, Vec<str>>)
+    -> Result<WorkflowExpectations, str> needs { std.sys.Fs } {
+    let (before, _) = workflow_expected(target.previous_root, manifest_paths, manifest_before, before_pins)?
+    let (after, after_project) = workflow_expected(target.root, manifest_paths, manifest_after, after_pins)?
+    .Ok(WorkflowExpectations { before: move before, after: move after, after_project: after_project })
+}
+
+priv fn workflow_path_finding(path: str, before_pins: Map<str, Vec<str>>,
+    after_pins: Map<str, Vec<str>>, expected: WorkflowExpectations, mut out: Vec<Finding>) {
+    let pins = after_pins.lookup(path) ?? []
+    let after_key = workflow_drift_key(pins, expected.after)
+    if after_key.is_empty() { return }
+    let old_pins = before_pins.lookup(path) ?? []
+    if workflow_drift_key(old_pins, expected.before) == after_key { return }
+    let versions = std.text.join(pins, ", ")
+    let message = if expected.after_project {
+        "CI/release workflow pins Blood $versions; project pins ${expected.after}"
+    } else {
+        "no project pin is set; workflows pin $versions"
+    }
+    out.push(input_change("H025", path, ("toolchain", message)))
+}
+
 priv fn workflow_findings(target: CompareTarget, manifest_paths: Vec<str>,
     manifest_before: Map<str, str>, manifest_after: Map<str, str>, mut out: Vec<Finding>)
     -> Result<(), str> needs { std.sys.Fs } {
@@ -309,21 +340,10 @@ priv fn workflow_findings(target: CompareTarget, manifest_paths: Vec<str>,
     if paths.is_empty() { return .Ok(()) }
     let before_pins = workflow_pins(target.previous_root, paths)?
     let after_pins = workflow_pins(target.root, paths)?
-    let (before_expected, _) = workflow_expected(target.previous_root, manifest_paths, manifest_before, before_pins)?
-    let (after_expected, after_project) = workflow_expected(target.root, manifest_paths, manifest_after, after_pins)?
+    let expected = workflow_expectations(target, manifest_paths, manifest_before, manifest_after,
+        before_pins, after_pins)?
     for path in paths {
-        let pins = after_pins.lookup(path) ?? []
-        let after_key = workflow_drift_key(pins, after_expected)
-        if after_key.is_empty() { continue }
-        let old_pins = before_pins.lookup(path) ?? []
-        if workflow_drift_key(old_pins, before_expected) == after_key { continue }
-        let versions = std.text.join(pins, ", ")
-        let message = if after_project {
-            "CI/release workflow pins Blood $versions; project pins $after_expected"
-        } else {
-            "no project pin is set; workflows pin $versions"
-        }
-        out.push(input_change("H025", path, ("toolchain", message)))
+        workflow_path_finding(path, before_pins, after_pins, expected, mut out)
     }
     .Ok(())
 }
