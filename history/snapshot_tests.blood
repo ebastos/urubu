@@ -75,11 +75,11 @@ test "snapshot_input keeps Blood inputs, skips others and refuses case variants"
     }
 }
 
-test "snapshot_word_allowed refuses remote, pin and native build keywords only" {
-    for word in ["Package", "name", "path", "src", "deps", "Ffi", "symbols", "members", "blood", "git", "URL", "Linker"] {
+test "snapshot_word_allowed refuses remote, source and native build keywords only" {
+    for word in ["Package", "name", "path", "src", "deps", "Ffi", "symbols", "members", "blood", "git", "URL", "Linker", "toolchain"] {
         assert snapshot_word_allowed(word)
     }
-    for word in ["Blood", "Git", "url", "toolchain", "windows", "Link", "common", "macos", "linux",
+    for word in ["Blood", "Git", "url", "windows", "Link", "common", "macos", "linux",
         "c_sources", "include_dirs", "c_flags", "libs", "lib_dirs", "frameworks", "ld_flags"] {
         assert !snapshot_word_allowed(word)
     }
@@ -110,13 +110,16 @@ test "snapshot_string returns the offset after a safe literal" {
     assert snapshot_string("\"../lib\"", 1, false, m, packages).is_none()
 }
 
-test "snapshot refuses remote sources, compiler pins and escaping inputs" {
+test "snapshot refuses remote sources and escaping inputs, accepts compiler pins" {
     let packages = Set.new<str>()
     let member = "app/package.blood"
     assert snapshot_manifest("Package { name: \"a\", src: \".\" // note\n deps: [Dep { name: \"b\" }] }", member, packages)
     assert snapshot_manifest("Workspace { members: [\"app\", \"pkg/*\"] }", "workspace.blood", packages)
     assert snapshot_manifest("Lock { deps: [] }", "package.lock", packages)
     assert snapshot_manifest("ffi: Ffi { symbols: [\"getpid\"] }", member, packages)
+    // Compiler pins are accepted in historical manifests.
+    assert snapshot_manifest("Package { name: \"a\", src: \".\", toolchain: \"0.0.30\" }", member, packages)
+    assert snapshot_manifest("Package { name: \"a\", src: \".\", toolchain: \"0.0.29\" }", member, packages)
     let local = "source: .Path { path: \"../lib\" }"
     assert packages.insert("lib/package.blood")
     assert !snapshot_manifest(local, member, packages)
@@ -124,7 +127,8 @@ test "snapshot refuses remote sources, compiler pins and escaping inputs" {
     assert snapshot_manifest(local, member, packages)
     assert !snapshot_manifest(local, "package.blood", packages)
     for bad in ["source: .Git {}", "source: .Blood", "path: \"../outside\"", "src: \"/tmp\"",
-        "path: \"../../lib\"", "src: \"../lib\"", "toolchain: \"0.0.20\"", "src: \"\\x2e\\x2e\"",
+        "path: \"../../lib\"", "src: \"../lib\"", "src: \"\\x2e\\x2e\"",
+        "toolchain: \"../lib\"",
         "ffi: Ffi { common: Link {} }", "members: [\"a/../../*\"]"] {
         assert !snapshot_manifest(bad, member, packages)
     }

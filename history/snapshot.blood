@@ -145,11 +145,14 @@ priv fn snapshot_value(value: str, dependency: bool, manifest: str, packages: Se
     !value.contains("..")
 }
 
-// Manifest keywords that select remote sources, compiler pins or native
-// build settings are refused.
+// Manifest keywords that select remote sources or native build settings are
+// refused. Compiler pins are accepted: historical and isolated compiler runs
+// force BLOOD_TOOLCHAIN=local, BLOOD_TOOLCHAIN_AUTO=0 and --frozen (see
+// compiler_compare_command in compiler/compiler.blood), so a pin can neither
+// dispatch to another toolchain nor download one.
 priv fn snapshot_word_allowed(word: str) -> bool {
     match word {
-        "Blood" | "Git" | "url" | "toolchain" | "windows" => false,
+        "Blood" | "Git" | "url" | "windows" => false,
         // Ffi.symbols declares imports. Native build/link settings are
         // deliberately unsupported, including platform-specific ones.
         "Link" | "common" | "macos" | "linux" | "c_sources" | "include_dirs" |
