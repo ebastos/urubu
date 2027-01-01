@@ -29,6 +29,7 @@ test "manifest model: parses deps, test_deps and grants; skips source" {
     let .Some(tls) = model.grants.lookup("tls") else { assert false; return }
     assert tls.authority.caps.contains(".Fs") && tls.authority.allow_ffi
     assert tls.authority.callbacks.contains("tls_cb")
+    assert tls.via == ["http", "tls"]
 }
 
 test "manifest model: workspace grants and malformed inputs" {
@@ -38,6 +39,8 @@ test "manifest model: workspace grants and malformed inputs" {
     }"#
     let .Ok(parsed) = contract_manifest_model("workspace.blood", workspace) else { assert false; return }
     assert parsed.grants.contains("leaf")
+    let .Some(mid_leaf) = parsed.grants.lookup("leaf") else { assert false; return }
+    assert mid_leaf.via == ["mid", "leaf"]
     let bad = [
         r#"Package { name: "demo", deps: [Dep { name: "a" }, Dep { name: "a" }] }"#,
         r#"Package { name: "demo", deps: [Dep { name: "a" }], test_deps: [Dep { name: "a" }] }"#,
@@ -161,6 +164,72 @@ test "H018: grant growth, new grants and narrowing" {
     assert added.caps.len() == 1 && added.caps[0] == ".Clock"
 }
 
+test "H018: grant via reroutes, reordering and narrowed reroutes" {
+    let old_chain = GrantAuthority {}
+    old_chain.authority.caps.insert(".Fs")
+    old_chain.via = ["a", "tls"]
+    let new_chain = GrantAuthority {}
+    new_chain.authority.caps.insert(".Fs")
+    new_chain.via = ["b", "tls"]
+    let rerouted = contract_authority_grant_delta(old_chain, new_chain)
+    assert rerouted.caps.is_empty() && rerouted.via == ["b", "tls"]
+    assert contract_authority_count(rerouted) == 1
+    assert contract_authority_grant_message("tls", rerouted).contains("via: b -> tls")
+
+    let extended_new = GrantAuthority {}
+    extended_new.authority.caps.insert(".Fs")
+    extended_new.via = ["a", "b", "tls"]
+    let extended = contract_authority_grant_delta(old_chain, extended_new)
+    assert extended.caps.is_empty() && extended.via == ["a", "b", "tls"]
+    assert contract_authority_count(extended) == 1
+    assert contract_authority_grant_message("tls", extended).contains("via: a -> b -> tls")
+
+    let ordered = GrantAuthority {}
+    ordered.authority.caps.insert(".Fs")
+    ordered.via = ["a", "b", "tls"]
+    let reordered = GrantAuthority {}
+    reordered.authority.caps.insert(".Fs")
+    reordered.via = ["b", "a", "tls"]
+    let order_delta = contract_authority_grant_delta(ordered, reordered)
+    assert order_delta.via == ["b", "a", "tls"] && contract_authority_count(order_delta) == 1
+    assert contract_authority_grant_message("tls", order_delta).contains("via: b -> a -> tls")
+
+    let unchanged = contract_authority_grant_delta(ordered, ordered)
+    assert unchanged.via.is_empty() && contract_authority_count(unchanged) == 0
+
+    let empty_old = GrantAuthority {}
+    empty_old.authority.caps.insert(".Fs")
+    let populated = GrantAuthority {}
+    populated.authority.caps.insert(".Fs")
+    populated.via = ["a", "tls"]
+    let chain_added = contract_authority_grant_delta(empty_old, populated)
+    assert chain_added.via.is_empty() && contract_authority_count(chain_added) == 0
+    let chain_removed = contract_authority_grant_delta(populated, empty_old)
+    assert chain_removed.via.is_empty() && contract_authority_count(chain_removed) == 0
+
+    let wide_old = GrantAuthority {}
+    wide_old.authority.caps.insert(".Fs")
+    wide_old.authority.caps.insert(".Net")
+    wide_old.via = ["a", "tls"]
+    let narrowed = GrantAuthority {}
+    narrowed.authority.caps.insert(".Fs")
+    narrowed.via = ["b", "tls"]
+    let narrow_delta = contract_authority_grant_delta(wide_old, narrowed)
+    assert narrow_delta.caps.is_empty() && narrow_delta.via == ["b", "tls"]
+    assert contract_authority_count(narrow_delta) == 1
+    assert contract_authority_grant_message("tls", narrow_delta).contains("via: b -> tls")
+
+    let mixed = GrantAuthority {}
+    mixed.authority.caps.insert(".Fs")
+    mixed.authority.caps.insert(".Env")
+    mixed.via = ["b", "tls"]
+    let mixed_delta = contract_authority_grant_delta(wide_old, mixed)
+    assert mixed_delta.caps.len() == 1 && mixed_delta.caps[0] == ".Env"
+    assert mixed_delta.via == ["b", "tls"] && contract_authority_count(mixed_delta) == 2
+    let mixed_message = contract_authority_grant_message("tls", mixed_delta)
+    assert mixed_message.contains("caps: .Env") && mixed_message.contains("via: b -> tls")
+}
+
 test "H018 comparison: reads package and workspace manifests without compiler evidence" {
   provide { std.sys.MemFs } {
     std.sys.Fs.make_dir_all("/old")?
@@ -228,6 +297,34 @@ test "H018 comparison: follows manifest renames and skips removed authority" {
     let problem = compare_contracts(target, mut CompilerGraph {}, mut CompilerGraph {}, mut out)
     assert problem == ""
     assert out.is_empty()
+  }
+}
+
+test "H018 comparison: reports root grant via reroutes from manifests" {
+  provide { std.sys.MemFs } {
+    std.sys.Fs.make_dir_all("/old")?
+    std.sys.Fs.make_dir_all("/now")?
+    std.sys.write_text("/old/package.blood", r#"Package {
+        name: "demo"
+        grants: [Grant { via: ["mid", "leaf"], source: .Blood, caps: [.Fs] }]
+    }"#)?
+    std.sys.write_text("/now/package.blood", r#"Package {
+        name: "demo"
+        grants: [Grant { via: ["other", "leaf"], source: .Blood, caps: [.Fs] }]
+    }"#)?
+    let scope = ComparisonScope {}
+    scope.tracked.insert("package.blood")
+    let .Ok(policy) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let out: Vec<Finding> = []
+    let target = CompareTarget {
+        root: "/now", previous_root: "/old", config_path: "", policy: policy,
+        rules: ["H018"], scope: scope,
+    }
+    let problem = compare_contracts(target, mut CompilerGraph {}, mut CompilerGraph {}, mut out)
+    assert problem == ""
+    assert out.len() == 1
+    assert out[0].rule == "H018" && out[0].symbol == "leaf" && out[0].actual == 1
+    assert out[0].message.contains("via: other -> leaf")
   }
 }
 

@@ -4,6 +4,7 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+- H018 now reports Grant via-chain reroutes (Blood 0.0.29 grant semantics), even when target and authority are unchanged.
 - Add opt-in H025: new Blood toolchain pin drift between CI/release workflows and the project pin (manifest or .blood-version). Metadata-only; never dispatches the compiler.
 - Accept `toolchain:` pins in historical manifests. Historical compiler runs already force the local toolchain (`BLOOD_TOOLCHAIN=local`, `BLOOD_TOOLCHAIN_AUTO=0`, `--frozen`), so a pin can neither dispatch nor download; pinned projects can now be reviewed and diffed.
 - Target Blood **0.0.30** in the manifest pin, CI and release builds. Use Blood 0.0.30 on PATH. No `blood rewrite` syntax migrations were needed for the 0.0.28 → 0.0.30 jump.

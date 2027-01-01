@@ -4,6 +4,7 @@ struct AuthorityDelta {
     caps: Vec<str> = []
     allow_ffi: bool = false
     callbacks: Vec<str> = []
+    via: Vec<str> = []
 }
 
 struct DepAuthorityDelta {
@@ -49,13 +50,21 @@ fn contract_authority_dep_delta(old: DepAuthority, new: DepAuthority) -> DepAuth
     delta
 }
 
+priv fn contract_authority_via_delta(old: Vec<str>, new: Vec<str>) -> Vec<str> {
+    if old.is_empty() || new.is_empty() || old == new { return [] }
+    new.clone()
+}
+
 fn contract_authority_grant_delta(old: GrantAuthority, new: GrantAuthority) -> AuthorityDelta {
-    contract_authority_delta(old.authority, new.authority)
+    let delta = contract_authority_delta(old.authority, new.authority)
+    delta.via = contract_authority_via_delta(old.via, new.via)
+    delta
 }
 
 priv fn contract_authority_count(delta: AuthorityDelta) -> u64 {
     let count = delta.caps.len() + delta.callbacks.len()
     if delta.allow_ffi { count += 1 }
+    if !delta.via.is_empty() { count += 1 }
     count
 }
 
@@ -70,6 +79,7 @@ priv fn contract_authority_parts(delta: AuthorityDelta, prefix: str) -> Vec<str>
     if !delta.callbacks.is_empty() {
         parts.push("${prefix}allow_callbacks: ${std.text.join(delta.callbacks, ", ")}")
     }
+    if !delta.via.is_empty() { parts.push("${prefix}via: ${std.text.join(delta.via, " -> ")}") }
     parts
 }
 

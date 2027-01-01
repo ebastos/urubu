@@ -96,7 +96,7 @@ and real evidence. A missing fact is not zero.
 | H009 | Identify new functions exceeding the configured C001 complexity limit. |
 | H010, H016 | Find growth in normalized copies beyond exact duplication and divergence among formerly identical functions. |
 | H011 | Report newly forbidden dependencies, newly introduced dependency cycles and newly introduced forbidden effect/failure requirements. |
-| H012–H014, H017–H018 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API, added package capabilities and added dependency/grant authority; share compiler reports and skip ambiguous identities and non-widening edits. H017/H018 need manifests only. |
+| H012–H014, H017–H018 | Compare validated revisions for public signature changes, widened needs/fails sets, removed public API, added package capabilities and added dependency/grant authority and rerouted grant chains; share compiler reports and skip ambiguous identities and non-widening edits other than root Grant `via` reroutes. H017/H018 need manifests only. |
 | H015 | Compare inline suppressions and effective policy (including removed boundaries and effect boundaries) so deliberate weakening is visible even when new exclusions would hide it. |
 | H019, H023 | Match public types, traits and services by unambiguous compiler identities; compare declaration tokens, not implementation bodies; @sealed changes are contract changes. |
 | H020 | Detect newly added explicit unsafe providers independently of declared effects. |

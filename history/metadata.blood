@@ -1,5 +1,9 @@
 namespace urubu
 
+priv fn metadata_manifest_name(name: str) -> bool {
+    name == "package.blood" || name == "workspace.blood" || name == "package.lock"
+}
+
 priv fn metadata_file(name: str, path: str, include_workflows: bool) -> bool {
     if name == "package.blood" || name == "workspace.blood" || name == "blood-lint.json" ||
         path == ".blood-version" || path == "urubu.json" { return true }
@@ -12,6 +16,9 @@ priv fn metadata_fill(root: str, dest: str, include_workflows: bool, files: [Sna
     let dirs = Set.new<str>()
     for file in files {
         let name = std.path.file_name(file.path) ?? return "invalid metadata path"
+        if metadata_manifest_name(name) && file.size > 262144 {
+            return "unsafe or unsupported historical manifest: ${file.path}"
+        }
         if !metadata_file(name, file.path, include_workflows) { continue }
         if !snapshot_path(file.path) || !snapshot_oid(file.oid) { return "invalid metadata entry" }
         let text = snapshot_git(root, ["cat-file", "blob", file.oid.clone()], file.size + 1)

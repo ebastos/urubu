@@ -100,10 +100,11 @@ test "H022: compare native fields independently without exposing manifest string
 }
 
 test "H024: metadata plans exclude compiler rules and reject empty selection" {
-    assert metadata_rules(["H021", "H022", "H024"])
-    assert !metadata_rules(["H019", "H022"]) && !metadata_rules([])
+    assert metadata_rules(["H017", "H018", "H021", "H022", "H024"])
+    assert !metadata_rules(["H019", "H022"]) && !metadata_rules(["H018", "H001"]) && !metadata_rules([])
     assert !metadata_selection(Cli { select: "H" })
     assert metadata_selection(Cli { select: "h024, H022" })
+    assert metadata_selection(Cli { select: "H017,H018" })
 }
 
 test "H025: metadata selection includes workflow pin drift without compiler evidence" {

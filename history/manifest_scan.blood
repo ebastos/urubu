@@ -17,6 +17,7 @@ struct DepAuthority {
 
 struct GrantAuthority {
     authority: Authority = Authority {}
+    via: Vec<str> = []
 }
 
 /// The manifest facts shared by H017 and H018. Top-level caps belong to
@@ -283,20 +284,20 @@ priv fn manifest_entry_validate_via(via: Vec<str>, manifest: str) -> Result<(), 
 }
 
 priv fn manifest_entry_validate(move state: ManifestEntryState, manifest: str, kind: ManifestEntryKind)
-    -> Result<(str, Authority), str> {
+    -> Result<(str, Authority, Vec<str>), str> {
     if !state.authority.allow_ffi && !state.authority.callbacks.is_empty() {
         return .Err("allow_callbacks needs allow_ffi in $manifest")
     }
     if kind is .Dep {
         if state.identity.is_empty() { return .Err("dependency missing name in $manifest") }
-        return .Ok((move state.identity, move state.authority))
+        return .Ok((move state.identity, move state.authority, []))
     }
     if !state.source_seen { return .Err("grant missing source in $manifest") }
     manifest_entry_validate_via(state.via, manifest)?
     if state.authority.caps.is_empty() && !state.authority.allow_ffi {
         return .Err("grant needs caps or allow_ffi in $manifest")
     }
-    .Ok((move state.identity, move state.authority))
+    .Ok((move state.identity, move state.authority, move state.via))
 }
 
 priv fn manifest_field_key(ts: [SourceToken], i: u64, close: u64, manifest: str, keyword: str)
@@ -319,7 +320,7 @@ priv fn manifest_entry_next(ts: [SourceToken], i: u64, close: u64, manifest: str
 }
 
 priv fn manifest_entry(ts: [SourceToken], open: u64, close: u64, manifest: str,
-    kind: ManifestEntryKind) -> Result<(str, Authority), str> {
+    kind: ManifestEntryKind) -> Result<(str, Authority, Vec<str>), str> {
     let state = ManifestEntryState {}
     let i = open + 1
     while i < close {
@@ -354,13 +355,13 @@ priv fn manifest_entry_block(ts: [SourceToken], i: u64, close: u64, manifest: st
 }
 
 priv fn manifest_entry_list(ts: [SourceToken], colon: u64, manifest: str,
-    kind: ManifestEntryKind) -> Result<(Vec<(str, Authority)>, u64), str> {
+    kind: ManifestEntryKind) -> Result<(Vec<(str, Authority, Vec<str>)>, u64), str> {
     let keyword = manifest_entry_keyword(kind)
     let (open, close) = match manifest_list_bounds(ts, colon, manifest, keyword) {
         .Ok(found) => found,
         .Err(reason) => return .Err(reason.clone()),
     }
-    let entries: Vec<(str, Authority)> = []
+    let entries: Vec<(str, Authority, Vec<str>)> = []
     let i = open + 1
     while i < close {
         if ts[i].value == "," { i += 1; continue }
@@ -396,7 +397,7 @@ priv fn manifest_model_deps(ts: [SourceToken], mut scan: ManifestModelScan, key:
     }
     let production = key == "deps"
     for entry in entries {
-        let (name, authority) = entry.clone()
+        let (name, authority, _) = entry.clone()
         if scan.model.deps.contains(name) { return .Err("duplicate dependency '$name' in $manifest") }
         let dep = if production {
             DepAuthority { production: move authority, test_auth: Authority {} }
@@ -414,9 +415,9 @@ priv fn manifest_model_grants(ts: [SourceToken], mut scan: ManifestModelScan, co
         .Err(reason) => return .Err(reason.clone()),
     }
     for entry in entries {
-        let (target, authority) = entry.clone()
+        let (target, authority, via) = entry.clone()
         if scan.model.grants.contains(target) { return .Err("duplicate grant target '$target' in $manifest") }
-        scan.model.grants.insert(target, move GrantAuthority { authority: move authority })
+        scan.model.grants.insert(target, move GrantAuthority { authority: move authority, via: move via })
     }
     .Ok(next)
 }

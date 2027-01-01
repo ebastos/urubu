@@ -273,7 +273,9 @@ removed elsewhere. H012/H013/H014 compare compiler-validated public signatures,
 effect/failure sets and public declarations. H017 compares package `caps` and
 `test_caps` without treating an omitted `caps` field as an empty one. H018
 compares dependency and grant `caps`, `allow_ffi` and `allow_callbacks`,
-treating omitted `Dep.caps` as default-deny. See
+treating omitted `Dep.caps` as default-deny. It also reports root Grant `via`
+chain reroutes, including reordering, even when target and authority are
+unchanged. See
 [historical contract checks](docs/contracts.md) for matching, ambiguity and
 capability semantics. Use the same policy for both sides. Stage new files to
 include them. When compiler-backed regressions are requested, the live compiler

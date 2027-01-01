@@ -143,7 +143,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H013 | A `needs` or `fails` set is a strict superset of its prior set. | Public and private functions, matched by path and qualified name with Git rename mapping. Replacement or narrowing is not widening. |
 | H014 | An explicitly public declaration was removed or made non-public. | Declaration name and kind across the project, so moves are not removals. Public fields and variants are outside the outline. |
 | H017 | Effective package `caps` or `test_caps` authority grew. | Omitted `caps` is unrestricted; omitted `test_caps` adds none. Dependency caps, grants and FFI grants are not evaluated (H018). |
-| H018 | Effective dependency or grant authority grew. | `Dep.caps` omitted/empty grants none; test authority is `deps` union `test_deps`. Tracks `allow_ffi` and `allow_callbacks` on dependencies and root grants. Removing, narrowing, reordering, source/via-only changes and `Ffi` declarations are not findings. |
+| H018 | Effective dependency or grant authority grew, or a root Grant `via` chain was rerouted. | `Dep.caps` omitted/empty grants none; test authority is `deps` union `test_deps`. Tracks `allow_ffi` and `allow_callbacks` on dependencies and root grants; root Grant `via` changes are reroutes (order matters), while source-only changes, dependency ordering, `Ffi` declarations, and grant removal or narrowing without a reroute are not findings. |
 | H019 | Public struct or enum contract changed. | Default-only edits and defaulted additions are informational. Other changes warn. Adding or removing @sealed warns. |
 | H020 | New explicit std.Unsafe provider. | Compare counts per enclosing name and file, following Git renames. H011 takes precedence for forbidden sites. |
 | H021 | Blood lint policy weakened. | New allow or affine exceptions, or a disabled lexicon, cache_keys or blood_repo flag. |
@@ -209,9 +209,12 @@ configured clean and process filters for their worktree diffs. Use a trusted
 local toolchain and Git configuration. Comparison does not require a checkout.
 
 Source roots, package names and executable versus library status must match.
-Use explicit, unchanged workspace member directories. Historical symlinks,
-submodules, unsafe paths, remote dependency declarations and unsupported
-native build instructions are refused. Only Blood source, manifests, package
+Use explicit, unchanged workspace member directories. Ordinary comparison
+snapshots refuse historical symlinks, submodules, unsafe paths, remote
+dependency declarations and unsupported native build instructions;
+metadata-only materialization accepts remote source declarations without
+fetching, and enforces the same 256 KiB manifest limit. Only Blood source,
+manifests, package
 locks, Blood lint configuration, root `.blood-version`, `urubu.json` and —
 when H025 is selected — direct-child CI workflow files are reconstructed.
 Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest

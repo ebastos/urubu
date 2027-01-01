@@ -104,6 +104,18 @@ exec ${quote(real)} "$@"
     assert.equal(drift[0].severity, 'warning');
     rmSync(join(root,'blood-lint.json'));
     findings(['H021'], 'review', '--select','H021');
+    const grantPkg = pkg.replace('ffi: Ffi',
+        'grants: [Grant { via: ["http", "leaf"], source: .Blood, caps: [.Fs] }], ffi: Ffi');
+    write('package.blood', grantPkg);
+    git('add', 'package.blood');
+    const grantBase = git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+        'commit-tree', git('write-tree'), '-m', 'grant fixture');
+    write('package.blood', grantPkg.replace('"http", "leaf"', '"other", "leaf"'));
+    const reroute = findings(['H018'], 'review', '--base', grantBase, '--select', 'H018');
+    assert.equal(reroute.length, 1);
+    assert.equal(reroute[0].symbol, 'leaf');
+    assert.equal(reroute[0].path, 'package.blood');
+    assert.ok(reroute[0].message.includes('via: other -> leaf'));
     const native = 'Package { name: "demo", entry: "demo.main", src: ".", ffi: Ffi { archives: [Archive { target: "macos-arm64", url: "https://example.invalid/archive", sha256: "' + 'a'.repeat(64) + '" }] } }';
     write('package.blood',native);
     git('add','package.blood');

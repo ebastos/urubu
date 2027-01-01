@@ -31,8 +31,8 @@ a list can count as a change. This is not a full manifest type checker.
 H024 reports new conflicting manifest and root `.blood-version` pin pairs
 at info when selected. It does not inspect external CI configuration.
 
-Select only H021, H022, H024 and/or H025 to read bounded metadata snapshots
-without running Blood. H025-selected reviews materialize tracked direct-child
+Select only H017, H018, H021, H022, H024 and/or H025 to read bounded metadata
+snapshots without running Blood. H025-selected reviews materialize tracked direct-child
 `.github/workflows/*.yml` and `*.yaml` files into snapshots. Normal
 compiler-backed comparisons retain their restrictions on historical native
 settings, remote sources and toolchain pins. The metadata path does not relax
@@ -60,8 +60,9 @@ interprets only top-level `caps`/`test_caps`; H018 interprets nested
 `Dep`/`Grant` authority.
 
 The v1 Finding shape is unchanged. `actual` is the number of reported
-signature changes, added set entries or added capability groups, and `limit`
-is zero (there is no threshold). Severity is configurable; there is no `max`.
+signature changes, added set entries, added capability groups or grant
+reroutes (a reroute counts as one fact), and `limit` is zero (there is no
+threshold). Severity is configurable; there is no `max`.
 
 ## Identity, moves and ambiguity
 
@@ -95,7 +96,7 @@ sequences, not raw source text.
 | H013 | A strict superset of a function's `needs` or `fails` set, for public or private functions. | Replacement or narrowing of a set, reordering, absent versus empty sets, and moved functions without a rename match. |
 | H014 | Removal or demotion of an explicit public `fn`, `struct`, `enum`, `const`, `type`/`refined`, `trait`, or `effect` declaration. | Added API, public fields or enum variants (the outline has no separate rows for them), and ambiguous names. |
 | H017 | Added effective package capabilities from `caps`/`test_caps`, including test-only additions. | `Dep.caps`, grants, `allow_ffi`, `ffi`, and dependency capability changes (H018). |
-| H018 | Added dependency or grant authority: `Dep.caps`, `Dep.allow_ffi`, `Dep.allow_callbacks`, `Grant.caps`, `Grant.allow_ffi`, or `Grant.allow_callbacks`, including test-only dependency additions. | Removed, narrowed or reordered authority; source/via changes without authority growth; package `caps`/`test_caps` (H017); new dependencies with no authority; `Ffi` declarations. |
+| H018 | Added dependency or grant authority (`Dep.caps`, `Dep.allow_ffi`, `Dep.allow_callbacks`, `Grant.caps`, `Grant.allow_ffi`, `Grant.allow_callbacks`, including test-only dependency additions) or a root Grant `via`-chain reroute, including reordering. | Removed or narrowed authority without a reroute; source-only changes without authority growth; reordering dependency caps; package `caps`/`test_caps` (H017); new dependencies with no authority; `Ffi` declarations. |
 
 ### Manifest capability semantics
 
@@ -122,8 +123,9 @@ entries are sets.
 `allow_ffi` and `allow_callbacks` are tracked alongside caps. A new dependency
 with no caps, FFI or callbacks has no authority delta and is not reported. A
 new `Grant` or dependency with caps/FFI/callbacks is reported. Grants are
-keyed by their target (last name in `via`); changing `via` or `source` without
-adding authority is not a finding. Malformed known fields, duplicate
+keyed by their target (last name in `via`); changing a root Grant's `via`
+chain is a reroute finding (order matters), even without authority growth,
+while changing `source` alone is not a finding. Malformed known fields, duplicate
 dependency names, a dependency in both `deps` and `test_deps`, duplicate grant
 targets, and invalid capability or string lists fail the comparison instead
 of being ignored.
@@ -142,7 +144,9 @@ positional; that is intentional signature visibility, not a claim that the
 source is broken. H013 does not infer effects that the compiler omitted.
 H014 cannot see public fields or variants separately, H017 does not
 evaluate dependency or grant authority, and H018 does not resolve grant
-chains or prove that declared authority is reachable. As with H001-H003, a
-comparison refuses unsupported historical manifests, symlinks, remote
-dependencies and toolchain overrides; see [comparison
-limits](rules.md#comparison-limits).
+chains or prove that declared authority is reachable. As with H001-H003,
+ordinary (compiler-backed) comparison refuses unsupported historical
+manifests, symlinks, remote dependency declarations and unsupported native
+build instructions. Metadata-only selections (H017, H018, H021, H022, H024,
+H025) read manifests without those refusals and never fetch anything; see
+[comparison limits](rules.md#comparison-limits).
