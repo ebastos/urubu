@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Urubu 0.6.2 · local code health checker for Blood</title>
+  <title>Urubu 0.7.0 · local code health checker for Blood</title>
   <meta name="description" content="Urubu gives AI coding agents and human reviewers compiler-backed evidence about dead code, complexity, clones, architecture and Git regressions in Blood projects. Review, verify and inspect impact locally.">
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
 
   <div class="wrap">
     <header class="site-header">
-      <a href="#main">urubu 0.6.2</a>
+      <a href="#main">urubu 0.7.0</a>
       <nav aria-label="Page">
         <a href="#scan">scan</a>
         <a href="#review">review</a>
@@ -47,10 +47,10 @@
             Review staged changes or the working tree. Trace callers, find similar code and verify a fix
             against a saved working-tree review. Urubu never runs your app or its tests.
           </p>
-          <p class="note">Urubu 0.6.2 · requires Blood 0.0.28 (and Git 2.45+ for historical comparisons).</p>
+          <p class="note">Urubu 0.7.0 · requires Blood 0.0.30 (and Git 2.45+ for historical comparisons).</p>
           <div class="meta-row">
             <a class="chip" href="https://github.com/ebastos/urubu">source <strong>ebastos/urubu</strong></a>
-            <span class="chip">rules <strong>62</strong></span>
+            <span class="chip">rules <strong>64</strong></span>
             <span class="chip">reports <strong>grouped · json-v2 · sarif</strong></span>
           </div>
         </div>
@@ -62,7 +62,7 @@
 
       <section class="section" id="scan">
         <h2>install and review</h2>
-        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.6.2</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.6.2">GitHub v0.6.2 release</a>.</p>
+        <p>Install the latest prebuilt binary for Linux (x86_64, arm64), macOS (arm64) or Windows (x86_64 under Git Bash, MSYS2 or Cygwin). The script verifies <code>SHA256SUMS.txt</code> and installs to <code>~/.local/bin</code>, or <code>URUBU_INSTALL_DIR</code> when set. To pin this release, set <code>URUBU_VERSION=0.7.0</code> or use the <a href="https://github.com/ebastos/urubu/releases/tag/v0.7.0">GitHub v0.7.0 release</a>.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="install-cmd" data-copy-fallback>copy</button>
@@ -92,7 +92,7 @@ urubu diff HEAD~1 --compare
 urubu hotspots .
 urubu check ../blood-procnet --select D,C001</code></pre>
         </div>
-        <p>Prefer building from source? Clone the repo with Blood 0.0.28 on PATH.</p>
+        <p>Prefer building from source? Clone the repo with Blood 0.0.30 on PATH.</p>
         <div class="term">
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="build-cmd" data-copy-fallback>copy</button>
@@ -166,7 +166,7 @@ blood build -o urubu
         <h2>graphs from real scans</h2>
         <p>
           Urubu measured 39 functions in <code>blood-procnet</code> at commit <code>0c95691</code>
-          and 1276 in its own codebase at commit <code>2aa3319</code>. Click any bar to inspect the underlying functions.
+          and 1324 in its own codebase at commit <code>f30b14e</code>. Click any bar to inspect the underlying functions.
         </p>
 
         <h3>cyclomatic complexity</h3>
@@ -187,7 +187,7 @@ blood build -o urubu
               <thead><tr><th>tree</th><th>1–5</th><th>6–10</th><th>11–15</th><th>16–20</th><th>21–30</th><th>31+</th></tr></thead>
               <tbody>
                 <tr><td>blood-procnet, 39 functions</td><td class="num">33</td><td class="num">5</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">0</td></tr>
-                <tr><td>urubu, 1276 functions</td><td class="num">988</td><td class="num">288</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+                <tr><td>urubu, 1324 functions</td><td class="num">1024</td><td class="num">300</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
               </tbody>
             </table>
           </div>
@@ -206,7 +206,7 @@ blood build -o urubu
         <p class="readout" id="family-readout">3 findings from urubu check. Select a family.</p>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Urubu check findings by rule">
           <table>
-            <caption>urubu check . on 31 December 2026</caption>
+            <caption>urubu check . on 1 January 2027</caption>
             <thead><tr><th>rule</th><th class="num">count</th></tr></thead>
             <tbody>
               <tr><td>C005 parameter count</td><td class="num">3</td></tr>
@@ -227,8 +227,8 @@ blood build -o urubu
               <tr><td>helper_args</td><td>compiler/abstraction.blood:105</td><td class="num">10</td><td class="num">10</td></tr>
               <tr><td>previous_definitions</td><td>history/comparison_definitions.blood:19</td><td class="num">10</td><td class="num">10</td></tr>
               <tr><td>compare_one_definition</td><td>history/comparison_definitions.blood:154</td><td class="num">10</td><td class="num">10</td></tr>
-              <tr><td>shape_operations</td><td>history/shapes.blood:63</td><td class="num">10</td><td class="num">10</td></tr>
-              <tr><td>snapshot_string</td><td>history/snapshot.blood:129</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>shape_operations</td><td>history/shapes.blood:64</td><td class="num">10</td><td class="num">10</td></tr>
+              <tr><td>snapshot_string</td><td>history/snapshot.blood:130</td><td class="num">10</td><td class="num">10</td></tr>
               <tr><td>impact_valid_direct</td><td>query/impact.blood:448</td><td class="num">10</td><td class="num">10</td></tr>
               <tr><td>finding_names</td><td>report/grouped.blood:169</td><td class="num">10</td><td class="num">10</td></tr>
             </tbody>
@@ -237,16 +237,21 @@ blood build -o urubu
 
         <h3>hotspots</h3>
         <p>
-          On Urubu, <code>urubu hotspots .</code> reports 5 findings across 3 files.
-          Start with <code>main.blood</code>. It changed 43 times in the last 100 non-merge commits,
+          On Urubu, <code>urubu hotspots .</code> reports 10 findings across 7 files.
+          Start with <code>main.blood</code>. It changed 46 times in the last 100 non-merge commits,
           and its most complex function has a C001 value of 8.
         </p>
         <div class="finding">
           cli.blood: warning [H004] cli.blood: Touched in 16 recent non-merge commits; review frequently changing responsibilities. (actual 16, limit 10)<br>
           cli.blood: warning [H005] cli.blood: 16 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 160, limit 100)<br>
-          cli_tests.blood: warning [H004] cli_tests.blood: Touched in 13 recent non-merge commits; review frequently changing responsibilities. (actual 13, limit 10)<br>
-          main.blood: warning [H004] main.blood: Touched in 43 recent non-merge commits; review frequently changing responsibilities. (actual 43, limit 10)<br>
-          main.blood: warning [H005] main.blood: 43 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 344, limit 100)
+          cli_tests.blood: warning [H004] cli_tests.blood: Touched in 14 recent non-merge commits; review frequently changing responsibilities. (actual 14, limit 10)<br>
+          compiler/compiler.blood: warning [H004] compiler/compiler.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
+          main.blood: warning [H004] main.blood: Touched in 46 recent non-merge commits; review frequently changing responsibilities. (actual 46, limit 10)<br>
+          main.blood: warning [H005] main.blood: 46 touches × peak cyclomatic complexity 8; simplify the most complex function. (actual 368, limit 100)<br>
+          query/impact.blood: warning [H004] query/impact.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
+          query/impact.blood: warning [H005] query/impact.blood: 11 touches × peak cyclomatic complexity 10; simplify the most complex function. (actual 110, limit 100)<br>
+          staged.blood: warning [H004] staged.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)<br>
+          verify.blood: warning [H004] verify.blood: Touched in 11 recent non-merge commits; review frequently changing responsibilities. (actual 11, limit 10)
         </div>
         <p>
           H004 counts touches across the last 100 non-merge commits. H005 multiplies those touches by the file's peak C001 complexity.
@@ -383,15 +388,16 @@ urubu similar --changed-since HEAD --format json</code></pre>
       </section>
 
       <section class="section" id="rules">
-        <h2>62 implemented checks</h2>
+        <h2>64 implemented checks</h2>
         <p>
           Every threshold can be tuned or turned off in <code>urubu.json</code>. Equal to the limit passes, and any
           rule or family can be selected or ignored from the CLI. A finding is a review prompt with concrete evidence.
         </p>
         <p>
-          Thirteen checks are opt-in. <code>C008</code>, <code>M001</code>, <code>M002</code>, <code>M003</code>,
-          <code>M005</code>, <code>M006</code>, <code>M007</code>, <code>M008</code>, <code>M010</code>, <code>H004</code>,
-          <code>H006</code>, <code>H007</code> and <code>H024</code> stay out of default project-wide findings. Enable them with
+          Fifteen checks are opt-in. <code>C008</code>, <code>M001</code>, <code>M002</code>, <code>M003</code>,
+          <code>M005</code>, <code>M006</code>, <code>M007</code>, <code>M008</code>, <code>M010</code>, <code>M011</code>,
+          <code>H004</code>, <code>H006</code>, <code>H007</code>, <code>H024</code> and <code>H025</code> stay out of default
+          project-wide findings. Enable them with
           <code>--select</code> by ID or family prefix, a non-<code>off</code> entry under <code>rules</code>, or the
           focused family command. Focused commands request their family's opt-in checks unless configured off or
           ignored, and <code>--select</code> narrows the request. An explicit selection overrides configured
@@ -454,6 +460,7 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="M"><span class="id">M008</span><p>Opt-in. Uppercase TODO or FIXME word inside a comment. Resolve or track the outstanding work.</p></article>
           <article data-family="M"><span class="id">M009</span><p>An if contains only another if, both guards are simple and neither has an else. Calls and pattern bindings are skipped. Consider combining guards with short-circuit AND.</p></article>
           <article data-family="M"><span class="id">M010</span><p>Discarded stdout write followed by success. Opt-in. Only direct discarded try expressions in main.</p></article>
+          <article data-family="M"><span class="id">M011</span><p>Opt-in. Module whose definitions are mostly thin wrappers: at least 8 definitions of which at least 60% match the M001 wrapper predicate. Check whether the module adds value.</p></article>
           <article data-family="H"><span class="id">H001</span><p>Complexity increased by &gt; 3 points in a matched function. Review the added decisions. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H002</span><p>An exact body gained redundant copies at the R001 threshold. Check for shared logic. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H003</span><p>Newly unreachable executable definition. Can flag an unchanged file when its last production caller is removed elsewhere. Runs in review and historical comparisons.</p></article>
@@ -470,14 +477,15 @@ urubu similar --changed-since HEAD --format json</code></pre>
           <article data-family="H"><span class="id">H014</span><p>Explicitly public declaration was removed or made non-public. Matching across the project keeps moves linked. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H015</span><p>New reasoned <code>urubu:ignore</code> directive or relaxed policy, exclusion, architecture boundary or effect boundary. Runs in review and historical comparisons.</p></article>
           <article data-family="H"><span class="id">H016</span><p>Previously identical routines diverged while retaining at least 70% five-token Dice similarity. Does not fail warning or error gates. Use <code>--fail-on info</code> to gate it. Runs in review and historical comparisons.</p></article>
-          <article data-family="H"><span class="id">H017</span><p>Effective package <code>caps</code> or <code>test_caps</code> authority grew. H017 reads both manifests separately from the source index and needs no compiler evidence. Omitted <code>caps</code> is unrestricted and omitted <code>test_caps</code> adds none. Runs in review and historical comparisons.</p></article>
-          <article data-family="H"><span class="id">H018</span><p>Effective dependency or grant authority grew: <code>Dep.caps</code>, <code>Dep.allow_ffi</code>, <code>Dep.allow_callbacks</code>, <code>Grant.caps</code>, <code>Grant.allow_ffi</code> or <code>Grant.allow_callbacks</code>. Reads package and workspace manifests directly without compiler evidence. Omitted <code>Dep.caps</code> grants none. Runs in review and historical comparisons.</p></article>
-          <article data-family="H"><span class="id">H019</span><p>Public struct or enum contract changed. Default-only edits and defaulted additions are informational. Other changes warn.</p></article>
+          <article data-family="H"><span class="id">H017</span><p>Effective package <code>caps</code> or <code>test_caps</code> authority grew. H017 reads both manifests separately from the source index and needs no compiler evidence (metadata-only). Omitted <code>caps</code> is unrestricted and omitted <code>test_caps</code> adds none. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H018</span><p>Effective dependency or grant authority grew, or a root <code>Grant.via</code> chain was rerouted (order matters): <code>Dep.caps</code>, <code>Dep.allow_ffi</code>, <code>Dep.allow_callbacks</code>, <code>Grant.caps</code>, <code>Grant.allow_ffi</code> or <code>Grant.allow_callbacks</code>. Reads package and workspace manifests directly without compiler evidence (metadata-only). Omitted <code>Dep.caps</code> grants none. Runs in review and historical comparisons.</p></article>
+          <article data-family="H"><span class="id">H019</span><p>Public struct or enum contract changed. Default-only edits and defaulted additions are informational. Other changes warn. Adding or removing <code>@sealed</code> warns.</p></article>
           <article data-family="H"><span class="id">H020</span><p>New explicit std.Unsafe provider. Compare counts per enclosing name and file, following Git renames. H011 takes precedence for forbidden sites.</p></article>
           <article data-family="H"><span class="id">H021</span><p>Blood lint policy weakened. New allow or affine exceptions, or a disabled lexicon, cache_keys or blood_repo flag.</p></article>
           <article data-family="H"><span class="id">H022</span><p>Native configuration changed. Compare Ffi fields, including archives, symbols and linker configuration. No downloads.</p></article>
-          <article data-family="H"><span class="id">H023</span><p>Public trait or service contract changed. Compare operation declarations without default implementation bodies.</p></article>
+          <article data-family="H"><span class="id">H023</span><p>Public trait or service contract changed. Compare operation declarations without default implementation bodies. Adding or removing <code>@sealed</code> warns.</p></article>
           <article data-family="H"><span class="id">H024</span><p>Conflicting toolchain pins introduced. Opt-in. Compare manifests and root .blood-version, not CI files.</p></article>
+          <article data-family="H"><span class="id">H025</span><p>New Blood toolchain pin drift in CI/release workflows. Opt-in. Lexical scan of tracked direct-child <code>.github/workflows/*.yml</code> or <code>*.yaml</code> against the project pin (manifest or root .blood-version); with no project pin, workflows must agree with each other. Pre-existing drift is not a finding. Metadata-only.</p></article>
         </div>
       </section>
 
@@ -529,10 +537,11 @@ urubu similar --changed-since HEAD --format json</code></pre>
         <p>Use <code>urubu review --select H019,H020,H023 --fail-on info</code> to check public types,
           explicit unsafe providers, traits and services. A defaulted field can leave constructors working
           while breaking exhaustive patterns. The info gate includes these additions.</p>
-        <p>Use <code>urubu review --select H021,H022,H024</code> for a compiler-free comparison of
-          Blood lint policy, native FFI settings and toolchain pins. This reads Git metadata and files
-          without downloading archives. Compiler-backed reviews still reject unsupported historical
-          native settings, toolchain overrides and remote dependencies.</p>
+        <p>Use <code>urubu review --select H017,H018,H021,H022,H024,H025</code> for a compiler-free comparison of
+          manifest capabilities and grants, Blood lint policy, native FFI settings and toolchain pins. This reads
+          Git metadata and files without downloading archives. Compiler-backed snapshots still reject
+          unsupported historical native settings and remote dependency declarations; metadata-only selections
+          read manifests without those refusals.</p>
         <h3>configuration</h3>
         <p>The default is urubu.json at the analyzed root. Use positive integer maxima. A clone limit of 59 reports bodies of 60 tokens or more.</p>
         <div class="term">
@@ -650,14 +659,14 @@ urubu diff "$base" --compare</code></pre>
           <li><strong>Token metrics are fast approximations.</strong> C002 through C005, C007 and clone rules work on tokens and have no second typechecker. Check side effects before extracting a repeated call (R005). Similarity does not establish semantic equivalence.</li>
           <li><strong>Every finding needs review.</strong> There is no composite quality score. Each finding exposes a concrete measurement or compiler fact that you can inspect, tune, baseline or suppress inline with a reason.</li>
           <li><strong>Review scope follows Git.</strong> Working-tree review covers tracked files plus nonignored untracked Blood sources. Staged review covers only the stage-zero index. Ordinary diff and hotspots cover tracked paths only. Ignored files, symlinks, manifests, hidden paths and build output stay outside the source index.</li>
-          <li><strong>Historical comparisons need compatible trees.</strong> Use Git 2.45 or newer with requested objects available locally. Source roots, package names and executable or library status must match. Historical symlinks, submodules and unsafe paths are refused. Compiler-backed snapshots also reject remote dependency declarations, toolchain overrides and unsupported native build instructions. Unsupported or incomplete evidence exits 2.</li>
+          <li><strong>Historical comparisons need compatible trees.</strong> Use Git 2.45 or newer with requested objects available locally. Source roots, package names and executable or library status must match. Historical symlinks, submodules and unsafe paths are refused. Compiler-backed snapshots also reject remote dependency declarations and unsupported native build instructions; metadata-only selections read manifests without those refusals. Unsupported or incomplete evidence exits 2.</li>
           <li><strong>Comparisons are read-only.</strong> Urubu extracts one Git tree into a private temporary directory with an isolated compiler store. It never checks out the old tree or runs the target application and its tests. The Blood toolchain may update its project store.</li>
           <li><strong>History needs commits.</strong> Churn uses up to the last 100 non-merge commits available in the clone. Shallow clones can undercount it.</li>
           <li><strong>Saved snapshots are private.</strong> They can contain paths, policy, baseline and suppression text. Verify fails closed on drift and never overwrites the snapshot or changes source. Saved verification is unavailable for staged reviews.</li>
           <li><strong>Reports include local code metadata.</strong> JSON, grouped, SARIF and HTML outputs can contain file paths, symbol names and comment text. Review them before sharing externally.</li>
         </ul>
         <p>
-          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">62-rule guide</a>,
+          Read the <a href="https://github.com/ebastos/urubu/blob/main/docs/rules.md">64-rule guide</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/contracts.md">historical contract checks</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/effects.md">effect boundaries</a>,
           <a href="https://github.com/ebastos/urubu/blob/main/docs/grouped.md">grouped report contract</a>,
@@ -668,7 +677,7 @@ urubu diff "$base" --compare</code></pre>
     </main>
 
     <footer class="site-footer">
-      <span>Urubu 0.6.2 · scans from commit 2aa3319 · 31 December 2026</span>
+      <span>Urubu 0.7.0 · scans from commit f30b14e · 1 January 2027</span>
       <span>
         <a href="https://github.com/ebastos/urubu">github.com/ebastos/urubu</a>
         ·
