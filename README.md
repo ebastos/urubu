@@ -305,7 +305,7 @@ defaulted field addition or default-only edit at info; removing a field or
 requiring a new one is a warning. H020 compares explicit `std.Unsafe` sites
 per function. A new forbidden site is reported once as H011 when both apply.
 
-Use `urubu review --select H021,H022,H024,H025` for a metadata-only review,
+Use `urubu review --select H017,H018,H021,H022,H024,H025` for a metadata-only review,
 including when native paths or toolchain pins prevent compiler-backed
 snapshots. This selection does not invoke Blood, fetch archives or inspect
 the contents of native binaries. It reads Git blobs as data, not build inputs.
