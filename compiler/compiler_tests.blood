@@ -331,3 +331,135 @@ test "compiler: analyze_outline_cached reuses line and text caches and matches u
         assert std.json.encode(src_cached) == std.json.encode(src_uncached)
     }
 }
+
+test "compiler: version_parse accepts strict numeric triples and rejects malformed inputs" {
+    assert version_parse("0.0.30") == .Some((0u64, 0u64, 30u64))
+    assert version_parse("0.0.31") == .Some((0u64, 0u64, 31u64))
+    assert version_parse("0.1.0") == .Some((0u64, 1u64, 0u64))
+    assert version_parse("1.0.0") == .Some((1u64, 0u64, 0u64))
+    assert version_parse("0.0.9") == .Some((0u64, 0u64, 9u64))
+    for pin in ["", "nightly", "0.0", "0.0.30.1", "v0.0.28", "0.0.30-rc1", "0.0.x"] {
+        assert version_parse(pin).is_none()
+    }
+}
+
+test "compiler: pinned_blood_version follows H024/H025 precedence and guarded reads" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/pin")?
+        std.sys.write_text("/pin/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.28\" }")?
+        assert pinned_blood_version("/pin") == "0.0.28"
+        std.sys.write_text("/pin/workspace.blood", "Workspace { members: [], toolchain: \"0.0.29\" }")?
+        assert pinned_blood_version("/pin") == "0.0.29"
+        std.sys.write_text("/pin/.blood-version", " 0.0.31\n")?
+        assert pinned_blood_version("/pin") == "0.0.31"
+
+        std.sys.Fs.make_dir_all("/nested/app")?
+        std.sys.Fs.make_dir_all("/nested/lib")?
+        std.sys.write_text("/nested/workspace.blood", "Workspace { members: [\"app\", \"lib\"] }")?
+        std.sys.write_text("/nested/package.blood", "Package { name: \"root\", src: \".\", toolchain: \"0.0.27\" }")?
+        std.sys.write_text("/nested/app/package.blood", "Package { name: \"app\", src: \".\", toolchain: \"0.0.28\" }")?
+        std.sys.write_text("/nested/lib/package.blood", "Package { name: \"lib\", src: \".\", toolchain: \"0.0.29\" }")?
+        assert pinned_blood_version("/nested") == "0.0.28"
+
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/package.blood", "Package { name: \"demo\", toolchain: \"nightly\" }")?
+        assert pinned_blood_version("/bad") == "nightly"
+        std.sys.Fs.make_dir_all("/broken")?
+        std.sys.write_text("/broken/package.blood", "Package { name: \"demo\", ffi: Ffi { symbols: [ } }")?
+        assert pinned_blood_version("/broken") == ""
+
+        std.sys.Fs.make_dir_all("/big")?
+        std.sys.write_text("/big/.blood-version", std.text.repeat("0.0.28\n", 40000))?
+        assert pinned_blood_version("/big") == ""
+
+        std.sys.Fs.make_dir_all("/limit")?
+        let at_limit = "${std.text.repeat(" ", 262138)}0.0.31"
+        assert at_limit.len() == 262144
+        std.sys.write_text("/limit/.blood-version", at_limit)?
+        assert pinned_blood_version("/limit") == "0.0.31"
+        std.sys.Fs.make_dir_all("/over")?
+        let over_limit = "${std.text.repeat(" ", 262139)}0.0.31"
+        assert over_limit.len() == 262145
+        std.sys.write_text("/over/.blood-version", over_limit)?
+        assert pinned_blood_version("/over") == ""
+
+        std.sys.Fs.make_dir_all("/utf8")?
+        std.sys.Fs.write("/utf8/.blood-version", [76u8, 69u8, 65u8, 75u8, 255u8, 254u8])?
+        assert pinned_blood_version("/utf8") == ""
+
+        std.sys.Fs.make_dir_all("/nonreg/.blood-version")?
+        assert pinned_blood_version("/nonreg") == ""
+    }
+}
+
+test "compiler: report decoder shape errors stay plain for top-level enrichment" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/free")?
+        std.sys.write_text("/free/package.blood", "Package { name: \"demo\", src: \".\" }")?
+        let out = compiler_query("/free", ["map", "--outline"], CompilerMode {})?
+        assert out.status is .Code { code: 0 }
+        let free_findings: Vec<Finding> = []
+        let free_graph = CompilerGraph {}
+        let free_issue = compiler_collect_resolved("/free", CompilerMode {}, mut free_findings, mut free_graph)
+        assert free_issue == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.write_text("/old/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.28\" }")?
+        let old_findings: Vec<Finding> = []
+        let old_graph = CompilerGraph {}
+        let old_issue = compiler_collect_resolved("/old", CompilerMode {}, mut old_findings, mut old_graph)
+        assert old_issue == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+
+        std.sys.Fs.make_dir_all("/new")?
+        std.sys.write_text("/new/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.31\" }")?
+        let new_findings: Vec<Finding> = []
+        let new_graph = CompilerGraph {}
+        let new_issue = compiler_collect_resolved("/new", CompilerMode {}, mut new_findings, mut new_graph)
+        assert new_issue == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+
+        std.sys.Fs.make_dir_all("/nested/app")?
+        std.sys.write_text("/nested/workspace.blood", "Workspace { members: [\"app\"] }")?
+        std.sys.write_text("/nested/app/package.blood", "Package { name: \"app\", src: \".\", toolchain: \"0.0.28\" }")?
+        let nested_findings: Vec<Finding> = []
+        let nested_graph = CompilerGraph {}
+        let nested_issue = compiler_collect_resolved("/nested", CompilerMode {}, mut nested_findings, mut nested_graph)
+        assert nested_issue == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"nightly\" }")?
+        let bad_findings: Vec<Finding> = []
+        let bad_graph = CompilerGraph {}
+        let bad_issue = compiler_collect_resolved("/bad", CompilerMode {}, mut bad_findings, mut bad_graph)
+        assert bad_issue == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+    }
+}
+
+test "compiler: guarded pin reads reject symlinks and invalid UTF-8 without leaking content" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("urubu-pin-guard")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = std.r#test.TempDir.path(dir)
+        std.sys.write_text("$root/LEAK-target", "0.0.31\n")?
+        let cmd = std.sys.command("ln")
+        std.sys.arg(mut cmd, "-s")
+        std.sys.arg(mut cmd, "$root/LEAK-target")
+        std.sys.arg(mut cmd, "$root/.blood-version")
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 0 }
+        assert pinned_blood_version(root) == ""
+        let findings: Vec<Finding> = []
+        let evidence = CompilerGraph {}
+        let linked = decode_reports_graph(root, "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut findings, mut evidence)
+        assert linked == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+        assert !linked.contains("LEAK")
+
+        std.sys.Fs.make_dir_all("$root/utf8")?
+        std.sys.Fs.write("$root/utf8/.blood-version", [76u8, 69u8, 65u8, 75u8, 255u8, 254u8])?
+        assert pinned_blood_version("$root/utf8") == ""
+        let utf_findings: Vec<Finding> = []
+        let utf_evidence = CompilerGraph {}
+        let invalid = decode_reports_graph("$root/utf8", "{}", EMPTY_LINT_REPORT, CompilerMode {}, mut utf_findings, mut utf_evidence)
+        assert invalid == "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"
+        assert !invalid.contains("LEAK")
+    }
+}

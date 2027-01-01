@@ -44,7 +44,7 @@ priv fn caller_reports(text: str, n: u64, mut items: Vec<CallerReport>) -> str {
         items = move batch.items
         ""
     } catch {
-        std.json.Bad { .. } => "unexpected blood show --callers JSON",
+        std.json.Bad { .. } => "unexpected compiler JSON; expected a Blood $SUPPORTED_BLOOD blood show --callers report",
     }
 }
 

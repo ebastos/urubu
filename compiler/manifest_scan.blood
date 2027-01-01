@@ -452,6 +452,68 @@ priv fn manifest_model_skip(ts: [SourceToken], colon: u64, close: u64, manifest:
     .Ok(next)
 }
 
+priv fn native_field_valid(ts: [SourceToken], i: u64, close: u64, fields: Map<str, str>) -> bool {
+    ts[i].word && i + 2 < close && ts[i + 1].value == ":" && !fields.contains(ts[i].value)
+}
+
+priv fn native_bracket(v: str, mut stack: Vec<str>, key: str) -> str {
+    match v {
+        "[" => { stack.push("]"); "" },
+        "{" => { stack.push("}"); "" },
+        "(" => { stack.push(")"); "" },
+        "]" | "}" | ")" => if (try stack.pop()).ok() != .Some(v.clone()) { "unbalanced Ffi.$key" } else { "" },
+        _ => "",
+    }
+}
+
+priv fn native_value(ts: [SourceToken], at: u64, stop: u64, key: str) -> Result<str, str> {
+    let value = ""
+    let stack: Vec<str> = []
+    for j in at..stop {
+        let v = ts[j].value
+        let problem = native_bracket(v, mut stack, key)
+        if !problem.is_empty() { return .Err(move problem) }
+        if v != "," { value.push("${v.len()}:$v") }
+    }
+    if !stack.is_empty() || value.is_empty() { return .Err("invalid Ffi.$key") }
+    .Ok(move value)
+}
+
+fn native_config(ts: [SourceToken], colon: u64, end: u64, path: str,
+    mut fields: Map<str, str>) -> Result<u64, str> {
+    if colon + 2 >= end || ts[colon + 1].value != "Ffi" { return .Err("expected Ffi in $path") }
+    let close = manifest_delimited_end(ts, colon + 2, "{", "}") ?? return .Err("invalid Ffi in $path")
+    if close >= end { return .Err("unterminated Ffi in $path") }
+    let i = colon + 3
+    while i < close {
+        i = native_config_field(ts, i, close, path, mut fields)?
+    }
+    .Ok(close + 1)
+}
+
+priv fn native_config_field(ts: [SourceToken], i: u64, close: u64, path: str,
+    mut fields: Map<str, str>) -> Result<u64, str> {
+    if ts[i].value == "," { return .Ok(i + 1) }
+    let key = ts[i].value
+    if !native_field_valid(ts, i, close, fields) {
+        return .Err("invalid or duplicate Ffi field in $path")
+    }
+    let next = native_end(ts, i + 1, close, path, key)?
+    let value = native_value(ts, i + 2, next, key)?
+    fields.insert(key.clone(), move value)
+    .Ok(next)
+}
+
+priv fn native_end(ts: [SourceToken], colon: u64, close: u64, path: str, key: str) -> Result<u64, str> {
+    if key == "symbols" {
+        let (_, next) = manifest_string_list(ts, colon, path)?
+        if next > close { return .Err("unterminated Ffi.symbols in $path") }
+        return .Ok(next)
+    }
+    if key == "archives" && ts[colon + 1].value != "[" { return .Err("expected Ffi.archives list in $path") }
+    manifest_model_skip(ts, colon, close, path)
+}
+
 priv fn manifest_model_named_field(ts: [SourceToken], mut scan: ManifestModelScan, key: str,
     call: ManifestFieldCall) -> Result<Option<u64>, str> {
     if key == "name" {

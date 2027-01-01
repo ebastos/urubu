@@ -235,3 +235,20 @@ test "D006: dep_packages reads members and refuses unnamed or repeated packages"
         assert unreadable.is_none()
     }
 }
+
+test "D006: package metadata shape errors stay plain at dep_confirm_load" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let .Some(app) = dep_package("app", DEP_APP) else { assert false; return }
+        let .Err(pure_error) = dep_metadata("{}", app) else { assert false; return }
+        assert pure_error == "unexpected compiler JSON; expected a Blood 0.0.30 blood pkg info report for demo"
+        let cache = Map.new<str, Vec<str>>()
+        std.sys.Fs.make_dir_all("/pinned")?
+        std.sys.write_text("/pinned/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.31\" }")?
+        let pinned = dep_confirm_load("/pinned", app, CompilerMode {}, mut cache)?
+        assert pinned == "unexpected compiler JSON; expected a Blood 0.0.30 blood pkg info report for demo"
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"nightly\" }")?
+        let bad = dep_confirm_load("/bad", app, CompilerMode {}, mut cache)?
+        assert bad == "unexpected compiler JSON; expected a Blood 0.0.30 blood pkg info report for demo"
+    }
+}

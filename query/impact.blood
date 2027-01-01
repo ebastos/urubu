@@ -176,7 +176,7 @@ priv fn impact_outline(root: str, mode: CompilerMode) -> Result<ImpactGraph, str
         .Ok(move graph)
     } catch {
         std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected a Blood 0.0.30 map --outline report"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected a Blood $SUPPORTED_BLOOD map --outline report"),
     }
 }
 
@@ -217,7 +217,7 @@ priv fn impact_test_definitions(root: str, mode: CompilerMode) -> Result<Vec<Imp
         return impact_test_file_defs(root, mode, tests)?
     } catch {
         std.sys.IoError { kind, .. } => .Err("cannot run blood in $root: $kind"),
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.30 test inventory"),
+        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood $SUPPORTED_BLOOD test inventory"),
     }
 }
 
@@ -457,7 +457,7 @@ priv fn impact_valid_direct(report: ImpactCallerReport, target: str, edges: str)
 
 priv fn impact_decode_one(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
     let report = std.json.decode<ImpactCallerReport>(text) catch {
-        std.json.Bad { .. } => return .Err("unexpected blood show --callers JSON"),
+        std.json.Bad { .. } => return .Err("unexpected compiler JSON; expected a Blood $SUPPORTED_BLOOD blood show --callers report"),
     }
     if !impact_valid_direct(report, expected[0].name, edges) {
         return .Err("inconsistent blood show --callers result for ${expected[0].name}")
@@ -471,7 +471,7 @@ priv fn impact_batch_ok(batch: ImpactCallerBatch, expected: [ImpactQuery]) -> bo
 
 priv fn impact_decode_batch(text: str, expected: [ImpactQuery], edges: str) -> Result<Vec<ImpactCallerReport>, str> {
     let batch = std.json.decode<ImpactCallerBatch>(text) catch {
-        std.json.Bad { .. } => return .Err("unexpected blood show --callers JSON"),
+        std.json.Bad { .. } => return .Err("unexpected compiler JSON; expected a Blood $SUPPORTED_BLOOD blood show --callers report"),
     }
     if !impact_batch_ok(batch, expected) { return .Err("incomplete blood show --callers batch") }
     for i in 0..batch.items.len() {

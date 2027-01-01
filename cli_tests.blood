@@ -288,3 +288,29 @@ test "CLI accepts --read-only-store on scan and query commands only" {
         assert err == "--read-only-store applies only to scan and query commands"
     }
 }
+
+test "CLI compiler shape errors enrich once with canonical project pin" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/pin")?
+        std.sys.write_text("/pin/.blood-version", "0.0.031\n")?
+        let code = cli_compiler_error("/pin", "unexpected compiler JSON; expected a Blood 0.0.30 map --outline report")
+        assert code == 2
+        let enriched = std.sys.Stdio.Capture.stderr_text()?
+        assert enriched == "urubu: unexpected compiler JSON (project pins Blood 0.0.31; Urubu expects Blood 0.0.30 or newer); expected a Blood 0.0.30 map --outline report\n"
+
+        std.sys.Stdio.Capture.clear_stderr()
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/.blood-version", "nightly\n")?
+        assert cli_compiler_error("/bad", "unexpected compiler JSON; expected Blood 0.0.30 test inventory") == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "urubu: unexpected compiler JSON; expected Blood 0.0.30 test inventory\n"
+
+        std.sys.Stdio.Capture.clear_stderr()
+        std.sys.Fs.make_dir_all("/free")?
+        assert cli_compiler_error("/free", "unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports") == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "urubu: unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports\n"
+
+        std.sys.Stdio.Capture.clear_stderr()
+        assert cli_compiler_error("/pin", "some other failure") == 2
+        assert std.sys.Stdio.Capture.stderr_text()? == "urubu: some other failure\n"
+    }
+}

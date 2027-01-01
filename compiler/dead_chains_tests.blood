@@ -66,8 +66,8 @@ test "D003: caller_reports decodes singletons and complete batches only" {
     assert caller_reports(batch, 2, mut many) == ""
     assert many.len() == 2 && many[1].target == "demo.b"
     let bad: Vec<CallerReport> = []
-    assert caller_reports("{}", 1, mut bad) == "unexpected blood show --callers JSON"
-    assert caller_reports(CALLER_ONE, 2, mut bad) == "unexpected blood show --callers JSON"
+    assert caller_reports("{}", 1, mut bad) == "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
+    assert caller_reports(CALLER_ONE, 2, mut bad) == "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
     assert caller_reports(batch, 3, mut bad) == "incomplete blood show --callers batch"
     assert caller_reports(batch.replace("true", "false"), 2, mut bad) == "incomplete blood show --callers batch"
     assert caller_reports(batch.replace("\"count\":2", "\"count\":3"), 3, mut bad) == "incomplete blood show --callers batch"
@@ -180,5 +180,21 @@ test "D003: query_callers reports a missing compiler and a failed query" {
         let failed = query_callers(dir.path(), args, CompilerMode {}, nodes, [0u64], mut g)
         assert failed.starts_with("blood show --callers failed for a.blood:demo.a: ")
         assert g.neighbors[0].is_empty()
+    }
+}
+
+test "D003: caller JSON shape errors stay plain at query_callers" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let nodes = [dead_node("a", "a.blood"), dead_node("b", "a.blood")]
+        let g = dead_graph(nodes)
+        let args: Vec<str> = ["show", "--callers", "--kind", "calls", "a.blood:demo.a"]
+        std.sys.Fs.make_dir_all("/pinned")?
+        std.sys.write_text("/pinned/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.31\" }")?
+        assert query_callers("/pinned", args, CompilerMode {}, nodes, [0u64], mut g) ==
+            "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"nightly\" }")?
+        assert query_callers("/bad", args, CompilerMode {}, nodes, [0u64], mut g) ==
+            "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
     }
 }

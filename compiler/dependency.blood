@@ -159,7 +159,7 @@ fn dep_declaration(owner: LocalPackage, target: LocalPackage) -> Option<u64> {
 }
 
 fn dep_metadata(json: str, pkg: LocalPackage) -> Result<Vec<str>, str> {
-    let error = "unexpected blood pkg info report for ${pkg.name}"
+    let error = "unexpected compiler JSON; expected a Blood $SUPPORTED_BLOOD blood pkg info report for ${pkg.name}"
     let info = (try std.json.decode<DependencyInfo>(json)).ok() ?? return .Err(error)
     if !info.ok || info.command != "info" || info.name != pkg.name ||
         info.source.kind != "workspace" || info.source.path != pkg.dir || info.test_only { return .Err(error) }

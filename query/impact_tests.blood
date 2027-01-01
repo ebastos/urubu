@@ -807,3 +807,45 @@ test "impact reports read_only_store metadata and decodes host_refused errors" {
     let empty_out = std.sys.Output { status: .Code { code: 2 }, stdout: "", stderr: "" }
     assert impact_compiler_error("map", empty_out) == "blood map failed: no compiler diagnostic"
 }
+
+test "impact: compiler shape errors stay plain at decoder sites" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/pin")?
+        std.sys.write_text("/pin/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.31\" }")?
+        let mode = CompilerMode {}
+        let outline = impact_outline("/pin", mode)
+        let .Err(outline_error) = outline else { assert false; return }
+        assert outline_error == "unexpected compiler JSON; expected a Blood 0.0.30 map --outline report"
+        let tests = impact_test_definitions("/pin", mode)
+        let .Err(test_error) = tests else { assert false; return }
+        assert test_error == "unexpected compiler JSON; expected Blood 0.0.30 test inventory"
+        let query = [ImpactQuery { operand: "demo.helper", name: "demo.helper" }]
+        let callers = impact_query("/pin", query, "calls", mode)
+        let .Err(caller_error) = callers else { assert false; return }
+        assert caller_error == "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
+
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.write_text("/old/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.28\" }")?
+        let old_outline = impact_outline("/old", mode)
+        let .Err(old_error) = old_outline else { assert false; return }
+        assert old_error == "unexpected compiler JSON; expected a Blood 0.0.30 map --outline report"
+
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"nightly\" }")?
+        let bad_outline = impact_outline("/bad", mode)
+        let .Err(bad_error) = bad_outline else { assert false; return }
+        assert bad_error == "unexpected compiler JSON; expected a Blood 0.0.30 map --outline report"
+        let bad_callers = impact_query("/bad", query, "calls", mode)
+        let .Err(bad_caller_error) = bad_callers else { assert false; return }
+        assert bad_caller_error == "unexpected compiler JSON; expected a Blood 0.0.30 blood show --callers report"
+        let bad_tests = impact_test_definitions("/bad", mode)
+        let .Err(bad_test_error) = bad_tests else { assert false; return }
+        assert bad_test_error == "unexpected compiler JSON; expected Blood 0.0.30 test inventory"
+
+        std.sys.Fs.make_dir_all("/free")?
+        std.sys.write_text("/free/package.blood", "Package { name: \"demo\", src: \".\" }")?
+        let free_tests = impact_test_definitions("/free", mode)
+        let .Err(free_test_error) = free_tests else { assert false; return }
+        assert free_test_error == "unexpected compiler JSON; expected Blood 0.0.30 test inventory"
+    }
+}

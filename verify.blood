@@ -429,7 +429,7 @@ pub fn verify_cli_problem(opts: Cli) -> str {
 pub fn verify_command(opts: Cli) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env }
     fails { std.sys.IoError, std.Malformed } {
     let report = match verify_run(opts)? {
-        .Err(e) => return cli_error(e),
+        .Err(e) => return cli_compiler_error(opts.root, e),
         .Ok(value) => value,
     }
     let content = if opts.format == "json" { verify_json(report) } else { verify_human(report) }

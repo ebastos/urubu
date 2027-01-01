@@ -1,5 +1,9 @@
 namespace urubu
 
+/// Blood compiler release whose JSON report shapes this build consumes.
+const SUPPORTED_BLOOD: str = "0.0.30"
+const COMPILER_INPUT_LIMIT: u64 = 262_144
+
 // Only the wire fields consumed below are required. Blood may add fields.
 @derive(std.Json)
 struct Definition {
@@ -77,6 +81,105 @@ fn compiler_compare_command(root: str, args: [str], mode: CompilerMode) -> std.s
     }
     for arg in args { std.sys.arg(mut cmd, arg) }
     cmd
+}
+
+priv fn version_number(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < '0' || b > '9' { return .None }
+    }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    number
+}
+
+priv fn version_parse(text: str) -> Option<(u64, u64, u64)> {
+    let parts = text.trim().split(".")
+    if parts.len() != 3 { return .None }
+    let major = version_number(parts[0]) ?? return .None
+    let minor = version_number(parts[1]) ?? return .None
+    let patch = version_number(parts[2]) ?? return .None
+    .Some((major, minor, patch))
+}
+
+/// Select the project pin with the same precedence as H024/H025: root
+/// .blood-version, then workspace.blood, then package manifests.
+priv fn select_project_pin(version: str, paths: Vec<str>, pins: Map<str, str>) -> str {
+    let direct = version.trim()
+    if !direct.is_empty() { return direct.clone() }
+    let workspace = pins.lookup("workspace.blood") ?? ""
+    if !workspace.is_empty() { return workspace.clone() }
+    for path in paths {
+        let value = pins.lookup(path) ?? continue
+        if !value.is_empty() { return value.clone() }
+    }
+    ""
+}
+
+// Guarded, bounded read for optional live compiler inputs. Absent, non-regular,
+// unreadable or oversized files contribute no pin rather than failing a scan.
+priv fn bounded_input_text(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, COMPILER_INPUT_LIMIT) ?? return ""
+    (try bytes.to_str()).ok() ?? ""
+}
+
+priv fn manifest_discovery_entry(root: str, dir: str, item: std.sys.DirEntry,
+    mut paths: Vec<str>) -> str needs { std.sys.Fs } {
+    let name = item.name.clone()
+    if name == ".git" { return "" }
+    let path = if dir.is_empty() { name.clone() } else { "$dir/$name" }
+    if item.kind is std.sys.FileKind.Dir { return collect_manifest_paths(root, path, mut paths) }
+    if item.kind is std.sys.FileKind.File && name == "package.blood" { paths.push(move path) }
+    ""
+}
+
+priv fn collect_manifest_paths(root: str, dir: str, mut paths: Vec<str>) -> str needs { std.sys.Fs } {
+    let here = if dir.is_empty() { root.clone() } else { std.path.join(root, dir) }
+    let entries = (try std.sys.Fs.list(here)).ok() ?? return ""
+    for item in entries {
+        let error = manifest_discovery_entry(root, dir, item, mut paths)
+        if !error.is_empty() { return error }
+    }
+    ""
+}
+
+priv fn live_manifest_paths(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let _ = collect_manifest_paths(root, "", mut paths)
+    paths.sort()
+    paths
+}
+
+priv fn manifest_pin_from_text(path: str, text: str) -> str {
+    if text.is_empty() { return "" }
+    let model = match contract_manifest_model(path, text) {
+        .Ok(parsed) => parsed,
+        .Err(_) => return "",
+    }
+    model.toolchain.trim().clone()
+}
+
+priv fn collect_manifest_pins(root: str, paths: Vec<str>, mut pins: Map<str, str>) needs { std.sys.Fs } {
+    for path in paths {
+        let pin = manifest_pin_from_text(path, bounded_input_text("$root/$path"))
+        if !pin.is_empty() { pins.insert(path.clone(), pin) }
+    }
+}
+
+/// Detect the live project's Blood pin with H024/H025 precedence: root
+/// .blood-version, then workspace.blood, then sorted package manifests.
+/// Manifest discovery is a minimal live-root replica of contract_manifest_paths
+/// because that helper depends on policy and the tracked Git scope.
+fn pinned_blood_version(root: str) -> str needs { std.sys.Fs } {
+    let version_text = bounded_input_text("$root/.blood-version")
+    let version = version_text.trim().clone()
+    if !version.is_empty() { return version }
+    let pins = Map.new<str, str>()
+    let workspace_pin = manifest_pin_from_text("workspace.blood", bounded_input_text("$root/workspace.blood"))
+    if !workspace_pin.is_empty() { pins.insert("workspace.blood", workspace_pin) }
+    let paths = live_manifest_paths(root)
+    collect_manifest_pins(root, paths, mut pins)
+    select_project_pin("", paths, pins)
 }
 
 fn compiler_query(root: str, args: [str], mode: CompilerMode) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
@@ -253,15 +356,25 @@ priv fn compiler_collect(root: str, options: CompilerMode, mut findings: Vec<Fin
     compiler_collect_resolved(root, mode, mut findings, mut evidence)
 }
 
+priv fn outline_problem(outline: Outline) -> str {
+    if outline.skipped > 0 { return "blood map skipped ${outline.skipped} definitions" }
+    if outline.deps_total < outline.deps.len() { return "inconsistent blood map dependency total" }
+    if outline.deps_total > outline.deps.len() {
+        return "blood map dependency limit reached; graph may be incomplete"
+    }
+    ""
+}
+
+priv fn compiler_reports_shape_message() -> str {
+    "unexpected compiler JSON; expected Blood $SUPPORTED_BLOOD map and lint --dead reports"
+}
+
 // Validate both reports before emitting any evidence, including in historical mode.
 priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachability), str> {
     try {
         let outline = std.json.decode<Outline>(graph)?
-        if outline.skipped > 0 { return .Err("blood map skipped ${outline.skipped} definitions") }
-        if outline.deps_total < outline.deps.len() { return .Err("inconsistent blood map dependency total") }
-        if outline.deps_total > outline.deps.len() {
-            return .Err("blood map dependency limit reached; graph may be incomplete")
-        }
+        let problem = outline_problem(outline)
+        if !problem.is_empty() { return .Err(move problem) }
         let report = std.json.decode<LintReport>(lint)?
         if report.schema_version != 1 { return .Err("unsupported blood lint schema") }
         let dead = move report.dead
@@ -270,7 +383,7 @@ priv fn validated_reports(graph: str, lint: str) -> Result<(Outline, Reachabilit
         }
         .Ok((move outline, move dead))
     } catch {
-        std.json.Bad { .. } => .Err("unexpected compiler JSON; expected Blood 0.0.30 map and lint --dead reports"),
+        std.json.Bad { .. } => .Err(compiler_reports_shape_message()),
     }
 }
 
