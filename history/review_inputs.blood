@@ -161,9 +161,20 @@ priv fn input_manifest(root: str, path: str, optional: bool) -> Result<ManifestM
     contract_manifest_model(path, text)
 }
 
-priv fn pin_conflict(root: str, paths: Vec<str>, mut pins: Map<str, str>) -> Result<(), str> needs { std.sys.Fs } {
+priv fn project_pin(root: str, paths: Vec<str>, pins: Map<str, str>) -> Result<str, str> needs { std.sys.Fs } {
     let version = optional_input(root, ".blood-version", "")?.trim()
-    let expected = if version.is_empty() { pins.lookup("workspace.blood") ?? "" } else { version.clone() }
+    if !version.is_empty() { return .Ok(version.clone()) }
+    let workspace = pins.lookup("workspace.blood") ?? ""
+    if !workspace.is_empty() { return .Ok(workspace.clone()) }
+    for path in paths {
+        let value = pins.lookup(path) ?? continue
+        if !value.is_empty() { return .Ok(value.clone()) }
+    }
+    .Ok("")
+}
+
+priv fn pin_conflict(root: str, paths: Vec<str>, mut pins: Map<str, str>) -> Result<(), str> needs { std.sys.Fs } {
+    let expected = project_pin(root, paths, pins)?
     for path in paths {
         let value = pins.lookup(path) ?? continue
         if value.is_empty() { continue }
@@ -172,6 +183,155 @@ priv fn pin_conflict(root: str, paths: Vec<str>, mut pins: Map<str, str>) -> Res
         else { pins.insert(path.clone(), "$expected vs $value") }
     }
     .Ok(())
+}
+
+priv fn version_digit(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    let b = text.byte(at)
+    b >= '0' && b <= '9'
+}
+
+priv fn version_ident_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+priv fn version_boundary(text: str, at: u64) -> bool {
+    at == 0 || !version_ident_byte(text.byte(at - 1))
+}
+
+priv fn version_component(text: str, start: u64) -> Option<u64> {
+    let at = start
+    while version_digit(text, at) { at += 1 }
+    if at == start { return .None }
+    .Some(at)
+}
+
+priv fn version_at(text: str, start: u64) -> Option<(str, u64)> {
+    let first = version_component(text, start) ?? return .None
+    if first >= text.len() || text.byte(first) != '.' { return .None }
+    let second = version_component(text, first + 1) ?? return .None
+    if second >= text.len() || text.byte(second) != '.' { return .None }
+    let third = version_component(text, second + 1) ?? return .None
+    if third < text.len() && (version_ident_byte(text.byte(third)) || text.byte(third) == '.') {
+        return .None
+    }
+    .Some((text[start..third].clone(), third))
+}
+
+priv fn version_skip_space(text: str, start: u64) -> u64 {
+    let at = start
+    while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+    at
+}
+
+priv fn version_shape(text: str, pos: u64, needle: str, suffix: str, skip_space: bool) -> Option<(str, u64)> {
+    if !version_boundary(text, pos) { return .None }
+    let start = pos + needle.len()
+    let value_start = if skip_space { version_skip_space(text, start) } else { start }
+    let (version, end) = version_at(text, value_start) ?? return .None
+    if !suffix.is_empty() {
+        if end >= text.len() || text.byte(end) != suffix.byte(0) { return .None }
+    } else if end < text.len() && (version_ident_byte(text.byte(end)) || text.byte(end) == '.') {
+        return .None
+    }
+    .Some((move version, end))
+}
+
+priv fn collect_shape_versions(text: str, needle: str, suffix: str, skip_space: bool, mut out: Vec<str>) {
+    let at: u64 = 0
+    while at < text.len() {
+        let pos = text.find_from(needle, at) ?? break
+        match version_shape(text, pos, needle, suffix, skip_space) {
+            .Some((version, end)) => {
+                if !out.contains(version) { out.push(version.clone()) }
+                at = end
+            },
+            .None => { at = pos + 1 },
+        }
+    }
+}
+
+fn workflow_pin_versions(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    collect_shape_versions(text, "BLOOD_VERSION:", "", true, mut out)
+    collect_shape_versions(text, "blood-", "-", false, mut out)
+    collect_shape_versions(text, "releases/download/v", "/", false, mut out)
+    out.sort()
+    out
+}
+
+priv fn workflow_paths(scope: ComparisonScope) -> Result<Vec<str>, str> {
+    let paths: Vec<str> = []
+    for path in scope.tracked.items_view() {
+        if snapshot_workflow_input(path, true)? { paths.push(path.clone()) }
+    }
+    paths.sort()
+    .Ok(move paths)
+}
+
+priv fn workflow_pins(root: str, paths: Vec<str>) -> Result<Map<str, Vec<str>>, str> needs { std.sys.Fs } {
+    let pins = Map.new<str, Vec<str>>()
+    for path in paths {
+        let text = optional_input(root, path, "")?
+        pins.insert(path.clone(), workflow_pin_versions(text))
+    }
+    .Ok(move pins)
+}
+
+priv fn workflow_expected(root: str, manifest_paths: Vec<str>, manifest_pins: Map<str, str>,
+    pins: Map<str, Vec<str>>) -> Result<(str, bool), str> needs { std.sys.Fs } {
+    let project = project_pin(root, manifest_paths, manifest_pins)?
+    if !project.is_empty() { return .Ok((move project, true)) }
+    let all: Vec<str> = []
+    for path in pins.keys_view() {
+        let versions = pins.lookup(path) ?? []
+        for version in versions {
+            if !all.contains(version) { all.push(version.clone()) }
+        }
+    }
+    all.sort()
+    if all.is_empty() { return .Ok(("", false)) }
+    .Ok((all[0].clone(), false))
+}
+
+priv fn workflow_drift_key(pins: Vec<str>, expected: str) -> str {
+    if pins.is_empty() { return "" }
+    if pins.len() == 1 && pins[0] == expected { return "" }
+    let key = "${expected.len()}:$expected"
+    for version in pins { key.push("|${version.len()}:$version") }
+    key
+}
+
+priv fn workflow_findings(target: CompareTarget, manifest_paths: Vec<str>,
+    manifest_before: Map<str, str>, manifest_after: Map<str, str>, mut out: Vec<Finding>)
+    -> Result<(), str> needs { std.sys.Fs } {
+    let paths = workflow_paths(target.scope)?
+    if paths.is_empty() { return .Ok(()) }
+    let before_pins = workflow_pins(target.previous_root, paths)?
+    let after_pins = workflow_pins(target.root, paths)?
+    let (before_expected, _) = workflow_expected(target.previous_root, manifest_paths, manifest_before, before_pins)?
+    let (after_expected, after_project) = workflow_expected(target.root, manifest_paths, manifest_after, after_pins)?
+    for path in paths {
+        let pins = after_pins.lookup(path) ?? []
+        let after_key = workflow_drift_key(pins, after_expected)
+        if after_key.is_empty() { continue }
+        let old_pins = before_pins.lookup(path) ?? []
+        if workflow_drift_key(old_pins, before_expected) == after_key { continue }
+        let versions = std.text.join(pins, ", ")
+        let message = if after_project {
+            "CI/release workflow pins Blood $versions; project pins $after_expected"
+        } else {
+            "no project pin is set; workflows pin $versions"
+        }
+        out.push(input_change("H025", path, ("toolchain", message)))
+    }
+    .Ok(())
+}
+
+priv fn manifest_workflow_inputs(target: CompareTarget, paths: Vec<str>,
+    before: Map<str, str>, after: Map<str, str>, mut out: Vec<Finding>) -> Result<(), str> needs { std.sys.Fs } {
+    if !target.rules.contains("H025") { return .Ok(()) }
+    workflow_findings(target, paths, before, after, mut out)
 }
 
 priv fn manifest_input_one(target: CompareTarget, path: str, mut before: Map<str, str>,
@@ -201,6 +361,7 @@ priv fn manifest_inputs(target: CompareTarget, mut out: Vec<Finding>) -> Result<
     for path in paths {
         manifest_input_one(target, path, mut before, mut after, mut out)?
     }
+    manifest_workflow_inputs(target, paths, before, after, mut out)?
     if !target.rules.contains("H024") { return .Ok(()) }
     pin_conflict(target.previous_root, paths, mut before)?
     pin_conflict(target.root, paths, mut after)?
@@ -212,7 +373,7 @@ fn review_inputs(target: CompareTarget, mut out: Vec<Finding>) -> str needs { st
     if target.rules.contains("H021") {
         if review_lint(target, mut out) is .Err(e) { return e }
     }
-    if target.rules.contains("H022") || target.rules.contains("H024") {
+    if target.rules.contains("H022") || target.rules.contains("H024") || target.rules.contains("H025") {
         if manifest_inputs(target, mut out) is .Err(e) { return e }
     }
     provider_history(target, mut out)

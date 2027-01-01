@@ -17,14 +17,14 @@ test "snapshot bounds and validates NUL framed ls-tree output" {
     let base = "100644 blob $id 10\tpackage.blood\0"
     let src = "100755 blob $id 4194304\tdir a/main.blood\0"
     let other = "100644 blob $id 0\tfoo.txt\0"
-    assert snapshot_index("$base$src$other", 40, mut files).is_empty()
+    assert snapshot_index("$base$src$other", 40, false, mut files).is_empty()
     assert files.len() == 2 && files[1].path == "dir a/main.blood"
     for entry in ["", src, "100644 blob $id 0\tpackage.blood", "120000 blob $id 1\tlink\0",
         "160000 commit $id -\tdep\0", "100644 blob $id 4194305\tpackage.blood\0",
         "100644 blob $id 0\t../package.blood\0", "100644 blob bad 0\tpackage.blood\0",
         "100644 blob $id 0\tPackage.blood\0", "100644 blob $id x\tpackage.blood\0"] {
         let bad: Vec<SnapshotFile> = []
-        assert !snapshot_index(entry, 40, mut bad).is_empty()
+        assert !snapshot_index(entry, 40, false, mut bad).is_empty()
     }
 }
 
@@ -43,9 +43,9 @@ test "snapshot_header accepts regular blobs and rejects other modes, types and I
 
 test "snapshot_entry parses regular inputs, skips others and reports the first problem" {
     let id = "0123456789abcdef0123456789abcdef01234567"
-    let .Ok(.Some(file)) = snapshot_entry("100755 blob $id 0\tdir a/main.blood", 40) else { assert false; return }
+    let .Ok(.Some(file)) = snapshot_entry("100755 blob $id 0\tdir a/main.blood", 40, false) else { assert false; return }
     assert file.path == "dir a/main.blood" && file.oid == id && file.size == 0
-    let .Ok(skipped) = snapshot_entry("100644 blob $id x\tnotes.txt", 40) else { assert false; return }
+    let .Ok(skipped) = snapshot_entry("100644 blob $id x\tnotes.txt", 40, false) else { assert false; return }
     assert skipped.is_none()
     let cases = [
         ("100644 blob $id 1 package.blood", "invalid historical Git entry"),
@@ -58,21 +58,39 @@ test "snapshot_entry parses regular inputs, skips others and reports the first p
         ("100644 blob $id x\tpackage.blood", "invalid historical blob size"),
     ]
     for (entry, want) in cases {
-        let got = match snapshot_entry(entry, 40) { .Err(e) => e, .Ok(_) => "" }
+        let got = match snapshot_entry(entry, 40, false) { .Err(e) => e, .Ok(_) => "" }
         assert got == want
     }
 }
 
 test "snapshot_input keeps Blood inputs, skips others and refuses case variants" {
     for path in ["main.blood", "a/package.blood", "workspace.blood", "package.lock", "x/blood-lint.json", "urubu.json", "Main.blood"] {
-        assert snapshot_input(path) == .Ok(true)
+        assert snapshot_input(path, false) == .Ok(true)
     }
     for path in ["foo.txt", "README.md", "a/package.lock.bak", "blood-lint.jsonc"] {
-        assert snapshot_input(path) == .Ok(false)
+        assert snapshot_input(path, false) == .Ok(false)
     }
     for path in ["main.BLOOD", "a/Package.blood", "WORKSPACE.blood", "Package.lock", "Blood-Lint.json", "Urubu.json"] {
-        assert snapshot_input(path) == .Err("ambiguous historical input name: $path")
+        assert snapshot_input(path, false) == .Err("ambiguous historical input name: $path")
     }
+}
+
+test "snapshot_input treats workflow children as H025-gated direct inputs" {
+    for path in [".github/workflows/ci.yml", ".github/workflows/release.yaml"] {
+        assert snapshot_input(path, true) == .Ok(true)
+        assert snapshot_input(path, false) == .Ok(false)
+    }
+    for path in [".github/workflows/README.md", ".github/workflows/ci.yml.bak", "ci.yml",
+        ".GitHub/workflows/ci.yml", ".github/workflows/sub/check.yml"] {
+        assert snapshot_input(path, true) == .Ok(false)
+    }
+    for path in [".github/workflows/CI.yml", ".github/workflows/ci.YML", ".github/workflows/Ci.yaml"] {
+        assert snapshot_input(path, true) == .Err("ambiguous historical input name: $path")
+        assert snapshot_input(path, false) == .Ok(false)
+    }
+    assert metadata_file("ci.yml", ".github/workflows/ci.yml", true)
+    assert !metadata_file("ci.yml", ".github/workflows/ci.yml", false)
+    assert !metadata_file("CI.yml", ".github/workflows/CI.yml", true)
 }
 
 test "snapshot_word_allowed refuses remote, source and native build keywords only" {
@@ -181,7 +199,7 @@ test "snapshot isolates a package subtree and removes source and store" {
         let tree = snapshot_test_git(path, ["write-tree"])?
         assert snapshot_oid(tree)
         std.sys.write_text("$root/main.blood", "different")?
-        match snapshot_open(root, tree) {
+        match snapshot_open(root, tree, false) {
             .Err(e) => { std.sys.Stdio.eprintln(e); assert false },
             .Ok(s) => {
                 let source = s.root.clone()
@@ -199,7 +217,7 @@ test "snapshot isolates a package subtree and removes source and store" {
         let bad = snapshot_test_git(path, ["write-tree"])?
         let scratch = std.r#test.TempDir.new_in(path, "failed-snapshot")?
         let owned = std.r#test.TempDir.path(scratch)
-        match snapshot_populate(root, bad, move scratch) {
+        match snapshot_populate(root, bad, false, move scratch) {
             .Err(e) => assert e.contains("manifest"),
             .Ok(s) => { let _ = snapshot_close(move s); assert false },
         }

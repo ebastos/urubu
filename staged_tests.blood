@@ -1,5 +1,10 @@
 namespace urubu
 
+priv fn staged_test_inventory(root: str) -> Result<StagedIndex, str> needs { std.sys.Process } {
+    let entries = staged_read_entries(root)?
+    staged_inventory_from(root, entries.view_of(), false)
+}
+
 test "CLI review --staged is review-only and keeps base and default gate" {
     let .Ok(a) = parse_cli(["review", "--staged"]) else { assert false; return }
     assert a.command == "review" && a.staged && a.revision == "HEAD" && a.gate == "warning"
@@ -40,15 +45,15 @@ test "staged index parser accepts only regular stage-zero blobs" {
 }
 
 test "staged inputs include root policy and reject ambiguous Blood names" {
-    assert staged_input("urubu.json") == .Ok(true)
-    assert staged_input("main.blood") == .Ok(true)
-    assert staged_input("nested/package.blood") == .Ok(true)
-    assert staged_input("README.md") == .Ok(false)
-    assert staged_input("nested/urubu.json") == .Ok(false)
-    assert staged_input("nested/Urubu.json").is_err()
-    assert staged_input("Main.blood") == .Ok(true)
-    assert staged_input("main.BLOOD").is_err()
-    assert staged_input("Package.lock").is_err()
+    assert staged_input("urubu.json", false) == .Ok(true)
+    assert staged_input("main.blood", false) == .Ok(true)
+    assert staged_input("nested/package.blood", false) == .Ok(true)
+    assert staged_input("README.md", false) == .Ok(false)
+    assert staged_input("nested/urubu.json", false) == .Ok(false)
+    assert staged_input("nested/Urubu.json", false).is_err()
+    assert staged_input("Main.blood", false) == .Ok(true)
+    assert staged_input("main.BLOOD", false).is_err()
+    assert staged_input("Package.lock", false).is_err()
 }
 
 test "staged size metadata is ordered, exact and bounded by the inventory" {
@@ -105,7 +110,7 @@ test "staged snapshot reads index blobs and policy rather than broken worktree f
         std.sys.write_text("$root/main.blood", "this is not Blood\n")?
         std.sys.write_text("$root/urubu.json", "{\n")?
         std.sys.write_text("$root/untracked.blood", "namespace app\n")?
-        let index = match staged_inventory(root) {
+        let index = match staged_test_inventory(root) {
             .Ok(v) => v,
             .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
         }
@@ -138,7 +143,7 @@ test "staged populate cleans its isolated directory when the index manifest is u
         std.sys.write_text("$root/main.blood", "namespace app\n")?
         let _ = snapshot_test_git(root, ["init", "-q"])?
         let _ = snapshot_test_git(root, ["add", "."])?
-        let index = match staged_inventory(root) {
+        let index = match staged_test_inventory(root) {
             .Ok(v) => v,
             .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
         }
@@ -187,7 +192,7 @@ test "staged inventory and snapshot cross bounded cat-file batches" {
         }
         let _ = snapshot_test_git(root, ["init", "-q"])?
         let _ = snapshot_test_git(root, ["add", "."])?
-        let index = match staged_inventory(root) {
+        let index = match staged_test_inventory(root) {
             .Ok(v) => v,
             .Err(e) => { std.sys.Stdio.eprintln(e); assert false; return },
         }

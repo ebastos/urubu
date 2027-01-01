@@ -106,6 +106,98 @@ test "H024: metadata plans exclude compiler rules and reject empty selection" {
     assert metadata_selection(Cli { select: "h024, H022" })
 }
 
+test "H025: metadata selection includes workflow pin drift without compiler evidence" {
+    assert metadata_rules(["H021", "H022", "H024", "H025"])
+    assert metadata_selection(Cli { select: "H025" })
+    assert metadata_selection(Cli { select: "h024, H025" })
+    assert !metadata_selection(Cli { select: "H025, H001" })
+}
+
+test "H025: lexical workflow pin extraction accepts only documented shapes" {
+    let text = "env:\n  BLOOD_VERSION: 0.0.30\n  version: 0.0.27\nrun: |\n  archive=blood-0.0.29-linux.tar.gz\n  url=releases/download/v0.0.28/archive\n  BLOOD_VERSION: 0.0.30\n"
+    assert workflow_pin_versions(text) == ["0.0.28", "0.0.29", "0.0.30"]
+    for bad in [
+        "version: 0.0.30\nblood 0.0.29\nreleases/download/0.0.28/\n",
+        "BLOOD_VERSION: 1.2\nblood-1.2-\nreleases/download/v1.2/\n",
+        "BLOOD_VERSION: 1.2.3.4\nblood-1.2.3.4-\nreleases/download/v1.2.3.4/\n",
+        "BLOOD_VERSION: 1.2.3x\nblood-1.2.3x-\nreleases/download/v1.2.3x/\n",
+        "MY_BLOOD_VERSION: 0.0.30\nmyblood-0.0.29-\nnotreleases/download/v0.0.28/\n",
+    ] {
+        assert workflow_pin_versions(bad).is_empty()
+    }
+    assert workflow_pin_versions("BLOOD_VERSION:\t0.0.30\n") == ["0.0.30"]
+}
+
+test "H025: reports new workflow drift and ignores matching or pre-existing drift" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/old/.github/workflows")?
+        std.sys.Fs.make_dir_all("/now/.github/workflows")?
+        std.sys.write_text("/old/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.30\" }\n")?
+        std.sys.write_text("/now/package.blood", "Package { name: \"demo\", src: \".\", toolchain: \"0.0.30\" }\n")?
+        std.sys.write_text("/old/.github/workflows/ci.yml", "env:\n  BLOOD_VERSION: 0.0.30\n")?
+        std.sys.write_text("/now/.github/workflows/ci.yml", "env:\n  BLOOD_VERSION: 0.0.29\nrun: blood-0.0.31-linux\n")?
+        let scope = ComparisonScope {}
+        for path in ["package.blood", ".github/workflows/ci.yml"] {
+            let _ = scope.tracked.insert(path.clone())
+        }
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: "H025" }) else { assert false; return }
+        let target = CompareTarget {
+            root: "/now", previous_root: "/old", config_path: "", policy: policy,
+            rules: ["H025"], scope: scope,
+        }
+        let out: Vec<Finding> = []
+        let problem = match manifest_inputs(target, mut out) { .Ok(()) => "", .Err(e) => e }
+        assert problem.is_empty()
+        assert out.len() == 1 && out[0].rule == "H025" && out[0].severity == "warning"
+        assert out[0].path == ".github/workflows/ci.yml" && out[0].symbol == "toolchain"
+        assert out[0].message.contains("0.0.29, 0.0.31") && out[0].message.contains("project pins 0.0.30")
+
+        std.sys.write_text("/old/.github/workflows/ci.yml", "env:\n  BLOOD_VERSION: 0.0.29\nrun: blood-0.0.31-linux\n")?
+        let old_out: Vec<Finding> = []
+        let old_problem = match manifest_inputs(target, mut old_out) { .Ok(()) => "", .Err(e) => e }
+        assert old_problem.is_empty() && old_out.is_empty()
+
+        std.sys.write_text("/now/.github/workflows/ci.yml", "name: CI\nrun: echo ok\n")?
+        std.sys.write_text("/old/.github/workflows/release.yaml", "env:\n  BLOOD_VERSION: 0.0.30\n")?
+        std.sys.write_text("/now/.github/workflows/release.yaml", "env:\n  BLOOD_VERSION: 0.0.30\n")?
+        let _ = target.scope.tracked.insert(".github/workflows/release.yaml")
+        let clean: Vec<Finding> = []
+        let clean_problem = match manifest_inputs(target, mut clean) { .Ok(()) => "", .Err(e) => e }
+        assert clean_problem.is_empty() && clean.is_empty()
+    }
+}
+
+test "H025: without a project pin the first sorted workflow pin sets the expectation" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/old/.github/workflows")?
+        std.sys.Fs.make_dir_all("/now/.github/workflows")?
+        std.sys.write_text("/old/package.blood", "Package { name: \"demo\", src: \".\" }\n")?
+        std.sys.write_text("/now/package.blood", "Package { name: \"demo\", src: \".\" }\n")?
+        std.sys.write_text("/old/.github/workflows/a.yml", "BLOOD_VERSION: 0.0.29\n")?
+        std.sys.write_text("/now/.github/workflows/a.yml", "BLOOD_VERSION: 0.0.29\n")?
+        std.sys.write_text("/now/.github/workflows/b.yaml", "blood-0.0.30-linux\n")?
+        let scope = ComparisonScope {}
+        for path in ["package.blood", ".github/workflows/a.yml", ".github/workflows/b.yaml"] {
+            let _ = scope.tracked.insert(path.clone())
+        }
+        let .Ok(policy) = parse_policy("", PolicyOptions { select: "H025" }) else { assert false; return }
+        let target = CompareTarget {
+            root: "/now", previous_root: "/old", config_path: "", policy: policy,
+            rules: ["H025"], scope: scope,
+        }
+        let out: Vec<Finding> = []
+        let problem = match manifest_inputs(target, mut out) { .Ok(()) => "", .Err(e) => e }
+        assert problem.is_empty()
+        assert out.len() == 1 && out[0].path == ".github/workflows/b.yaml"
+        assert out[0].message == "no project pin is set; workflows pin 0.0.30"
+
+        let bad_scope = ComparisonScope {}
+        let _ = bad_scope.tracked.insert(".github/workflows/CI.yml")
+        let .Err(bad) = workflow_paths(bad_scope) else { assert false; return }
+        assert bad.contains("ambiguous historical input name")
+    }
+}
+
 test "A009 H011 H020: direct sibling or nested providers, not strings or comments; account for renamed modules" {
     let config = r#"{"architecture":{"provider_boundaries":[{"from":"domain/**","forbid_provide":["std.Unsafe"]}]}}"#
     let .Ok(policy) = parse_policy(config, PolicyOptions {}) else { assert false; return }

@@ -5,7 +5,7 @@ namespace urubu
 pub fn historical_ids() -> Vec<str> {
     let ids: Vec<str> = ["H001", "H002", "H003", "H008", "H009", "H010", "H011",
         "H012", "H013", "H014", "H015", "H016", "H017", "H018",
-        "H019", "H020", "H021", "H022", "H023", "H024"]
+        "H019", "H020", "H021", "H022", "H023", "H024", "H025"]
     ids
 }
 
@@ -214,7 +214,7 @@ fn compare_with_live_parallel(spec: ParallelCompareSpec, policy: Policy, rules: 
         .Err(e) => return finish_without_previous(spec.current_root, live_mode, scope_res, e),
         .Ok(m) => m,
     }
-    let snap = match snapshot_open(spec.repo_root, spec.tree) {
+    let snap = match snapshot_open(spec.repo_root, spec.tree, rules.contains("H025")) {
         .Err(e) => return finish_without_previous(spec.current_root, live_mode, scope_res, e),
         .Ok(s) => s,
     }

@@ -197,7 +197,7 @@ Without a configured provider boundary, A009 produces no findings.
 
 ### Opt-in rules
 
-C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007 and H024 are absent
+C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007, H024 and H025 are absent
 from findings by default in project-wide commands. Enable them with
 `--select` (an ID or family prefix), a non-`off` entry under `rules`, or by
 running the focused family command. `--ignore` still wins; an explicit
@@ -208,6 +208,10 @@ their family's opt-in rules unless configured off or ignored, and
 M010 looks for `let _ = try std.sys.Stdio.write_out(...)` immediately
 followed by a literal successful exit in `main`. H024 compares manifest
 toolchain pins with each other and the root `.blood-version`, not CI files.
+H025 compares tracked `.github/workflows/*.yml` and `.yaml` Blood version pins
+with the project pin; pre-existing drift is not reported. With no project pin,
+the expectation becomes the first lexicographically sorted unique workflow
+pin, so workflows must agree with each other.
 
 Stats retains measurements for C008, M002, M003, H004, H006 and H007 even when
 their findings are not enabled. C008, M002 and M003 are collected by every scan.
@@ -295,7 +299,7 @@ defaulted field addition or default-only edit at info; removing a field or
 requiring a new one is a warning. H020 compares explicit `std.Unsafe` sites
 per function. A new forbidden site is reported once as H011 when both apply.
 
-Use `urubu review --select H021,H022,H024` for a metadata-only review,
+Use `urubu review --select H021,H022,H024,H025` for a metadata-only review,
 including when native paths or toolchain pins prevent compiler-backed
 snapshots. This selection does not invoke Blood, fetch archives or inspect
 the contents of native binaries. It reads Git blobs as data, not build inputs.

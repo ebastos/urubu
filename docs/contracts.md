@@ -1,6 +1,6 @@
 # Historical contract checks
 
-H012-H014 and H017-H024 compare the current tree with one Git revision.
+H012-H014 and H017-H025 compare the current tree with one Git revision.
 They are historical checks: request them with `diff REV --compare`,
 `--changed-since REV --compare`, or an explicit `--select` containing one of
 these IDs. Selecting the `H` family alone does not build a historical tree.
@@ -31,10 +31,12 @@ a list can count as a change. This is not a full manifest type checker.
 H024 reports new conflicting manifest and root `.blood-version` pin pairs
 at info when selected. It does not inspect external CI configuration.
 
-Select only H021, H022 and/or H024 to read bounded metadata snapshots
-without running Blood. Normal compiler-backed comparisons retain their
-restrictions on historical native settings, remote sources and toolchain
-pins. The metadata path does not relax those restrictions.
+Select only H021, H022, H024 and/or H025 to read bounded metadata snapshots
+without running Blood. H025-selected reviews materialize tracked direct-child
+`.github/workflows/*.yml` and `*.yaml` files into snapshots. Normal
+compiler-backed comparisons retain their restrictions on historical native
+settings, remote sources and toolchain pins. The metadata path does not relax
+those restrictions.
 
 ## Evidence and safety
 

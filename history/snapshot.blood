@@ -25,9 +25,10 @@ fn snapshot_finish(move snap: Snapshot, issue: str) -> str needs { std.sys.Fs } 
     "$issue; $cleanup"
 }
 
-fn snapshot_open(root: str, tree: str) -> Result<Snapshot, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+fn snapshot_open(root: str, tree: str, include_workflows: bool) -> Result<Snapshot, str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let dir = std.r#test.TempDir.with_prefix("urubu") ?? return .Err("cannot create historical snapshot")
-    snapshot_populate(root, tree, move dir)
+    snapshot_populate(root, tree, include_workflows, move dir)
 }
 
 // Build the isolated source/store pair and fence compiler workspace discovery
@@ -50,13 +51,13 @@ fn snapshot_settle(move snap: Snapshot, problem: str) -> Result<Snapshot, str> n
     .Err("$problem; $cleanup")
 }
 
-fn snapshot_populate(root: str, tree: str, move dir: std.r#test.TempDir) -> Result<Snapshot, str>
-    needs { std.sys.Fs, std.sys.Process } {
+fn snapshot_populate(root: str, tree: str, include_workflows: bool, move dir: std.r#test.TempDir)
+    -> Result<Snapshot, str> needs { std.sys.Fs, std.sys.Process } {
     let snap = match snapshot_prepare(move dir, "historical") {
         .Err(e) => return .Err(e),
         .Ok(s) => s,
     }
-    let problem = snapshot_fill(root, tree, snap.root)
+    let problem = snapshot_fill(root, tree, include_workflows, snap.root)
     snapshot_settle(move snap, problem)
 }
 
@@ -243,11 +244,25 @@ priv fn snapshot_input_name(lower: str) -> bool {
 
 priv fn snapshot_ambiguous_name(name: str, lower: str) -> bool {
     if !name.ends_with(".blood") && lower.ends_with(".blood") { return true }
+    if lower.ends_with(".yml") || lower.ends_with(".yaml") { return lower != name }
     (lower == "package.blood" || lower == "workspace.blood" || !lower.ends_with(".blood")) && lower != name
 }
 
-priv fn snapshot_input(path: str) -> Result<bool, str> {
+// Only direct children of .github/workflows/ are H025 inputs, and only when
+// H025 is selected. Other rules see the pre-H025 inventory exactly.
+priv fn snapshot_workflow_input(path: str, include_workflows: bool) -> Result<bool, str> {
+    if !include_workflows || !path.starts_with(".github/workflows/") { return .Ok(false) }
+    let rest = path[".github/workflows/".len()..path.len()].clone()
+    if rest.contains("/") { return .Ok(false) }
+    let lower = std.text.ascii_lower_str(rest)
+    if !lower.ends_with(".yml") && !lower.ends_with(".yaml") { return .Ok(false) }
+    if snapshot_ambiguous_name(rest, lower) { return .Err("ambiguous historical input name: $path") }
+    .Ok(true)
+}
+
+priv fn snapshot_input(path: str, include_workflows: bool) -> Result<bool, str> {
     if path == ".blood-version" { return .Ok(true) }
+    if snapshot_workflow_input(path, include_workflows)? { return .Ok(true) }
     let name = std.path.file_name(path) ?? return .Err("invalid historical Git path")
     let lower = std.text.ascii_lower_str(name)
     if !snapshot_input_name(lower) { return .Ok(false) }
@@ -265,14 +280,14 @@ fn snapshot_header(fields: Vec<str>, width: u64) -> str {
 }
 
 // Parse one ls-tree entry: .Ok(.None) skips a non-input regular file.
-priv fn snapshot_entry(entry: str, width: u64) -> Result<Option<SnapshotFile>, str> {
+priv fn snapshot_entry(entry: str, width: u64, include_workflows: bool) -> Result<Option<SnapshotFile>, str> {
     let tab = entry.find("\t") ?? return .Err("invalid historical Git entry")
     let fields = entry[0..tab].clone().split(" ")
     let problem = snapshot_header(fields, width)
     if !problem.is_empty() { return .Err(problem) }
     let path = entry[tab + 1..entry.len()].clone()
     if !snapshot_path(path) { return .Err("unsafe historical Git path") }
-    let wanted = snapshot_input(path)?
+    let wanted = snapshot_input(path, include_workflows)?
     if !wanted { return .Ok(.None) }
     let size = std.num.parse_u64(fields[3]) ?? return .Err("invalid historical blob size")
     .Ok(.Some(SnapshotFile { path: path.clone(), oid: fields[2].clone(), size: size }))
@@ -286,7 +301,7 @@ priv fn snapshot_is_root_manifest(path: str) -> bool {
     path == "package.blood" || path == "workspace.blood"
 }
 
-fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str {
+fn snapshot_index(listing: str, width: u64, include_workflows: bool, mut files: Vec<SnapshotFile>) -> str {
     if listing.is_empty() || !listing.ends_with("\0") { return "missing or incomplete historical Git tree" }
     let manifest = false
     let total: u64 = 0
@@ -296,7 +311,7 @@ fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str
         if end - start > 1200 { return "oversized historical Git entry" }
         let entry = listing[start..end].clone()
         start = end + 1
-        let kept = match snapshot_index_keep(entry, width, mut total, mut files) {
+        let kept = match snapshot_index_keep(entry, width, include_workflows, mut total, mut files) {
             .Ok(value) => value,
             .Err(reason) => return reason,
         }
@@ -306,8 +321,9 @@ fn snapshot_index(listing: str, width: u64, mut files: Vec<SnapshotFile>) -> str
     ""
 }
 
-priv fn snapshot_index_keep(entry: str, width: u64, mut total: u64, mut files: Vec<SnapshotFile>) -> Result<bool, str> {
-    let accepted = snapshot_index_entry(entry, width, total, files.len())?
+priv fn snapshot_index_keep(entry: str, width: u64, include_workflows: bool, mut total: u64,
+    mut files: Vec<SnapshotFile>) -> Result<bool, str> {
+    let accepted = snapshot_index_entry(entry, width, include_workflows, total, files.len())?
     let .Some(file) = accepted else { return .Ok(false) }
     let manifest = snapshot_is_root_manifest(file.path)
     total += file.size
@@ -315,8 +331,9 @@ priv fn snapshot_index_keep(entry: str, width: u64, mut total: u64, mut files: V
     .Ok(manifest)
 }
 
-priv fn snapshot_index_entry(entry: str, width: u64, total: u64, count: u64) -> Result<Option<SnapshotFile>, str> {
-    let parsed = match snapshot_entry(entry, width) { .Err(e) => return .Err(e), .Ok(f) => f }
+priv fn snapshot_index_entry(entry: str, width: u64, include_workflows: bool, total: u64, count: u64)
+    -> Result<Option<SnapshotFile>, str> {
+    let parsed = match snapshot_entry(entry, width, include_workflows) { .Err(e) => return .Err(e), .Ok(f) => f }
     let .Some(file) = parsed else { return .Ok(.None) }
     if !snapshot_within_limits(file.size, total, count) {
         return .Err("historical source exceeds snapshot limits")
@@ -324,18 +341,19 @@ priv fn snapshot_index_entry(entry: str, width: u64, total: u64, count: u64) -> 
     .Ok(.Some(move file))
 }
 
-fn snapshot_files(root: str, tree: str, mut files: Vec<SnapshotFile>) -> str needs { std.sys.Process } {
+fn snapshot_files(root: str, tree: str, include_workflows: bool, mut files: Vec<SnapshotFile>) -> str needs { std.sys.Process } {
     if !snapshot_oid(tree) { return "expected an immutable Git tree ID" }
     // No --full-tree: paths must be relative to the selected package root.
     let format = "--format=%(objectmode) %(objecttype) %(objectname) %(objectsize)%x09%(path)"
     let listing = snapshot_git(root, ["ls-tree", "-rz", format, tree.clone(), "--", "."], 8_388_608)
         ?? return "cannot read historical Git tree (missing, oversized or invalid data)"
-    snapshot_index(listing, tree.len(), mut files)
+    snapshot_index(listing, tree.len(), include_workflows, mut files)
 }
 
-priv fn snapshot_fill(root: str, tree: str, dest: str) -> str needs { std.sys.Fs, std.sys.Process } {
+priv fn snapshot_fill(root: str, tree: str, include_workflows: bool, dest: str) -> str
+    needs { std.sys.Fs, std.sys.Process } {
     let files: Vec<SnapshotFile> = []
-    let problem = snapshot_files(root, tree, mut files)
+    let problem = snapshot_files(root, tree, include_workflows, mut files)
     if !problem.is_empty() { return problem }
     let packages = Set.new<str>()
     for file in files {

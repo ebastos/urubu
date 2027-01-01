@@ -1,12 +1,12 @@
 # Urubu 0.6.2 rule guide
 
-`urubu rules` lists the 62 implemented checks. Numeric limits below are
+`urubu rules` lists the 63 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
 ## Opt-in findings
 
-C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007 and H024 are opt-in:
+C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007, H024 and H025 are opt-in:
 they produce findings only when named by `--select` (an ID or family prefix),
 given a non-`off` `rules` entry in `urubu.json`, or requested by a focused
 family command. `--ignore` wins over all three. An explicit selection still
@@ -150,6 +150,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 | H022 | Native configuration changed. | Compare Ffi fields, including archives, symbols and linker configuration. No downloads. |
 | H023 | Public trait or service contract changed. | Compare operation declarations without default implementation bodies. Adding or removing @sealed warns. |
 | H024 | Conflicting toolchain pins introduced. | Opt-in. Compare manifests and root .blood-version, not CI files. |
+| H025 | New Blood toolchain pin drift in CI/release workflows. | Opt-in. Lexical scan of tracked direct-child .github/workflows/*.yml and *.yaml files against the manifest/.blood-version pin. Pre-existing drift is not a finding. With no project pin, the expectation becomes the first lexicographically sorted unique workflow pin, so workflows must agree with each other. |
 | H015 | A new inline suppression or a relaxed policy. | Compare exact reasoned ignore directives and effective urubu.json settings, exclusions, boundaries and effect boundaries with one revision. |
 | H008 | Definition reachable from production in the old tree is reachable only from tests now. | Both compiler reachability inventories, restricted to explicit executables. Added, ambiguous and library definitions are omitted. |
 | H009 | A newly added function's cyclomatic complexity exceeds the configured C001 maximum. | Match tracked paths and qualified names. Skip existing names, same-name definitions at another path, duplicate current symbols and missing C001 thresholds. |
@@ -160,7 +161,7 @@ skips calls and pattern bindings; it is not a second depth threshold.
 Use `hotspots` for churn and `diff REV --select H006,H007` for growth
 findings, or enable them in configuration. A normal check does not require
 Git. Use `diff REV --compare` or explicitly select H001, H002, H003, H008,
-H009, H010, H011, H012, H013, H014, H015, H016, H017-H024 with a revision. H002 measures
+H009, H010, H011, H012, H013, H014, H015, H016, H017-H025 with a revision. H002 measures
 max(group size minus one, zero), not a count of R001 messages. H001 skips added
 and ambiguous symbols rather than assuming zero prior complexity. H008 requires
 a prior outline definition in an explicit executable and absence from both the
@@ -209,9 +210,10 @@ local toolchain and Git configuration. Comparison does not require a checkout.
 
 Source roots, package names and executable versus library status must match.
 Use explicit, unchanged workspace member directories. Historical symlinks,
-submodules, unsafe paths, remote dependency declarations, toolchain overrides
-and unsupported native build instructions are refused. Only Blood source,
-manifests, package locks, Blood lint configuration and `urubu.json` are reconstructed.
+submodules, unsafe paths, remote dependency declarations and unsupported
+native build instructions are refused. Only Blood source, manifests, package
+locks, Blood lint configuration, root `.blood-version`, `urubu.json` and —
+when H025 is selected — direct-child CI workflow files are reconstructed.
 Limits: 4,096 inputs, 4 MiB per input, 64 MiB combined, 256 KiB per manifest
 and an 8 MiB Git listing. H002 alone does not validate historical types.
 H011 retains only graph data from reports that passed the same validation as
@@ -224,7 +226,7 @@ evidence is an analysis error, not a clean result.
 ### Review command
 
 `urubu review [PATH] [--base REV]` runs only the enabled historical regression
-rules (the same H001-H003 and H008-H024 family as `diff --compare`) against one base
+rules (the same H001-H003 and H008-H025 family as `diff --compare`) against one base
 revision, defaulting to `HEAD`. It has a warning gate by default and never
 includes ordinary findings or H004-H007 growth metrics. Explicit `--select`
 and policy exclusions narrow the plan; an empty plan is an error, not a clean
@@ -288,7 +290,7 @@ complete result.
 
 Historical findings carry structured `before`/`after` values where meaningful:
 H001/H009 complexity endpoints, H002/H010 redundant-copy counts, H006/H007
-line/export counts, plus state transitions for H003/H008/H016. H012-H024 keep
+line/export counts, plus state transitions for H003/H008/H016. H012-H025 keep
 their identifiers, regression markers, provenance and rule guidance in the
 grouped model. H010 and H016 also expose related clone locations; D003 exposes
 dead-chain member locations and R001-R004 expose clone origins. See

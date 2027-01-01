@@ -1,7 +1,7 @@
 // Exercise real Git snapshots and compiler JSON. Only Urubu itself is built.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -24,7 +24,7 @@ function findings(expected, ...args) {
     assert.deepEqual(doc.findings.map(f => f.rule).sort(), expected);
     return doc.findings;
 }
-const pkg = 'Package { name: "demo", entry: "demo.main", src: ".", caps: [.Stdio], ffi: Ffi { symbols: ["getpid"] } }';
+const pkg = 'Package { name: "demo", entry: "demo.main", src: ".", caps: [.Stdio], toolchain: "0.0.30", ffi: Ffi { symbols: ["getpid"] } }';
 const source = `namespace demo
 pub struct Event { pub x: u64 }
 pub enum Mode { Read, Write }
@@ -46,7 +46,9 @@ exec ${quote(real)} "$@"
     write('main.blood', source);
     write('package.blood', pkg);
     write('blood-lint.json', '{"lexicon":true}');
-    git('add', 'main.blood', 'package.blood', 'blood-lint.json');
+    mkdirSync(join(root, '.github/workflows'), { recursive: true });
+    write('.github/workflows/ci.yml', 'env:\n  BLOOD_VERSION: 0.0.30\n');
+    git('add', 'main.blood', 'package.blood', 'blood-lint.json', '.github/workflows/ci.yml');
     const tree = git('write-tree');
     const base = git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit-tree',tree,'-m','fixture');
     git('update-ref','HEAD',base);
@@ -82,15 +84,24 @@ exec ${quote(real)} "$@"
     assert.match(calls, /--frozen map /);
     assert.match(calls, /--frozen lint --dead/);
     assert.doesNotMatch(calls, /\b(build|run|test)\b(?!\s+--all)/);
-    write('package.blood',pkg.replace('name:', 'toolchain: "0.0.30", name:').replace('"getpid"', '"getpid","getuid"'));
+    findings([], 'review', '--select', 'H025');
+    write('package.blood',pkg.replace('"getpid"', '"getpid","getuid"'));
     write('.blood-version','0.0.27\n');
     git('add','package.blood','.blood-version');
     findings(['H021','H022','H024'],'review','--select','H021,H022,H024');
     assert.equal(run(1, 'review', '--select','H021,H022,H024','--format','json-v2').coverage.compiler,false);
+    findings(['H021','H022','H024','H025'],'review','--select','H021,H022,H024,H025');
+    assert.equal(run(1, 'review', '--select','H021,H022,H024,H025','--format','json-v2').coverage.compiler,false);
     findings(['H022','H024'],'review','--staged','--select','H022,H024');
     findings(['H022','H024'],'diff','HEAD','--select','H022,H024');
     write('.blood-version','0.0.30\n');
     findings([], 'review','--select','H024');
+    findings([], 'review','--select','H025');
+    write('.github/workflows/ci.yml', 'env:\n  BLOOD_VERSION: 0.0.29\n');
+    const drift = findings(['H025'], 'review','--select','H025');
+    assert.equal(drift.length, 1);
+    assert.equal(drift[0].path, '.github/workflows/ci.yml');
+    assert.equal(drift[0].severity, 'warning');
     rmSync(join(root,'blood-lint.json'));
     findings(['H021'], 'review', '--select','H021');
     const native = 'Package { name: "demo", entry: "demo.main", src: ".", ffi: Ffi { archives: [Archive { target: "macos-arm64", url: "https://example.invalid/archive", sha256: "' + 'a'.repeat(64) + '" }] } }';

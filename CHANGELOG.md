@@ -4,6 +4,7 @@ All notable changes to Urubu are documented here.
 
 ## Unreleased
 
+- Add opt-in H025: new Blood toolchain pin drift between CI/release workflows and the project pin (manifest or .blood-version). Metadata-only; never dispatches the compiler.
 - Accept `toolchain:` pins in historical manifests. Historical compiler runs already force the local toolchain (`BLOOD_TOOLCHAIN=local`, `BLOOD_TOOLCHAIN_AUTO=0`, `--frozen`), so a pin can neither dispatch nor download; pinned projects can now be reviewed and diffed.
 - Target Blood **0.0.30** in the manifest pin, CI and release builds. Use Blood 0.0.30 on PATH. No `blood rewrite` syntax migrations were needed for the 0.0.28 → 0.0.30 jump.
 - H019/H023 now report adding or removing @sealed on public structs, traits and services (Blood 0.0.29 built-in sealing attribute).

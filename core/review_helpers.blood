@@ -81,7 +81,7 @@ priv fn selectors(csv: str) -> Vec<str> {
 fn metadata_rules(rules: Vec<str>) -> bool {
     if rules.is_empty() { return false }
     for rule in rules {
-        if rule != "H021" && rule != "H022" && rule != "H024" { return false }
+        if rule != "H021" && rule != "H022" && rule != "H024" && rule != "H025" { return false }
     }
     true
 }

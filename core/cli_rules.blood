@@ -84,6 +84,7 @@ priv fn cli_rules_history_manifests(mut rules: Map<str, str>) {
     rules.insert("H022", "Native FFI configuration changed. Review archive pins, imports and linker settings.")
     rules.insert("H023", "Public trait or service contract changed. Review implementations and consumers.")
     rules.insert("H024", "New conflicting Blood toolchain pins. Align manifest and .blood-version pins. Opt-in.")
+    rules.insert("H025", "New Blood toolchain pin drift in CI/release workflows. Align workflow pins with the manifest pin. Opt-in.")
 }
 
 pub fn cli_rules() -> Map<str, str> {
@@ -108,7 +109,7 @@ pub fn known_rule(id: str) -> bool {
 pub fn opt_in_rule(id: str) -> bool {
     match id {
         "C008" | "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
-        "M010" | "H004" | "H006" | "H007" | "H024" => true,
+        "M010" | "H004" | "H006" | "H007" | "H024" | "H025" => true,
         _ => false,
     }
 }

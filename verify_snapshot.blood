@@ -84,6 +84,7 @@ fn verify_severity(severity: str) -> bool {
 
 fn verify_coverage_path(path: str) -> bool {
     if !snapshot_path(path) { return false }
+    if snapshot_workflow_input(path, true) == .Ok(true) { return true }
     if path.ends_with(".blood") { return true }
     let name = std.path.file_name(path) ?? ""
     name == "package.lock" || name == "blood-lint.json" || path == ".blood-version"

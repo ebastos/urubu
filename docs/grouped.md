@@ -31,7 +31,7 @@ remain separate. Compiler-qualified and lexical names both remain visible as
 Groups are ordered by blocker status, then regression status, then severity,
 then path, line, column, symbol and stable ID. Blockers are findings that meet
 the configured gate before any output limit is applied. Regression status
-covers H001-H003 and H008-H024; H004-H007 are historical measurements, not
+covers H001-H003 and H008-H025; H004-H007 are historical measurements, not
 regression markers. `evidence` keeps each contributing rule's severity,
 message, measurements and change metadata.
 
@@ -68,9 +68,9 @@ Git-only. H002/H006/H007/H010/H016/H020 use lexical and Git evidence.
 H019/H023 combine compiler, lexical and Git evidence. H011 uses the compiler
 module graph, Git and architecture `config` and checks explicit provider
 sites when configured. A009 combines lexical evidence and policy.
-H015/H021/H024 use lexical, Git and configuration evidence. H017/H018/H022
+H015/H021/H024/H025 use lexical, Git and configuration evidence. H017/H018/H022
 read manifests and Git, not compiler reports. When explicitly selecting
-only H021, H022 and/or H024, `coverage.compiler` is false.
+only H021, H022, H024 and/or H025, `coverage.compiler` is false.
 
 `scope` records the command, root, revision, comparison/changed-only mode,
 rule family, gate, selectors, policy overrides and whether a baseline was
@@ -103,7 +103,7 @@ declaration counts, and H009 records zero (new definition) to the measured
 complexity. State transitions use `before_state` and `after_state`: H003 is
 `reachable` or `absent` to `unreachable`; H008 is
 `production-reachable` to `test-only`; H009 also records `absent` to `added`;
-H016 records `identical` to `divergent`. H012-H024 retain their rule ID,
+H016 records `identical` to `divergent`. H012-H025 retain their rule ID,
 provenance, guidance and any available numeric measurements in grouped
 evidence; Urubu does not invent state transitions those analyses do not
 measure.

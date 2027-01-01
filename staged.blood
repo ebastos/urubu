@@ -49,12 +49,12 @@ fn staged_parse_index(listing: str) -> Result<Vec<StagedEntry>, str> {
 
 // Blood inputs plus the root policy file. Other index entries are still in
 // scope for rename/tracking purposes, but are not materialized.
-fn staged_input(path: str) -> Result<bool, str> {
+fn staged_input(path: str, include_workflows: bool) -> Result<bool, str> {
     if path == "urubu.json" { return .Ok(true) }
     // Only the review-root policy comes from the index; nested policy files
     // are not inputs to this scan.
     if (std.path.file_name(path) ?? "") == "urubu.json" { return .Ok(false) }
-    snapshot_input(path)
+    snapshot_input(path, include_workflows)
 }
 
 // cat-file --batch-check supplies the sizes needed by the shared blob reader.
@@ -142,24 +142,25 @@ fn staged_read_entries(root: str) -> Result<Vec<StagedEntry>, str> needs { std.s
 
 // Blood inputs plus the root policy file. Other index entries are still in
 // scope for rename/tracking purposes, but are not materialized.
-priv fn staged_collect_one(entry: StagedEntry, mut seen: Set<str>, mut paths: Vec<str>,
-    mut inputs: Vec<SnapshotFile>) -> Result<bool, str> {
+priv fn staged_collect_one(entry: StagedEntry, include_workflows: bool, mut seen: Set<str>,
+    mut paths: Vec<str>, mut inputs: Vec<SnapshotFile>) -> Result<bool, str> {
     if !seen.insert(entry.path.clone()) { return .Err("ambiguous Git index entry: ${entry.path}") }
     paths.push(entry.path.clone())
-    let wanted = staged_input(entry.path)?
+    let wanted = staged_input(entry.path, include_workflows)?
     if !wanted { return .Ok(false) }
     if inputs.len() >= 4096 { return .Err("staged source exceeds snapshot limits") }
     inputs.push(SnapshotFile { path: entry.path.clone(), oid: entry.oid.clone(), size: 0 })
     .Ok(snapshot_is_root_manifest(entry.path))
 }
 
-fn staged_collect_inputs(entries: [StagedEntry]) -> Result<(Vec<SnapshotFile>, Vec<str>), str> {
+fn staged_collect_inputs(entries: [StagedEntry], include_workflows: bool)
+    -> Result<(Vec<SnapshotFile>, Vec<str>), str> {
     let paths: Vec<str> = []
     let seen = Set.new<str>()
     let inputs: Vec<SnapshotFile> = []
     let manifest = false
     for entry in entries {
-        if staged_collect_one(entry, mut seen, mut paths, mut inputs)? { manifest = true }
+        if staged_collect_one(entry, include_workflows, mut seen, mut paths, mut inputs)? { manifest = true }
     }
     if !manifest { return .Err("staged tree has no package.blood or workspace.blood at scan root") }
     .Ok((move inputs, move paths))
@@ -185,12 +186,13 @@ priv fn staged_inventory_files(root: str, inputs: Vec<SnapshotFile>) -> Result<V
     staged_sized_files(inputs.view_of(), sizes.view_of())
 }
 
-fn staged_inventory(root: str) -> Result<StagedIndex, str> needs { std.sys.Process } {
-    let entries = staged_read_entries(root)?
-    let (inputs, paths) = staged_collect_inputs(entries.view_of())?
+fn staged_inventory_from(root: str, entries: [StagedEntry], include_workflows: bool)
+    -> Result<StagedIndex, str> needs { std.sys.Process } {
+    let (inputs, paths) = staged_collect_inputs(entries, include_workflows)?
     let files = staged_inventory_files(root, inputs)?
     .Ok(StagedIndex { files: move files, paths: move paths })
 }
+
 
 fn staged_packages(files: [SnapshotFile]) -> Set<str> {
     let packages = Set.new<str>()
@@ -384,16 +386,63 @@ priv linear struct StagedSession {
     baseline: str,
 }
 
-priv fn cli_staged_snapshot(opts: Cli, index: StagedIndex) -> Result<Snapshot, str>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if metadata_selection(opts) { return metadata_open(opts.root, index.files.view_of()) }
+priv fn cli_staged_snapshot(opts: Cli, index: StagedIndex, include_workflows: bool)
+    -> Result<Snapshot, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if metadata_selection(opts) { return metadata_open(opts.root, include_workflows, index.files.view_of()) }
     staged_open(opts.root, index.files.view_of())
+}
+
+// Workflows are H025 review inputs only. For staged review the plan is not
+// known until policy is read from the index, so inspect the staged policy
+// (or explicit configuration) before classifying index entries. Policy read
+// and parse failures fail closed just like cli_staged_inputs does later.
+priv fn staged_blob(root: str, entry: StagedEntry) -> Result<str, str> needs { std.sys.Process } {
+    let probe = SnapshotFile { path: entry.path.clone(), oid: entry.oid.clone(), size: 0 }
+    let sizes = staged_sizes(root, [probe])?
+    if sizes.len() != 1 { return .Err("cannot read staged Git policy") }
+    if sizes[0] > 4_194_304 { return .Err("staged source exceeds snapshot limits") }
+    let text = snapshot_git(root, ["cat-file", "blob", entry.oid.clone()], sizes[0] + 1)
+        ?? return .Err("cannot read staged Git policy")
+    if text.len() != sizes[0] || text.contains("\0") { return .Err("invalid staged Git policy") }
+    .Ok(text)
+}
+
+priv fn staged_index_config(root: str, entries: [StagedEntry]) -> Result<str, str> needs { std.sys.Process } {
+    for entry in entries {
+        if entry.path == "urubu.json" { return staged_blob(root, entry) }
+    }
+    .Ok("")
+}
+
+priv fn staged_workflows_requested(opts: Cli, root: str, entries: [StagedEntry]) -> Result<bool, str>
+    needs { std.sys.Fs, std.sys.Process } {
+    if selected_by(selectors(opts.select), "H025") { return .Ok(true) }
+    try {
+        let text = if opts.config != "" {
+            match cli_config_text(opts, opts.config)? {
+                .Ok(value) => value,
+                .Err(e) => return .Err(e),
+            }
+        } else {
+            staged_index_config(root, entries)?
+        }
+        let policy = match cli_policy_text(opts, text) {
+            .Ok(value) => value,
+            .Err(e) => return .Err(e),
+        }
+        .Ok(matches_rule(policy, "H025"))
+    } catch {
+        std.sys.IoError { path, kind } => .Err("I/O failure: $path ($kind)"),
+        std.Malformed { .. } => .Err("expected UTF-8 input"),
+    }
 }
 
 priv fn cli_staged_open_session(opts: Cli) -> Result<StagedSession, str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    let index = staged_inventory(opts.root)?
-    let snap = cli_staged_snapshot(opts, index)?
+    let entries = staged_read_entries(opts.root)?
+    let include_workflows = staged_workflows_requested(opts, opts.root, entries.view_of())?
+    let index = staged_inventory_from(opts.root, entries.view_of(), include_workflows)?
+    let snap = cli_staged_snapshot(opts, index, include_workflows)?
     match cli_staged_inputs(opts, snap.root) {
         .Err(e) => .Err(snapshot_finish(move snap, e)),
         .Ok((policy, baseline)) => .Ok(StagedSession {

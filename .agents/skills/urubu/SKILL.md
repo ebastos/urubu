@@ -70,8 +70,8 @@ revive disabled rules and `--ignore` takes precedence.
 H019 and H023 compare public type and operation shapes. H020 detects new
 explicit unsafe providers. Use A009 with `architecture.provider_boundaries`
 to restrict providers locally; H011 reports new violations. For metadata-only
-review use `--select H021,H022,H024 --fail-on info` (lint exceptions, native
-configuration and conflicting pins). This does not invoke the compiler.
+review use `--select H021,H022,H024,H025 --fail-on info` (lint exceptions, native
+configuration, conflicting pins and workflow pin drift). This does not invoke the compiler.
 
 Capture the process status before parsing stdout. Keep stderr separate.
 

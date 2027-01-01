@@ -25,7 +25,7 @@ Usage: urubu [OPTIONS] | urubu check [PATH] [OPTIONS]
   --config FILE         Override project urubu.json
   --baseline FILE       Suppress previously recorded findings
   --changed-since REV   Only files changed from a Git revision
-  --compare             Compare H001-H003,H008-H024 against REV (or --select exact IDs)
+  --compare             Compare H001-H003,H008-H025 against REV (or --select exact IDs)
   --base REV            Review base revision (default HEAD)
   --staged              Review the index: staged policy, sources and compiler data
   --read-only-store     Pass --read-only-store to Blood (fail if store is stale)
@@ -86,7 +86,7 @@ priv fn cli_changed(opts: Cli, tree: str, comparing: bool) -> Result<Set<str>, s
 }
 
 priv fn indirect_regression(rule: str) -> bool {
-    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H015" || rule == "H016" || rule == "H024"
+    rule == "H003" || rule == "H008" || rule == "H010" || rule == "H011" || rule == "H015" || rule == "H016" || rule == "H024" || rule == "H025"
 }
 
 priv fn cli_in_scope(f: Finding, paths: Set<str>) -> bool {
@@ -189,7 +189,7 @@ priv fn cli_try_compare_parallel(plan: CliAnalysis, mut raw: Vec<Finding>) -> Op
         .Err(_) => return .None,
         .Ok(m) => m,
     }
-    let snap = match snapshot_open(plan.opts.root, plan.tree) {
+    let snap = match snapshot_open(plan.opts.root, plan.tree, plan.comparisons.contains("H025")) {
         .Err(_) => return .None,
         .Ok(s) => s,
     }

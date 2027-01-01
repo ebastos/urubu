@@ -33,11 +33,12 @@ The current side is a private temporary snapshot of the index:
   snapshot, never from the working tree, when compiler evidence is needed.
 
 For a metadata-only comparison, run
-`urubu review --staged --select H021,H022,H024 --fail-on info`.
+`urubu review --staged --select H021,H022,H024,H025 --fail-on info`.
 This reads staged lint settings, manifests and the root `.blood-version`
-as data without invoking Blood. It can inspect native settings and pins
-that a compiler-backed snapshot would refuse. Git path, mode, blob and
-size checks still apply.
+as data without invoking Blood. H025-selected staged reviews also materialize
+tracked direct-child `.github/workflows/*.yml` and `*.yaml` files into the
+snapshot. It can inspect native settings and pins that a compiler-backed
+snapshot would refuse. Git path, mode, blob and size checks still apply.
 
 Unstaged edits, untracked files and ignored files are not part of the index
 review. A partially staged file is evaluated at its staged content. A file

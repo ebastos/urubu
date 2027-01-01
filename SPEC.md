@@ -100,7 +100,7 @@ and real evidence. A missing fact is not zero.
 | H015 | Compare inline suppressions and effective policy (including removed boundaries and effect boundaries) so deliberate weakening is visible even when new exclusions would hide it. |
 | H019, H023 | Match public types, traits and services by unambiguous compiler identities; compare declaration tokens, not implementation bodies; @sealed changes are contract changes. |
 | H020 | Detect newly added explicit unsafe providers independently of declared effects. |
-| H021, H022, H024 | Compare lint exemptions, native configuration and opt-in pin inconsistencies without executing target code. Exact metadata-only selections must never dispatch the compiler. |
+| H021, H022, H024, H025 | Compare lint exemptions, native configuration and opt-in pin inconsistencies, including CI/release workflow pin drift (with no project pin, the expectation becomes the first lexicographically sorted unique workflow pin), without executing target code. Exact metadata-only selections must never dispatch the compiler. |
 
 ## Policy and regression tests
 
