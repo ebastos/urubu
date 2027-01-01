@@ -1,12 +1,12 @@
 # Urubu 0.6.2 rule guide
 
-`urubu rules` lists the 63 implemented checks. Numeric limits below are
+`urubu rules` lists the 64 implemented checks. Numeric limits below are
 defaults, not universal quality standards. A finding is a review prompt, not
 proof that it is safe to remove or merge code.
 
 ## Opt-in findings
 
-C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007, H024 and H025 are opt-in:
+C008, M001, M002, M003, M005, M006, M007, M008, M010, M011, H004, H006, H007, H024 and H025 are opt-in:
 they produce findings only when named by `--select` (an ID or family prefix),
 given a non-`off` `rules` entry in `urubu.json`, or requested by a focused
 family command. `--ignore` wins over all three. An explicit selection still
@@ -121,9 +121,13 @@ to a module that both layers may import.
 | M008 | Uppercase TODO or FIXME word inside a comment. Opt-in. |
 | M009 | An if contains only another if, neither has an else and both guards are simple. Consider combining parenthesized predicates with short-circuit AND. |
 | M010 | Discarded stdout write followed by success. Opt-in. Only direct discarded try expressions in main. |
+| M011 | Module has at least 8 definitions and at least 60% of them are thin wrappers (the M001 predicate). Opt-in. |
 
 Inspect whether a wrapper protects an API boundary and whether small helpers
 carry meaningful names. Do not flatten functions solely to satisfy a metric.
+M011 reuses the M001 wrapper predicate at module granularity with fixed
+thresholds; one finding per qualifying module, reported at its lowest
+definition file.
 M005 checks three to seven compiler expressions and skips annotations,
 generics, mutation, effect boundaries and dead or test-only helpers. M009
 skips calls and pattern bindings; it is not a second depth threshold.

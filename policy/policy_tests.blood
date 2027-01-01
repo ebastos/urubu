@@ -11,7 +11,7 @@ priv fn rule_fixture(rule: str, actual: u64, limit: u64) -> Finding {
 }
 
 test "policy: opt-in rules require selection or non-off config" {
-    let ids = ["C008", "M001", "M002", "M003", "M005", "M006", "M007", "M008", "M010", "H004", "H006", "H007", "H024", "H025"]
+    let ids = ["C008", "M001", "M002", "M003", "M005", "M006", "M007", "M008", "M010", "M011", "H004", "H006", "H007", "H024", "H025"]
     let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
     for id in ids {
         assert opt_in_rule(id)
@@ -34,6 +34,31 @@ test "policy: opt-in rules require selection or non-off config" {
     assert matches_rule(focused, "M008") && !matches_rule(focused, "H004")
     let .Ok(focused_off) = parse_policy("{\"rules\":{\"M008\":\"off\"}}", PolicyOptions { focus: "M" }) else { assert false; return }
     assert !matches_rule(focused_off, "M008") && matches_rule(focused_off, "M002")
+}
+
+test "policy: M011 findings survive selection at the exact qualifying ratio" {
+    // Collector encoding: limit is the largest wrapper count that does not
+    // qualify, so an exact-60% module (6 of 10) emits actual 6, limit 5 and
+    // must survive the actual > limit gate when M011 is selected.
+    let exact: Vec<Finding> = [rule_fixture("M011", 6, 5)]
+    let .Ok(defaults) = parse_policy("", PolicyOptions {}) else { assert false; return }
+    let .Ok(dropped) = filter_findings(defaults, exact, "") else { assert false; return }
+    assert dropped.is_empty()
+    let .Ok(selected) = parse_policy("", PolicyOptions { select: "M011" }) else { assert false; return }
+    let .Ok(kept) = filter_findings(selected, exact, "") else { assert false; return }
+    assert kept.len() == 1 && kept[0].rule == "M011" && kept[0].actual == 6 && kept[0].limit == 5
+    // A ratio truncating to 60 (61 of 101 definitions is 60.4%) uses the same
+    // encoding and survives too.
+    let truncated: Vec<Finding> = [rule_fixture("M011", 61, 60)]
+    let .Ok(trunc_kept) = filter_findings(selected, truncated, "") else { assert false; return }
+    assert trunc_kept.len() == 1 && trunc_kept[0].actual == 61 && trunc_kept[0].limit == 60
+    // Unselected M011 findings stay out of findings and retained stats.
+    let .Ok(off_findings) = filter_findings(defaults, truncated, "") else { assert false; return }
+    assert off_findings.is_empty()
+    let off_stats = filter_metrics(defaults, truncated)
+    assert off_stats.is_empty()
+    let sel_stats = filter_metrics(selected, exact)
+    assert sel_stats.len() == 1 && sel_stats[0].rule == "M011"
 }
 
 test "policy: stats retain opt-in measurements without enabling their findings" {

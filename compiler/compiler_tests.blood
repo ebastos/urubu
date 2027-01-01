@@ -97,6 +97,88 @@ test "compiler: library exports and their private helpers are not dead" {
     }
 }
 
+priv fn m011_def(module: str, file: str, wrapper: bool, callees: u64) -> Definition {
+    Definition { name: "$module.f", file: file.clone(), module: module.clone(), sig: "fn f()", kind: "fn",
+        cc: 1, exprs: 1, callers: 0, callees: callees, wrapper: wrapper }
+}
+
+test "compiler: M011 fires once per qualifying module at its lowest file" {
+    let defs: Vec<Definition> = []
+    for i in 0..12 { defs.push(m011_def("demo", "b.blood", true, 1)) }
+    for i in 0..3 { defs.push(m011_def("demo", "a.blood", false, 0)) }
+    let out: Vec<Finding> = []
+    wrapper_module_findings(defs, mut out)
+    assert out.len() == 1
+    assert out[0].rule == "M011" && out[0].symbol == "demo" && out[0].path == "a.blood"
+    assert out[0].severity == "info" && out[0].line == 0 && out[0].column == 0
+    assert out[0].actual == 12 && out[0].limit == 8
+    assert out[0].message == "Module is mostly thin wrappers (at least 60% of definitions). Check whether the module adds value."
+}
+
+test "compiler: M011 boundaries and wrapper predicate" {
+    // Exactly the 8-definition size floor with a qualifying ratio qualifies.
+    let floor: Vec<Definition> = []
+    for i in 0..8 { floor.push(m011_def("floor", "f.blood", true, 1)) }
+    let out: Vec<Finding> = []
+    wrapper_module_findings(floor, mut out)
+    assert out.len() == 1 && out[0].actual == 8 && out[0].limit == 4
+
+    // Exactly 60% wrappers of 10 definitions qualifies.
+    let exact: Vec<Definition> = []
+    for i in 0..6 { exact.push(m011_def("exact", "e.blood", true, 1)) }
+    for i in 0..4 { exact.push(m011_def("exact", "e.blood", false, 0)) }
+    let ratio: Vec<Finding> = []
+    wrapper_module_findings(exact, mut ratio)
+    assert ratio.len() == 1 && ratio[0].actual == 6 && ratio[0].limit == 5
+
+    // Below the size floor, even all wrappers, does not qualify.
+    let tiny: Vec<Definition> = []
+    for i in 0..7 { tiny.push(m011_def("tiny", "t.blood", true, 1)) }
+    let small: Vec<Finding> = []
+    wrapper_module_findings(tiny, mut small)
+    assert small.is_empty()
+
+    // Below the ratio does not qualify.
+    let half: Vec<Definition> = []
+    for i in 0..4 { half.push(m011_def("half", "h.blood", true, 1)) }
+    for i in 0..4 { half.push(m011_def("half", "h.blood", false, 0)) }
+    let low: Vec<Finding> = []
+    wrapper_module_findings(half, mut low)
+    assert low.is_empty()
+
+    // A definition marked wrapper with two callees fails the M001 predicate.
+    let wide: Vec<Definition> = []
+    for i in 0..8 { wide.push(m011_def("wide", "w.blood", true, 2)) }
+    let two: Vec<Finding> = []
+    wrapper_module_findings(wide, mut two)
+    assert two.is_empty()
+}
+
+test "compiler: M011 flows through module analysis of a validated outline" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let item = "{\"name\":\"demo.f\",\"file\":\"demo.blood\",\"module\":\"demo\",\"kind\":\"fn\",\"sig\":\"fn f()\",\"cc\":1,\"exprs\":1,\"callers\":0,\"callees\":1,\"wrapper\":true}"
+        let defs: Vec<str> = []
+        for i in 0..8 { defs.push(item.clone()) }
+        let graph = EMPTY_MAP_REPORT.replace("\"outline\":[]", "\"outline\":[${std.text.join(defs, ",")}]")
+        let out: Vec<Finding> = []
+        let evidence = CompilerGraph {}
+        assert decode_reports_graph(".", graph, EMPTY_LINT_REPORT, CompilerMode {}, mut out, mut evidence) == ""
+        let metric = out[out.len() - 1]
+        assert metric.rule == "M011" && metric.symbol == "demo" && metric.path == "demo.blood"
+        assert metric.actual == 8 && metric.limit == 4
+    }
+}
+
+test "compiler: M011 limit encoding matches the ratio predicate" {
+    // limit = ceil(3*total/5) - 1 is the largest wrapper count that fails
+    // wrappers*5 >= total*3, so a qualifying module always emits actual > limit.
+    for total in [8u64, 10u64, 33u64, 80u64] {
+        let limit = (total * 3 + 4) / 5 - 1
+        assert limit * 5 < total * 3
+        assert (limit + 1) * 5 >= total * 3
+    }
+}
+
 priv fn compiler_definition(cc: u64, callees: u64, wrapper: bool) -> Definition {
     Definition { name: "m.f", file: "m.blood", module: ".", sig: "fn f()", kind: "fn",
         cc: cc, exprs: 7, callers: 3, callees: callees, wrapper: wrapper }

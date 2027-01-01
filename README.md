@@ -197,7 +197,7 @@ Without a configured provider boundary, A009 produces no findings.
 
 ### Opt-in rules
 
-C008, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007, H024 and H025 are absent
+C008, M001, M002, M003, M005, M006, M007, M008, M010, M011, H004, H006, H007, H024 and H025 are absent
 from findings by default in project-wide commands. Enable them with
 `--select` (an ID or family prefix), a non-`off` entry under `rules`, or by
 running the focused family command. `--ignore` still wins; an explicit
@@ -206,7 +206,9 @@ their family's opt-in rules unless configured off or ignored, and
 `--select` narrows the request: `urubu smells` includes M008, while
 `urubu smells --select M008` reports only M008.
 M010 looks for `let _ = try std.sys.Stdio.write_out(...)` immediately
-followed by a literal successful exit in `main`. H024 compares manifest
+followed by a literal successful exit in `main`. M011 reports modules whose
+definitions are mostly thin wrappers (at least 8 definitions, at least 60%
+of them with exactly one callee). H024 compares manifest
 toolchain pins with each other and the root `.blood-version`, not CI files.
 H025 compares tracked `.github/workflows/*.yml` and `.yaml` Blood version pins
 with the project pin; pre-existing drift is not reported. With no project pin,

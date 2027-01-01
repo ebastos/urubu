@@ -89,7 +89,7 @@ effectively:
 | Removal of a provider boundary | One finding for each removed `from` and `forbid_provide` pattern pair. H021 separately compares Blood's own lint settings. |
 
 The comparison uses the current built-in defaults for an omitted rule. In
-particular, M001, M002, M003, M005, M006, M007, M008, M010, H004, H006, H007, H024 and H025 are
+particular, M001, M002, M003, M005, M006, M007, M008, M010, M011, H004, H006, H007, H024 and H025 are
 opt-in (`off` unless selected, enabled in configuration, or requested by a
 focused command), and H016 is informational. Removing an override that
 enabled one of those opt-in rules is therefore a disabling; adding such an

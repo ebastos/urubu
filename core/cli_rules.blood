@@ -51,6 +51,7 @@ priv fn cli_rules_smells(mut rules: Map<str, str>) {
     rules.insert("M008", "TODO or FIXME comment. Resolve or track the outstanding work. Opt-in.")
     rules.insert("M009", "An if contains only another if, without else branches or bindings. Consider combining their conditions.")
     rules.insert("M010", "Discarded stdout write result before successful CLI exit. Propagate output failures. Opt-in.")
+    rules.insert("M011", "Module is mostly thin wrappers. Check whether the module adds value. Opt-in.")
 }
 
 priv fn cli_rules_history_core(mut rules: Map<str, str>) {
@@ -109,7 +110,7 @@ pub fn known_rule(id: str) -> bool {
 pub fn opt_in_rule(id: str) -> bool {
     match id {
         "C008" | "M001" | "M002" | "M003" | "M005" | "M006" | "M007" | "M008" |
-        "M010" | "H004" | "H006" | "H007" | "H024" | "H025" => true,
+        "M010" | "M011" | "H004" | "H006" | "H007" | "H024" | "H025" => true,
         _ => false,
     }
 }

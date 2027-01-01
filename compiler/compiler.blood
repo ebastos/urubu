@@ -320,6 +320,7 @@ priv fn analyze_modules(outline: Outline, app: bool, mut findings: Vec<Finding>)
     module_metrics(sizes, outline.deps, mut findings)
     module_depth(sizes.keys_view(), outline.deps, outline.cycles, app, mut findings)
     explicit_api(outline.outline, mut findings)
+    wrapper_module_findings(outline.outline, mut findings)
 }
 
 priv fn analyze_current(root: str, outline: Outline, dead: Reachability, mode: CompilerMode, mut findings: Vec<Finding>) -> str needs { std.sys.Fs, std.sys.Process } {
@@ -353,6 +354,50 @@ priv fn explicit_api(defs: Vec<Definition>, mut findings: Vec<Finding>) {
             rule: "M004", path: name.clone(), line: 0, column: 0, symbol: name.clone(),
             message: "Explicitly public declarations in module", severity: "warning",
             actual: total, limit: 50,
+        })
+    }
+}
+
+priv struct WrapperModuleStats {
+    total: u64 = 0
+    wrappers: u64 = 0
+    file: str = ""
+}
+
+/// Aggregate the M001 thin-wrapper predicate (`d.wrapper && d.callees == 1`)
+/// per module, keeping the lexicographically lowest definition file.
+priv fn wrapper_module_stats(defs: Vec<Definition>, mut modules: Map<str, WrapperModuleStats>) {
+    for d in defs {
+        let stat = modules.lookup(d.module) ?? WrapperModuleStats {}
+        let wrappers = stat.wrappers + if d.wrapper && d.callees == 1 { 1u64 } else { 0u64 }
+        let file = if stat.file.is_empty() || d.file.cmp(stat.file) is .Less { d.file.clone() } else { stat.file }
+        modules.insert(d.module.clone(), WrapperModuleStats { total: stat.total + 1, wrappers, file })
+    }
+}
+
+/// M011 reports modules whose definitions are mostly thin wrappers: at
+/// least 8 definitions of which at least 60% match the M001 predicate
+/// (`wrappers*5 >= total*3`). Like the other module findings, it is emitted
+/// unconditionally and gated by policy.
+///
+/// actual/limit follow the C-rule convention where limit is the largest
+/// value that does NOT fire: actual is the wrapper count and limit is
+/// ceil(3*total/5) - 1, the largest wrapper count that fails the ratio.
+/// Policy keeps a finding only when actual > limit, so encoding the ratio
+/// as a percentage (actual 60, limit 60) would silently drop every module
+/// qualifying at exactly 60%.
+priv fn wrapper_module_findings(defs: Vec<Definition>, mut findings: Vec<Finding>) {
+    let modules = Map.new<str, WrapperModuleStats>()
+    wrapper_module_stats(defs, mut modules)
+    let names = modules.keys_view().to_vec()
+    names.sort()
+    for name in names {
+        let stat = modules.lookup(name) ?? continue
+        if stat.total < 8 || stat.wrappers * 5 < stat.total * 3 { continue }
+        findings.push(Finding {
+            rule: "M011", path: stat.file, line: 0, column: 0, symbol: name.clone(),
+            message: "Module is mostly thin wrappers (at least 60% of definitions). Check whether the module adds value.",
+            severity: "info", actual: stat.wrappers, limit: (stat.total * 3 + 4) / 5 - 1,
         })
     }
 }

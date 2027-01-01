@@ -92,6 +92,7 @@ and real evidence. A missing fact is not zero.
 | M001–M004 | Forwarders, long files, large modules, public API size; avoid treating public libraries as applications. |
 | M005–M009 | Low-value abstractions, fragmentation, commented code, TODO/FIXME and nested decisions are suggestions, not proofs. |
 | M010 | Opt-in hint for a discarded stdout write result immediately before a successful exit in main. |
+| M011 | Opt-in hint for a module whose definitions are mostly thin wrappers: at least 8 definitions, at least 60% matching the M001 one-callee wrapper predicate. |
 | H001–H008 | Compare like-for-like revisions for complexity, duplication, new dead or test-only code, churn, churn combined with complexity, size and public API growth. |
 | H009 | Identify new functions exceeding the configured C001 complexity limit. |
 | H010, H016 | Find growth in normalized copies beyond exact duplication and divergence among formerly identical functions. |
@@ -110,7 +111,7 @@ name a rule and provide a reason. Fingerprint by rule, relative file and
 stable symbol or source context, not absolute line number. An unchanged
 issue moving down a file stays suppressed; a worsening metric resurfaces.
 
-C008, M001, M002, M003, M005, M006, M007, M008, H004, H006 and H007 are opt-in
+C008, M001, M002, M003, M005, M006, M007, M008, M010, M011, H004, H006 and H007 are opt-in
 findings, enabled by `--select`, a non-off `rules` entry, or a focused family
 command. Stats retains measurements for C008, M002, M003, H004, H006 and H007 even
 when those findings are not enabled; churn and growth still require their
